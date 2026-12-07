@@ -1,7 +1,5 @@
-"""Runtime helpers of the SolverMode Auto support domain (engine/auto_domain.json, written by
-the regression check from the Auto recordings): the Rate Transition tuple and a block's mode signature, the
-same functions the domain was built with. Kept apart from the regression check so the engine does not import the
-build-time recording readers."""
+"""Runtime helpers of the SolverMode Auto support domain (engine/auto_domain.json): the Rate Transition tuple and
+a block's mode signature, the same functions the domain was built with."""
 def _period(text):
     """A sample-time text's period as a Fraction (None for -1 / inherited / not a plain number or [P o])."""
     from fractions import Fraction
@@ -30,8 +28,8 @@ NUM = __import__("re").compile(r"^\s*[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?\s*$|^
 
 
 def mode_sig(bt, params):
-    """A block's mode parameters under Auto (the domain listed only block types, so an unrecorded Rate
-    Transition variant passed): every parameter with the library default filled in, except numeric values and data
+    """A block's mode parameters under Auto (a domain that lists only block types would also let an unsupported
+    Rate Transition variant through): every parameter with the library default filled in, except numeric values and data
     types, as sorted (name, value) pairs."""
     import blockspec as B_
     merged = dict(B_.DEFAULTS.get(bt, {}))

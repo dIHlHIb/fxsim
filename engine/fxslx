@@ -26,14 +26,16 @@ MAX_BYTES = 512 << 20
 
 
 def _at_root(path):
-    """A relative path is taken from the project directory, whatever the current directory (path
-    and out resolved against the current directory while fxexport and every reported path use the project root)."""
+    """A relative path is taken from the project directory, whatever the current directory (as in fxexport and
+    every reported path)."""
     return path if os.path.isabs(path) else os.path.join(ROOT, path)
 
 
 def _load(path):
     if not isinstance(path, str):
         raise G.GraphError("MISSING_FIELD", "path", "path of the .slx file is required")
+    if "\0" in path:   # no file system path holds a NUL byte (open() would raise ValueError)
+        raise G.GraphError("BAD_PARAM", "path", "a file path cannot contain a NUL character")
     path = _at_root(path)
     try:
         if os.path.getsize(path) > MAX_BYTES:
@@ -54,11 +56,11 @@ def _refs(path):
     return load
 
 
-def handle(req):
+def handle(req, image=None):
     if not isinstance(req, dict):
         raise G.GraphError("BAD_JSON", "stdin", "request must be a JSON object")
     op = req.get("op")
-    # an unknown request field was accepted silently
+    # an unknown request field is refused
     allowed = {"list": ("op", "path"), "read": ("op", "path", "scope"),
                "write_types": ("op", "path", "out", "blocks", "scope")}.get(op)
     if allowed is not None:
@@ -66,7 +68,9 @@ def handle(req):
     scope = req.get("scope")
     if scope is not None and not isinstance(scope, str):
         raise G.GraphError("BAD_PARAM", "scope", "subsystem path string required")
-    data = _load(req.get("path"))
+    if image is not None and len(image) > MAX_BYTES:
+        raise G.GraphError("LIMIT_EXCEEDED", "path", "file larger than %d bytes" % MAX_BYTES)
+    data = _load(req.get("path")) if image is None else image
     file_sha = hashlib.sha256(data).hexdigest()
     if op == "list":
         return dict({"status": "ok", "file_sha256": file_sha}, **S.list_model(data))
@@ -86,8 +90,9 @@ def handle(req):
         out = req.get("out")
         if not isinstance(out, str):
             raise G.GraphError("MISSING_FIELD", "out", "output path required")
-        # the output replaced any existing file of the project (sources, recordings data), and a
-        # symbolic link could lead outside it. The real path must lie inside the project; an existing file is
+        if "\0" in out:
+            raise G.GraphError("BAD_PARAM", "out", "a file path cannot contain a NUL character")
+        # the real path must lie inside the project (a symbolic link must not lead outside it); an existing file is
         # replaced only under runs/ (scratch; a retried request gives the same file) and never the input itself
         root = os.path.realpath(ROOT)
         out = _at_root(out)
@@ -111,7 +116,7 @@ def handle(req):
                 raise G.GraphError("BAD_PARAM", "blocks." + name, "object of parameters required")
             if known is None:
                 known = set(S.read(data, scope)[0]["blocks"])
-            if name not in known:   # F6: a misspelt block name without type parameters was accepted silently
+            if name not in known:   # a misspelt block name is refused, never ignored
                 raise G.GraphError("BAD_PARAM", "blocks." + name, "no such block in the model%s (names as given "
                                    "by {\"op\": \"read\"})" % (" scope %r" % scope if scope else ""))
             rest = sorted(k for k in ps if k not in S.WRITABLE_TYPES and not k.endswith("DataTypeStr"))
@@ -137,7 +142,7 @@ def handle(req):
             res_warn.append("no data-type parameter in the request: the output is a copy of the input")
         return {"status": "ok", "out": os.path.relpath(outp, root), "blocks_written": len(assign),
                 "params_written": sum(len(v) for v in assign.values()), "type_params_not_written": skipped,
-                # F6: what was done, block by block -- the value before (null: the file did not carry it) and after
+                # what was done, block by block -- the value before (null: the file did not carry it) and after
                 "written": written,
                 # keys of the request that are not data-type parameters (an fxopt solution block carries others)
                 "other_keys_not_written": not_types, "warnings": res_warn,
@@ -147,8 +152,8 @@ def handle(req):
 
 
 def _mem_limit():
-    """Per-run memory limit (without one a large request was killed by the kernel with no
-    structured answer). FX_MEM_BYTES, default 4 GiB; exceeding it is reported as OOM."""
+    """Per-run memory limit, so that a large request gets a structured answer instead of being killed by the
+    kernel. FX_MEM_BYTES, default 4 GiB; exceeding it is reported as OOM."""
     try:
         import resource
         lim = int(os.environ.get("FX_MEM_BYTES", str(4 << 30)))
@@ -169,7 +174,12 @@ def main():
             req = json.loads(raw.decode("utf-8"))
         except (ValueError, UnicodeDecodeError) as e:
             raise G.GraphError("BAD_JSON", "stdin", "invalid JSON: %s" % e)
-        res, rc = handle(req), 0
+        image = None
+        if (G.lookup_hits_fd() is not None and os.environ.get("FXSIM_MEMORY_IO") == "1"
+                and req.get("op") == "read"):
+            import base64
+            image = base64.b64decode(req.pop("_image"), validate=True)
+        res, rc = handle(req, image), 0
         res["input_sha256"] = sha
     except G.GraphError as e:
         import error_locations   # located on the request's own block
@@ -182,19 +192,26 @@ def main():
         import traceback
         tb = traceback.extract_tb(e.__traceback__)
         at = "%s:%d" % (os.path.basename(tb[-1].filename), tb[-1].lineno) if tb else "?"
-        # the place in the code (an INTERNAL on real models could not be located from outside)
+        # the place in the code, so that an INTERNAL error can be located
         res, rc = {"status": "error", "code": "INTERNAL", "where": "%s at %s" % (type(e).__name__, at),
                    "message": str(e)[:500], "input_sha256": sha}, 1
     if rc:
         G.with_next_step(res)
-        try:
-            os.makedirs(os.path.dirname(ERRLOG), exist_ok=True)
-            with open(ERRLOG, "a") as f:
-                f.write(json.dumps(res) + "\n")
-        except OSError:
-            pass
+        if G.lookup_hits_fd() is not None:
+            res["_facade_log"] = (ERRLOG, json.dumps(res) + "\n")
+        else:
+            _log_error(res)
     sys.stdout.write(json.dumps(res) + "\n")
     return rc
+
+
+def _log_error(res):
+    try:
+        os.makedirs(os.path.dirname(ERRLOG), exist_ok=True)
+        with open(ERRLOG, "a") as f:
+            f.write(json.dumps(res) + "\n")
+    except OSError:
+        pass
 
 
 if __name__ == "__main__":

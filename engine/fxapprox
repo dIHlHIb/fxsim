@@ -1,8 +1,8 @@
 #!/usr/bin/env -S python3 -I
 """fxapprox: lookup-table function approximation -- the breakpoints, the number of points and the table values of a
 1-D Lookup Table (linear interpolation, clip) for a named function, an input type and range and an absolute error
-tolerance, with the smallest storage it finds (recordings
-approximation; Fixed-Point Designer's FunctionApproximation is the original's counterpart).
+tolerance, with the smallest storage it finds (a lookup-table approximation, comparable in purpose to
+Fixed-Point Designer's FunctionApproximation).
 
 stdin: one JSON request; stdout: one JSON result. Every candidate's error is computed by the engine's bit-exact
 Lookup1D (C core) on every stored input value of the input type inside the range -- exhaustive; a double-precision
@@ -20,15 +20,17 @@ Request:
   time_budget_s  (default 60)
 Result: the Lookup1D parameters to drop into a design (block), memory_bits {total, breakpoints, table} (explicit:
 points x (breakpoint + table word); even spacing: points x table word + 2 x breakpoint word -- the first point and
-the spacing, as Fixed-Point Designer counts them), the worst error and its input, the candidates tried."""
+the spacing), the worst error and its input, the candidates tried."""
 import collections
 import hashlib
 import json
 import math
 import os
+import signal
 import sys
 import time
 
+CLI_STARTED = time.monotonic()
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
@@ -92,10 +94,10 @@ def _fit_type(lo, hi, w, signed=None):
 
 
 def _intermediate(table, tab_t, out_t):
-    """The interpolation's working type: at least the output's precision (it is not stored, so it costs no memory --
-    the original's log2 table meets its tolerance only so: 1.37x with the table type, 1.0x with the output's), wide
+    """The interpolation's working type: at least the output's precision (it is not stored, so it costs no memory, and
+    a coarser one can miss the tolerance), wide
     enough for the table values; signed for a falling table (an unsigned intermediate other than the table type with a
-    falling table is not recorded)."""
+    falling table is not supported yet)."""
     falling = any(b < a for a, b in zip(table, table[1:]))
     s = 1 if (tab_t[0] or falling or min(table) < 0) else 0   # a centred value may dip below 0
     f = max(out_t[2], tab_t[2])
@@ -154,13 +156,13 @@ class Evaluator:
 
     def block(self, bps, table, bp_t, tab_t, out_t, rm, even=None):
         p = {"type": "Lookup1D", "InterpMethod": "Linear point-slope", "ExtrapMethod": "Clip",
-             # (no UseLastTableValue: fxgraph ignores it on the host and listed it in ignored_parameters)
+             # (no UseLastTableValue: fxgraph ignores it on the host)
              "Table": _vec(_clip(table, tab_t)), "TableDataTypeStr": _fixdt(tab_t),
              "BreakpointsForDimension1DataTypeStr": _fixdt(bp_t), "OutDataTypeStr": _fixdt(out_t), "RndMeth": rm,
              # an interpolated value just past the output range (centred table values) saturates instead of wrapping
              # the interpolation works in the table's type (the library default 'Same as output' may not hold the
              # table values when the output type is finer)
-             # (a falling table with an unsigned intermediate other than the table type is not recorded -- recordings
+             # (a falling table with an unsigned intermediate other than the table type is not supported
              # -- so a falling table interpolates in the signed type one bit wider)
              "IntermediateResultsDataTypeStr": _fixdt(_intermediate(table, tab_t, out_t)),
              "SaturateOnIntegerOverflow": "on"}
@@ -324,12 +326,48 @@ def _reference(ref, in_t, ints):
     return f, tuple(ot)
 
 
-def solve(req):
-    t0 = time.monotonic()
-    allowed = {"function", "reference", "input", "output", "error", "spacing", "wordlengths", "rounding",
-               "time_budget_s"}
+class BudgetExpired(BaseException):
+    pass
+
+
+def solve(req, started=None):
     if not isinstance(req, dict):
         raise ApproxError("BAD_JSON", "stdin", "request must be a JSON object")
+    budget = _num(req.get("time_budget_s", 60), "time_budget_s")
+    if budget <= 0:
+        raise ApproxError("BAD_PARAM", "time_budget_s", "a positive time budget is required")
+    # Leave time to reap the core and encode the final response.
+    remaining = budget - min(0.30, budget * 0.02) - (time.monotonic() - started if started is not None else 0)
+    if remaining <= 0:
+        raise ApproxError("TIMEOUT", "time_budget_s", "The time budget expired during request decoding.")
+    if not hasattr(signal, "setitimer"):
+        raise ApproxError("UNSUPPORTED", "time_budget_s", "This host cannot enforce a wall-clock search deadline.")
+
+    deadline = time.monotonic() + remaining
+    def check_budget(*unused):
+        if time.monotonic() >= deadline:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            raise BudgetExpired()
+
+    # Dedicated CLI process. An interrupted subprocess.run kills and reaps its C worker.
+    checkpoint = {}
+    previous = signal.signal(signal.SIGALRM, check_budget)
+    try:
+        # Short ticks near the deadline also bound long reference evaluations.
+        signal.setitimer(signal.ITIMER_REAL, max(0.001, min(remaining - 0.25, 2**31 - 1)), 0.01)
+        return _solve(req, checkpoint, check_budget)
+    except BudgetExpired:
+        if "finish" in checkpoint:
+            return checkpoint["finish"](True)
+        raise ApproxError("TIMEOUT", "time_budget_s", "The budget expired before a table could be verified.") from None
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def _solve(req, checkpoint, check_budget):
+    allowed = {"function", "reference", "input", "output", "error", "spacing", "wordlengths", "rounding",
+               "time_budget_s"}
     extra = set(req) - allowed
     if extra:
         raise ApproxError("BAD_PARAM", sorted(extra)[0], "unknown request field (accepted: %s)" % ", ".join(sorted(allowed)))
@@ -367,7 +405,7 @@ def solve(req):
     bad = next((i for i in ints if not dom(math.ldexp(i, -in_t[2]))), None)
     if bad is not None:
         # a range whose ends are in the domain but which crosses a point outside it (reciprocal on
-        # [-1, 1] holds 0) ended in INTERNAL ZeroDivisionError
+        # [-1, 1] holds 0) is refused
         raise ApproxError("BAD_PARAM", "input", "%s is not defined at %g, which lies inside the range [%g, %g]: "
                           "split the range at that point and approximate each side on its own"
                           % (name, math.ldexp(bad, -in_t[2]), math.ldexp(il, -in_t[2]), math.ldexp(ih, -in_t[2])))
@@ -388,7 +426,6 @@ def solve(req):
     rm = req.get("rounding", "Floor")
     if rm not in ("Floor", "Ceiling", "Zero", "Nearest", "Round", "Convergent", "Simplest"):
         raise ApproxError("BAD_PARAM", "rounding", "a Simulink rounding method")
-    budget = _num(req.get("time_budget_s", 60), "time_budget_s")
     out_given = _type(req["output"]["type"], "output.type") if isinstance(req.get("output"), dict) and \
         "type" in req["output"] else None
     if "output" in req and out_given is None:
@@ -403,8 +440,8 @@ def solve(req):
         ev.ys = [fn.y[k] for k in range(len(ints))]   # the reference's bit-exact outputs, not an interpolation
     ymin, ymax = min(ev.ys), max(ev.ys)
     if out_given is None:
-        # default output type: the function's range at the largest allowed word length (the original's
-        # FunctionApproximation needs an OutputType; a coarse output would swallow the tolerance)
+        # default output type: the function's range at the largest allowed word length (a coarse
+        # output would swallow the tolerance)
         out_given = _fit_type(min(ymin, 0.0) if ymin < 0 else ymin, ymax, max(wls))
     # breakpoints are placed where the target changes: past the inputs over which it is constant at its first or
     # last value (a reference table clips there) the block clips to its end point as well, so the breakpoint type
@@ -417,10 +454,11 @@ def solve(req):
         i1 -= 1
     if i1 > i0:
         lo, hi = ev.xs[i0], ev.xs[i1]
-    best, tried, cut = None, [], False
+    best, tried = None, []
 
     def consider(kind, bp_t, tab_t, bps, even, centre=True):
         nonlocal best
+        check_budget()
         out_t = out_given or tab_t
         if not all(dom(b) for b in bps):   # a power-of-2 grid can start outside the function's domain (rsqrt at 0)
             return None
@@ -456,21 +494,45 @@ def solve(req):
 
     bp_cache = {}
     skipped = collections.Counter()   # why word-length pairs were not tried (NO_SOLUTION says why)
+
+    def finish(cut):
+        if best is None:
+            if cut:
+                raise ApproxError("TIMEOUT", "time_budget_s",
+                                  "Budget exhausted after %d fully checked candidates; no feasible table verified." % len(tried))
+            msg = ("no table with linear interpolation meets max_abs %g for %s on [%g, %g] with word lengths %s among "
+                   "the %d candidates checked bit-exactly (up to 4096 points; the search can skip word-length pairs, so this covers only the tables tried)"
+                   % (tol, name, lo_req, hi_req, wls, len(tried)))
+            raise ApproxError("NO_SOLUTION", "error.max_abs", msg + _refusal_note(ev) + _skip_note(skipped))
+        feas = sorted((c for c in tried if c["feasible"]), key=lambda c: c["memory_bits"])
+        return {"status": "ok", "function": name, "interpolation": "Linear point-slope", "extrapolation": "Clip",
+                "block": best["block"], "spacing": best["spacing"], "points": best["points"],
+                "memory_bits": best["memory_bits"],
+                "memory_rule": "explicit: points x (breakpoint + table word); even spacing: points x table word + 2 x "
+                               "breakpoint word (first point and spacing)",
+                "max_abs_error": best["max_abs_error"], "tolerance": tol,
+                "error_over_tolerance": round(best["max_abs_error"] / tol, 6), "at_input": best["at_input"],
+                "checked": {"inputs": len(ints), "method": "every stored input value of the input type in [min, max], "
+                            "bit-exact (fxgraph Lookup1D)"},
+                "search": {"candidates_checked": len(tried), "feasible": len(feas), "budget_exhausted": cut,
+                           "best_per_spacing": {k: next(({kk: c[kk] for kk in ("points", "breakpoint_type", "table_type",
+                                                                                "memory_bits", "max_abs_error")}
+                                                         for c in feas if c["spacing"] == k), None) for k in spacing}}}
+
+    checkpoint["finish"] = finish
     for tab_w in wls:
         for bp_w in wls:
-            if time.monotonic() - t0 > budget:
-                cut = True
-                break
+            check_budget()
             tab_t = _fit_type(min(ymin, 0.0) if ymin < 0 else ymin, ymax, tab_w)
             out_t = out_given or tab_t
-            # (recordings #11) no pruning on the quantisation steps: acceptance is max |error| <= tol, and a table / output
+            # no pruning on the quantisation steps: acceptance is max |error| <= tol, and a table / output
             # step at or above tol does not rule a solution out -- values the types hold exactly give error 0 (a
             # two-point sqrt table on [0, 1] with integer output and tol 1 LSB); every candidate is checked bit-exactly
             bp_t = _fit_type(lo, hi, bp_w, signed=lo < 0)
             if not bp_t[0] and _bp_type_refused(ev, bp_t, tab_t, out_t, lo, hi, rm):
                 # an unsigned breakpoint type the engine refuses (the fraction rule of
-                # unsigned breakpoints is recorded only where they inherit the input type) -- the signed type of the
-                # same word follows the recorded signed rule
+                # unsigned breakpoints is supported only where they inherit the input type) -- the signed type of the
+                # same word follows the supported signed rule
                 bp_t = _fit_type(lo, hi, bp_w, signed=True)
             ga, gb, _ = _grid(lo, hi, bp_t)
             if not (dom(ga) and dom(gb)):   # a coarse grid can reach 0 (reciprocal, log2)
@@ -558,32 +620,7 @@ def solve(req):
                         if consider("pow2", bp_t, tab_t, pts, (first, sp)) is not None and tried[-1]["feasible"]:
                             break
                     k -= 1
-        if cut:
-            break
-    if best is None:
-        if cut:   # (recordings #11) not a proof: the search stopped early
-            msg = ("no table with linear interpolation was found for max_abs %g for %s on [%g, %g] with word lengths %s "
-                   "before the time budget ran out (%d candidates checked bit-exactly); a larger time_budget_s searches "
-                   "further" % (tol, name, lo_req, hi_req, wls, len(tried)))
-        else:
-            msg = ("no table with linear interpolation meets max_abs %g for %s on [%g, %g] with word lengths %s among "
-                   "the %d candidates checked bit-exactly (every table / breakpoint word-length pair, up to 4096 points)"
-                   % (tol, name, lo_req, hi_req, wls, len(tried)))
-        raise ApproxError("NO_SOLUTION", "error.max_abs", msg + _refusal_note(ev) + _skip_note(skipped))
-    feas = sorted((c for c in tried if c["feasible"]), key=lambda c: c["memory_bits"])
-    return {"status": "ok", "function": name, "interpolation": "Linear point-slope", "extrapolation": "Clip",
-            "block": best["block"], "spacing": best["spacing"], "points": best["points"],
-            "memory_bits": best["memory_bits"],
-            "memory_rule": "explicit: points x (breakpoint + table word); even spacing: points x table word + 2 x "
-                           "breakpoint word (first point and spacing)",
-            "max_abs_error": best["max_abs_error"], "tolerance": tol,
-            "error_over_tolerance": round(best["max_abs_error"] / tol, 6), "at_input": best["at_input"],
-            "checked": {"inputs": len(ints), "method": "every stored input value of the input type in [min, max], "
-                        "bit-exact (fxgraph Lookup1D)"},
-            "search": {"candidates_checked": len(tried), "feasible": len(feas), "budget_exhausted": cut,
-                       "best_per_spacing": {k: next(({kk: c[kk] for kk in ("points", "breakpoint_type", "table_type",
-                                                                            "memory_bits", "max_abs_error")}
-                                                     for c in feas if c["spacing"] == k), None) for k in spacing}}}
+    return finish(False)
 
 
 def _skip_note(skipped):
@@ -609,13 +646,13 @@ def main():
         return rc_args
     raw = sys.stdin.buffer.read()
     sha = hashlib.sha256(raw).hexdigest()
-    t0 = time.monotonic()
+    t0 = CLI_STARTED
     try:
         try:
             req = json.loads(raw.decode("utf-8"))
         except (ValueError, UnicodeDecodeError) as e:
             raise ApproxError("BAD_JSON", "stdin", "invalid JSON: %s" % e)
-        out, rc = solve(req), 0
+        out, rc = solve(req, t0), 0
     except ApproxError as e:
         out, rc = {"status": "error", "code": e.code, "where": e.where, "message": e.message}, 1
     except MemoryError:
@@ -631,6 +668,8 @@ def main():
                 "no table meets max_abs within the limits given: allow a larger table (more breakpoints), wider "
                 "table / output word lengths, or a looser max_abs; the message lists which word-length pairs were "
                 "not tried and why")
+        elif out.get("code") == "TIMEOUT":
+            out["refusal_kind"], out["next_step"] = "request", "Increase time_budget_s or narrow the input domain."
         elif out.get("code") == "REFERENCE_UNSUPPORTED":
             out["refusal_kind"], out["next_step"] = "not_supported", (
                 "Use a supported numeric Lookup1D reference. Check the block setting and input type named in the diagnostic, then retry the reference block with fxgraph.")

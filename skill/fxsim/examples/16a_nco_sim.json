@@ -2,10 +2,10 @@
  "design": {
   "blocks": {
    "v": {
-    "type": "Inport"
+    "type": "Inport", "SampleTime": "1"
    },
    "x": {
-    "type": "Inport"
+    "type": "Inport", "SampleTime": "1"
    },
    "N": {
     "type": "HDLNCO",

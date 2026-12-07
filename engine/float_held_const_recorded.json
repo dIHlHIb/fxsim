@@ -1,0 +1,656 @@
+{
+ "about": "Nine public held-source designs, each verified against Simulink for its source period/phase, block clocks and integer output grid. FixedStepDiscrete, SingleTasking, unit solver step. steps includes the time-zero hit.",
+ "designs": [
+  {
+   "design": {
+    "blocks": {
+     "M": {
+      "Function": "max",
+      "Inputs": "2",
+      "type": "MinMax"
+     },
+     "N": {
+      "type": "Abs"
+     },
+     "P": {
+      "OutDataTypeStr": "Inherit: Inherit via back propagation",
+      "Value": "7",
+      "type": "Constant",
+      "SampleTime": "2"
+     },
+     "W": {
+      "Criteria": "u2 > Threshold",
+      "Threshold": "0",
+      "type": "Switch"
+     },
+     "a": {
+      "type": "Inport",
+      "SampleTime": "1"
+     },
+     "p": {
+      "type": "Inport",
+      "SampleTime": "1"
+     },
+     "q": {
+      "type": "Inport",
+      "SampleTime": "1"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "dport": 1,
+      "dst": "M",
+      "src": "a"
+     },
+     {
+      "dport": 2,
+      "dst": "M",
+      "src": "P"
+     },
+     {
+      "dport": 1,
+      "dst": "N",
+      "src": "M"
+     },
+     {
+      "dport": 1,
+      "dst": "W",
+      "src": "p"
+     },
+     {
+      "dport": 2,
+      "dst": "W",
+      "src": "N"
+     },
+     {
+      "dport": 3,
+      "dst": "W",
+      "src": "q"
+     },
+     {
+      "dport": 1,
+      "dst": "y",
+      "src": "W"
+     }
+    ]
+   },
+   "hw": "Intel->x86-64 (Windows64)",
+   "inputs": {
+    "a": "fixdt(1,17,0)",
+    "p": "fixdt(1,8,0)",
+    "q": "fixdt(1,8,0)"
+   },
+   "steps": 8
+  },
+  {
+   "design": {
+    "blocks": {
+     "M": {
+      "Function": "max",
+      "Inputs": "2",
+      "type": "MinMax"
+     },
+     "N": {
+      "type": "UnaryMinus"
+     },
+     "P": {
+      "OutDataTypeStr": "Inherit: Inherit via back propagation",
+      "Value": "7",
+      "type": "Constant",
+      "SampleTime": "2"
+     },
+     "W": {
+      "Criteria": "u2 > Threshold",
+      "Threshold": "0",
+      "type": "Switch"
+     },
+     "a": {
+      "type": "Inport",
+      "SampleTime": "1"
+     },
+     "p": {
+      "type": "Inport",
+      "SampleTime": "1"
+     },
+     "q": {
+      "type": "Inport",
+      "SampleTime": "1"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "dport": 1,
+      "dst": "M",
+      "src": "a"
+     },
+     {
+      "dport": 2,
+      "dst": "M",
+      "src": "P"
+     },
+     {
+      "dport": 1,
+      "dst": "N",
+      "src": "M"
+     },
+     {
+      "dport": 1,
+      "dst": "W",
+      "src": "p"
+     },
+     {
+      "dport": 2,
+      "dst": "W",
+      "src": "N"
+     },
+     {
+      "dport": 3,
+      "dst": "W",
+      "src": "q"
+     },
+     {
+      "dport": 1,
+      "dst": "y",
+      "src": "W"
+     }
+    ]
+   },
+   "hw": "Intel->x86-64 (Windows64)",
+   "inputs": {
+    "a": "fixdt(1,17,0)",
+    "p": "fixdt(1,8,0)",
+    "q": "fixdt(1,8,0)"
+   },
+   "steps": 8
+  },
+  {
+   "design": {
+    "blocks": {
+     "M": {
+      "Function": "max",
+      "Inputs": "2",
+      "type": "MinMax"
+     },
+     "P": {
+      "OutDataTypeStr": "Inherit: Inherit via back propagation",
+      "Value": "7",
+      "type": "Constant",
+      "SampleTime": "2"
+     },
+     "W": {
+      "Criteria": "u2 > Threshold",
+      "Threshold": "0",
+      "type": "Switch"
+     },
+     "a": {
+      "type": "Inport",
+      "SampleTime": "1"
+     },
+     "p": {
+      "type": "Inport",
+      "SampleTime": "1"
+     },
+     "q": {
+      "type": "Inport",
+      "SampleTime": "1"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "dport": 1,
+      "dst": "M",
+      "src": "a"
+     },
+     {
+      "dport": 2,
+      "dst": "M",
+      "src": "P"
+     },
+     {
+      "dport": 1,
+      "dst": "W",
+      "src": "p"
+     },
+     {
+      "dport": 2,
+      "dst": "W",
+      "src": "M"
+     },
+     {
+      "dport": 3,
+      "dst": "W",
+      "src": "q"
+     },
+     {
+      "dport": 1,
+      "dst": "y",
+      "src": "W"
+     }
+    ]
+   },
+   "hw": "ASIC/FPGA->ASIC/FPGA",
+   "inputs": {
+    "a": "fixdt(1,17,0)",
+    "p": "fixdt(1,8,0)",
+    "q": "fixdt(1,8,0)"
+   },
+   "steps": 8
+  },
+  {
+   "design": {
+    "blocks": {
+     "M": {
+      "Function": "max",
+      "Inputs": "2",
+      "type": "MinMax"
+     },
+     "N": {
+      "type": "Abs"
+     },
+     "P": {
+      "OutDataTypeStr": "Inherit: Inherit via back propagation",
+      "Value": "7",
+      "type": "Constant",
+      "SampleTime": "2"
+     },
+     "W": {
+      "Criteria": "u2 > Threshold",
+      "Threshold": "0",
+      "type": "Switch"
+     },
+     "a": {
+      "type": "Inport",
+      "SampleTime": "1"
+     },
+     "p": {
+      "type": "Inport",
+      "SampleTime": "1"
+     },
+     "q": {
+      "type": "Inport",
+      "SampleTime": "1"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "dport": 1,
+      "dst": "M",
+      "src": "a"
+     },
+     {
+      "dport": 2,
+      "dst": "M",
+      "src": "P"
+     },
+     {
+      "dport": 1,
+      "dst": "N",
+      "src": "M"
+     },
+     {
+      "dport": 1,
+      "dst": "W",
+      "src": "p"
+     },
+     {
+      "dport": 2,
+      "dst": "W",
+      "src": "N"
+     },
+     {
+      "dport": 3,
+      "dst": "W",
+      "src": "q"
+     },
+     {
+      "dport": 1,
+      "dst": "y",
+      "src": "W"
+     }
+    ]
+   },
+   "hw": "ASIC/FPGA->ASIC/FPGA",
+   "inputs": {
+    "a": "fixdt(1,17,0)",
+    "p": "fixdt(1,8,0)",
+    "q": "fixdt(1,8,0)"
+   },
+   "steps": 8
+  },
+  {
+   "design": {
+    "blocks": {
+     "M": {
+      "Function": "max",
+      "Inputs": "2",
+      "type": "MinMax"
+     },
+     "N": {
+      "LowerLimit": "-100",
+      "UpperLimit": "100",
+      "type": "Saturation"
+     },
+     "P": {
+      "OutDataTypeStr": "Inherit: Inherit via back propagation",
+      "Value": "7",
+      "type": "Constant",
+      "SampleTime": "2"
+     },
+     "W": {
+      "Criteria": "u2 > Threshold",
+      "Threshold": "0",
+      "type": "Switch"
+     },
+     "a": {
+      "type": "Inport",
+      "SampleTime": "1"
+     },
+     "p": {
+      "type": "Inport",
+      "SampleTime": "1"
+     },
+     "q": {
+      "type": "Inport",
+      "SampleTime": "1"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "dport": 1,
+      "dst": "M",
+      "src": "a"
+     },
+     {
+      "dport": 2,
+      "dst": "M",
+      "src": "P"
+     },
+     {
+      "dport": 1,
+      "dst": "N",
+      "src": "M"
+     },
+     {
+      "dport": 1,
+      "dst": "W",
+      "src": "p"
+     },
+     {
+      "dport": 2,
+      "dst": "W",
+      "src": "N"
+     },
+     {
+      "dport": 3,
+      "dst": "W",
+      "src": "q"
+     },
+     {
+      "dport": 1,
+      "dst": "y",
+      "src": "W"
+     }
+    ]
+   },
+   "hw": "ASIC/FPGA->ASIC/FPGA",
+   "inputs": {
+    "a": "fixdt(1,17,0)",
+    "p": "fixdt(1,8,0)",
+    "q": "fixdt(1,8,0)"
+   },
+   "steps": 8
+  },
+  {
+   "design": {
+    "blocks": {
+     "B": {
+      "InitialCondition": "0.1",
+      "type": "UnitDelay"
+     },
+     "K": {
+      "Value": "0.25",
+      "type": "Constant",
+      "SampleTime": "2"
+     },
+     "S": {
+      "Inputs": "++",
+      "type": "Sum"
+     },
+     "x": {
+      "type": "Inport",
+      "SampleTime": "1"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "dport": 1,
+      "dst": "S",
+      "src": "x"
+     },
+     {
+      "dport": 2,
+      "dst": "S",
+      "src": "K"
+     },
+     {
+      "dport": 1,
+      "dst": "B",
+      "src": "S"
+     },
+     {
+      "dport": 1,
+      "dst": "y",
+      "src": "B"
+     }
+    ]
+   },
+   "hw": "Intel->x86-64 (Windows64)",
+   "inputs": {
+    "x": "double"
+   },
+   "steps": 40
+  },
+  {
+   "design": {
+    "blocks": {
+     "B": {
+      "LowerLimit": "-4",
+      "OutDataTypeStr": "Inherit: Same as input",
+      "RndMeth": "Floor",
+      "UpperLimit": "4",
+      "ZeroCross": "on",
+      "type": "Saturation"
+     },
+     "K": {
+      "SampleTime": "2",
+      "Value": "0.3",
+      "type": "Constant"
+     },
+     "S": {
+      "AccumDataTypeStr": "Inherit: Inherit via internal rule",
+      "Inputs": "++",
+      "OutDataTypeStr": "Inherit: Inherit via internal rule",
+      "RndMeth": "Floor",
+      "SaturateOnIntegerOverflow": "on",
+      "type": "Sum"
+     },
+     "x": {
+      "type": "Inport",
+      "SampleTime": "1"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "dport": 1,
+      "dst": "S",
+      "src": "x"
+     },
+     {
+      "dport": 2,
+      "dst": "S",
+      "src": "K"
+     },
+     {
+      "dport": 1,
+      "dst": "B",
+      "src": "S"
+     },
+     {
+      "dport": 1,
+      "dst": "y",
+      "src": "B"
+     }
+    ]
+   },
+   "hw": "Intel->x86-64 (Windows64)",
+   "inputs": {
+    "x": "fixdt(1,16,8)"
+   },
+   "steps": 40
+  },
+  {
+   "design": {
+    "blocks": {
+     "B": {
+      "Gain": "0.3",
+      "OutDataTypeStr": "Inherit: Inherit via internal rule",
+      "ParamDataTypeStr": "Inherit: Inherit via internal rule",
+      "RndMeth": "Floor",
+      "SaturateOnIntegerOverflow": "off",
+      "type": "Gain",
+      "SampleTime": "2"
+     },
+     "K": {
+      "SampleTime": "inf",
+      "Value": "0.3",
+      "type": "Constant"
+     },
+     "S": {
+      "AccumDataTypeStr": "Inherit: Inherit via internal rule",
+      "Inputs": "++",
+      "OutDataTypeStr": "Inherit: Inherit via internal rule",
+      "RndMeth": "Floor",
+      "SaturateOnIntegerOverflow": "on",
+      "type": "Sum"
+     },
+     "x": {
+      "type": "Inport",
+      "SampleTime": "1"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "dport": 1,
+      "dst": "B",
+      "src": "K"
+     },
+     {
+      "dport": 1,
+      "dst": "S",
+      "src": "B"
+     },
+     {
+      "dport": 2,
+      "dst": "S",
+      "src": "x"
+     },
+     {
+      "dport": 1,
+      "dst": "y",
+      "src": "S"
+     }
+    ]
+   },
+   "hw": "Intel->x86-64 (Windows64)",
+   "inputs": {
+    "x": "fixdt(1,16,8)"
+   },
+   "steps": 40
+  },
+  {
+   "design": {
+    "blocks": {
+     "B": {
+      "Gain": "0.3",
+      "OutDataTypeStr": "Inherit: Inherit via internal rule",
+      "ParamDataTypeStr": "Inherit: Inherit via internal rule",
+      "RndMeth": "Floor",
+      "SaturateOnIntegerOverflow": "off",
+      "type": "Gain"
+     },
+     "K": {
+      "SampleTime": "2",
+      "Value": "0.3",
+      "type": "Constant"
+     },
+     "S": {
+      "AccumDataTypeStr": "Inherit: Inherit via internal rule",
+      "Inputs": "++",
+      "OutDataTypeStr": "Inherit: Inherit via internal rule",
+      "RndMeth": "Floor",
+      "SaturateOnIntegerOverflow": "on",
+      "type": "Sum"
+     },
+     "x": {
+      "type": "Inport",
+      "SampleTime": "1"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "dport": 1,
+      "dst": "B",
+      "src": "K"
+     },
+     {
+      "dport": 1,
+      "dst": "S",
+      "src": "B"
+     },
+     {
+      "dport": 2,
+      "dst": "S",
+      "src": "x"
+     },
+     {
+      "dport": 1,
+      "dst": "y",
+      "src": "S"
+     }
+    ]
+   },
+   "hw": "Intel->x86-64 (Windows64)",
+   "inputs": {
+    "x": "fixdt(1,16,8)"
+   },
+   "steps": 40
+  }
+ ]
+}

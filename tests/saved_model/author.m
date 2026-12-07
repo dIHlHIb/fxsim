@@ -1,0 +1,14 @@
+m='portDelay';
+new_system(m);
+set_param(m,'SolverType','Fixed-step','Solver','FixedStepDiscrete','FixedStep','0.25','StopTime','1');
+add_block('simulink/Sources/In1',[m '/drive'],'OutDataTypeStr','fixdt(1,12,3)','SampleTime','0.25');
+add_block('simulink/Discrete/Unit Delay',[m '/memory'],'InitialCondition','0');
+add_block('simulink/Sinks/Out1',[m '/response']);
+add_line(m,'drive/1','memory/1');
+add_line(m,'memory/1','response/1');
+x=fi([1.25;-2;3.5;0;-0.125],1,12,3);
+ds=Simulink.SimulationData.Dataset;
+ds=ds.addElement(timeseries(x,(0:4)'*0.25),'drive');
+set_param(m,'LoadExternalInput','on','ExternalInput','ds');
+out=sim(m);
+save_system(m,[m '.slx']);

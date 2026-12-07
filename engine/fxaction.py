@@ -1,5 +1,5 @@
 """Switch Case action subsystems, Merge and Data Store blocks, lowered to blocks the
-engine already runs. Rules from recordings (the native 17 models, every step):
+engine already runs. Rules:
 
 - Switch Case (input int8; CaseConditions a cell of integers or integer vectors, e.g. '{1, [2 3]}'; ShowDefaultCase
   on): output port k is active when the input equals one of case k's values; the default port when none does. Lowered
@@ -11,15 +11,15 @@ engine already runs. Rules from recordings (the native 17 models, every step):
 - Merge (Inputs n, InitialOutput 0 or []): each input from an action subsystem of one Switch Case that has a default
   port, the n inputs covering every port of it -- exactly one runs each step, and the Merge passes its output.
   Simulink refuses a Merge fed by a block outside a conditionally executed subsystem
-  (Simulink:blocks:InvMergeConnNonCondSubsysSrc); other Merges were not recorded.
+  (Simulink:blocks:InvMergeConnNonCondSubsysSrc); other Merges are not supported yet.
 - Data Store (one DataStoreMemory with InitialValue and an explicit fixed-point OutDataTypeStr, one DataStoreRead and
   one DataStoreWrite of its DataStoreName): read before write gives the value written in the previous step
   (InitialValue at step 0), write before read the value written in the same step. The order: a data path from the
   read to the write forces read first (Simulink warns UnableToHonorPriorityInTask0 if the Priority says otherwise),
-  else the lower Priority runs first; equal or missing priorities were not recorded.
+  else the lower Priority runs first; equal or missing priorities are not supported yet.
 - If: refused, with Switch Case on an integer as the way round. Simulink refuses an If input of a fixdt type
   (Simulink:DataType:InvInputPortDataType); it runs int8 / uint8 / boolean inputs,
-  whose If semantics are not recorded here.
+  whose If semantics are not supported yet here.
 """
 import re
 
@@ -36,7 +36,7 @@ PARAMS = {"SwitchCase": {"CaseConditions": "{1}", "ShowDefaultCase": "on"},
                             "Indices": "1", "OutputSizes": "1"},
           "DataStoreWrite": {"DataStoreName": "A", "Priority": "", "IndexOptions": "Index vector (dialog)",
                              "Indices": "1", "OutputSizes": "1"}}
-# a read / write of the whole store only (the saved models' defaults); element selection not recorded
+# a read / write of the whole store only (the saved models' defaults); element selection not supported
 DS_WHOLE = {"IndexOptions": "Index vector (dialog)", "Indices": "1", "OutputSizes": "1"}
 
 
@@ -84,7 +84,7 @@ def _cases(text, where):
         _refuse(where, "CaseConditions must be a cell array of integers, e.g. '{1, [2 3]}'", "BAD_PARAM")
     body, out, k = t[1:-1].strip(), [], 0
     if re.search(r"[;:]", body) and re.fullmatch(r"[-\d\s,;:\[\]]*", body):
-        # recordings: '{[1;2], 3}', '{1:3, 4}' are valid CaseConditions (Simulink runs them); only the forms
+        # '{[1;2], 3}', '{1:3, 4}' are valid CaseConditions (Simulink runs them); only the forms
         # '{1, [2 3]}' are read here -- not supported, not a malformed request
         _refuse(where, "CaseConditions %r: column vectors (;) and ranges (:) are valid in Simulink but not read here; "
                 "write each case as an integer or a row of integers, e.g. '{[1 2], 3}'" % text)
@@ -93,7 +93,7 @@ def _cases(text, where):
         try:
             out.append([int(v) for v in vals])
         except ValueError:
-            _refuse(where, "case values must be integers (recorded: '{1, [2 3]}')", "BAD_PARAM")
+            _refuse(where, "case values must be integers (supported: '{1, [2 3]}')", "BAD_PARAM")
     rest = re.sub(r"\[[^\]]*\]|-?\d+|,|\s", "", body)
     if rest or not out or any(not c for c in out):
         _refuse(where, "CaseConditions must be a cell array of integers or integer vectors, e.g. '{1, [2 3]}'",
@@ -111,7 +111,7 @@ NO_FEEDTHROUGH = ("UnitDelay", "Delay", "Memory", "DiscreteIntegrator", "TappedD
 
 def _reaches(lines, a, b, blocks=None):
     """True when a data path leads from block a to block b (with blocks: a path with direct feedthrough only -- one
-    through a Unit Delay does not order the two, recordings)."""
+    through a Unit Delay does not order the two)."""
     nxt = {}
     for ln in lines:
         nxt.setdefault(ln["src"], []).append(ln["dst"])
@@ -131,7 +131,7 @@ def _reaches(lines, a, b, blocks=None):
 
 
 def rewrite(spec, info):
-    """spec with the recordings blocks lowered; type checks queued in info["action_checks"]."""
+    """spec with the blocks lowered; type checks queued in info["action_checks"]."""
     blocks = dict(spec["blocks"])
     lines = [dict(ln) for ln in spec.get("lines", [])]
     checks = info.setdefault("action_checks", [])
@@ -143,7 +143,7 @@ def rewrite(spec, info):
             # simulated here
             _refuse("design.blocks." + n, ('If block: not simulated by fxsim (Simulink refuses an If input '
                 'of a fixdt type -- Simulink:DataType:InvInputPortDataType -- '
-                'and its behaviour on integer / boolean inputs is not recorded); '
+                'and its behaviour on integer / boolean inputs is not supported yet); '
                 'branch with a Switch Case on an integer signal instead'))
         if t in ("IfActionPort", "SwitchCaseActionPort"):
             _refuse("design.blocks.%s.type" % n, "write an action subsystem's port as type ActionPort", "BAD_PARAM")
@@ -159,12 +159,11 @@ def rewrite(spec, info):
         where = "design.blocks." + n
         cases = _cases(p["CaseConditions"], where + ".CaseConditions")
         if any(not -128 <= v <= 127 for c in cases for v in c):
-            # recordings (helper D6b): a case value outside the int8 input's range was refused through the internal
-            # comparison as a Simulink parameter overflow, but Simulink runs it (the case never matches)
+            # a case value outside the int8 input's range: Simulink runs it (the case never matches)
             _refuse(where + ".CaseConditions", "a case value outside the int8 range -128 .. 127: Simulink runs it (the "
-                    "case never matches) but this was not recorded -- not computed")
+                    "case never matches) but this is not supported yet -- not computed")
         if p["ShowDefaultCase"] != "on":
-            _refuse(where + ".ShowDefaultCase", "a Switch Case without its default port was not recorded "
+            _refuse(where + ".ShowDefaultCase", "a Switch Case without its default port is not supported yet "
                     "(ShowDefaultCase on)")
         src = into.get((n, 1))
         if src is None:
@@ -240,7 +239,7 @@ def rewrite(spec, info):
         if m < 2:
             _refuse(where + ".Inputs", "an integer of at least 2", "BAD_PARAM")
         if p["InitialOutput"] not in ("0", "[]"):
-            _refuse(where + ".InitialOutput", "InitialOutput 0 or [] (recorded; with a default case it is never "
+            _refuse(where + ".InitialOutput", "InitialOutput 0 or [] (supported; with a default case it is never "
                     "used)")
         for ln in lines:
             if ln.get("dst") == n:
@@ -250,15 +249,14 @@ def rewrite(spec, info):
                 if other and isinstance(blocks.get(s_), dict) and blocks[s_].get("type") == "EnabledOutport":
                     # (an input from outside an action subsystem is refused below: InvMergeConnNonCondSubsysSrc)
                     # a signal into a Merge input may not branch to another block (Simulink:
-                    # InvMergeConnMultDst); it was answered
+                    # InvMergeConnMultDst)
                     _refuse(where, "Merge %s input from %s also feeds %s: Simulink rejects a Merge input that branches "
                             "(InvMergeConnMultDst)" % (n, s_, ", ".join(sorted(other))), "PORT_TYPE_INVALID")
         srcs, owners = [], []
         for k in range(1, m + 1):
             ln = into.get((n, k))
             if ln is None:
-                # Simulink grounds an unconnected Merge input and runs (it was called a request
-                # error)
+                # Simulink grounds an unconnected Merge input and runs
                 _refuse(where, "Merge input port %d is not connected; Simulink grounds an unconnected input and runs, "
                         "which is not supported here -- connect every Merge input" % k)
             s = ln["src"]
@@ -268,7 +266,7 @@ def rewrite(spec, info):
                         "refuses a Merge fed from outside a conditionally executed subsystem "
                         "(Simulink:blocks:InvMergeConnNonCondSubsysSrc)" % (k, s), "TYPE_MISMATCH")
             if str(blocks[s].get("OutputWhenDisabled", "held")).strip() != "held":
-                # recordings (helper D4): Simulink refuses a Merge fed by an output reset when disabled
+                # Simulink refuses a Merge fed by an output reset when disabled
                 _refuse(where, "Merge input %d comes from %s, whose OutputWhenDisabled is %r: Simulink refuses a "
                         "Merge fed by an output that is reset when its subsystem does not run "
                         "(Simulink:blocks:InvMergeConnSrcResetOnDisable); use 'held'"
@@ -279,7 +277,7 @@ def rewrite(spec, info):
         ports = sorted(o[1] for o in owners)
         if len(scs) != 1 or ports != list(range(1, len(sc_ports[next(iter(scs))]) + 1)):
             _refuse(where, "a Merge whose inputs do not cover every port (default included) of one Switch Case: some "
-                    "step runs none or two of them -- not recorded (recordings cover one Switch Case with "
+                    "step runs none or two of them -- not supported yet (supported: one Switch Case with "
                     "its default)")
         sc = next(iter(scs))
         act = [sc_ports[sc][o[1] - 1] for o in owners]
@@ -300,10 +298,9 @@ def rewrite(spec, info):
         if b.get("type") in ("DataStoreMemory", "DataStoreRead", "DataStoreWrite"):
             p = _params(n, b)
             stores.setdefault(p["DataStoreName"], {}).setdefault(b["type"], []).append((n, p))
-    # recordings (silent wrong, helper D1-D3): a Data Store read / write inside an action or enabled subsystem was run
-    # as if it executed every step, with the Priority compared across subsystem levels (D1a: Simulink r = 192, 6393,
-    # 6393, 6393; engine 192, 6393, 2958, -5541). Only stores whose blocks all sit outside conditionally executed
-    # subsystems, at one level, were recorded -- the rest is refused
+    # a Data Store read / write inside an action or enabled subsystem does not execute every step, and its Priority
+    # is not compared across subsystem levels. Only stores whose blocks all sit outside conditionally executed
+    # subsystems, at one level, are supported -- the rest is refused
     conditional = {n.rsplit("/", 1)[0] for n, b in blocks.items() if isinstance(b, dict) and "/" in n
                    and b.get("type") in ("EnablePort", "ActionPort", "TriggerPort", "StateControl")}
     for name, parts in stores.items():
@@ -313,38 +310,38 @@ def rewrite(spec, info):
         for x in allb:
             if any(x.startswith(c + "/") for c in conditional):
                 _refuse("design.blocks." + x, "data store %r: a Data Store block inside an action or enabled "
-                        "subsystem runs only in the steps that subsystem runs; not recorded -- keep the "
+                        "subsystem runs only in the steps that subsystem runs; not supported yet -- keep the "
                         "Data Store Memory, Read and Write outside conditionally executed subsystems" % name)
         if len(mem) > 1:
             # two stores of one name (one per model instance, or a parent store next to a
             # referenced model's own) -- separate stores in Simulink; the inlined read sees one name twice
             _refuse(where, "data store %r: %d Data Store Memory blocks of that name (%s) -- separate stores (one per "
-                    "scope or model instance); only one store of a name was recorded" % (name, len(mem), ", ".join(
+                    "scope or model instance); only one store of a name is supported" % (name, len(mem), ", ".join(
                         x for x, _ in mem)))
         if len({x.rsplit("/", 1)[0] if "/" in x else "" for x in allb}) != 1:
             _refuse(where, "data store %r: its Memory, Read and Write sit at different subsystem levels; only one "
-                    "level was recorded (Priority is not compared across levels)" % name)
+                    "level is supported (Priority is not compared across levels)" % name)
         if len(mem) != 1:
             _refuse(where, "data store %r: %d Data Store Memory blocks (one required)" % (name, len(mem)), "BAD_PARAM")
         if len(rd) != 1 or len(wr) != 1:
-            _refuse(where, 'data store %r with %d reads and %d writes: one read and one write recorded'
+            _refuse(where, 'data store %r with %d reads and %d writes: one read and one write supported'
                     "" % (name, len(rd), len(wr)))
         (mn, mp), (rn, rp), (wn, wp) = mem[0], rd[0], wr[0]
         for bn_, bp_ in ((rn, rp), (wn, wp)):
             for k_, v_ in DS_WHOLE.items():
                 if bp_[k_] != v_:
-                    _refuse("design.blocks.%s.%s" % (bn_, k_), "data store element selection (%s %r) was not "
-                            "recorded: read / write the whole store" % (k_, bp_[k_]))
+                    _refuse("design.blocks.%s.%s" % (bn_, k_), "data store element selection (%s %r) is not "
+                            "supported: read / write the whole store" % (k_, bp_[k_]))
         if not mp["InitialValue"].strip().strip("[]").strip():
-            # an empty initial value -- refused at the store (it pointed at the lowered read)
+            # an empty initial value -- refused at the store
             _refuse("design.blocks.%s.InitialValue" % mn, "data store %r with an empty initial value %r: a numeric "
-                    "initial value was recorded" % (name, mp["InitialValue"]))
+                    "initial value is supported" % (name, mp["InitialValue"]))
         if len(mp["InitialValue"].strip().strip("[]").replace(",", " ").replace(";", " ").split()) > 1:
-            # a vector store (Simulink runs it); the refusal came from the lowered Unit Delay
+            # a vector store (Simulink runs it): not supported yet
             _refuse("design.blocks.%s.InitialValue" % mn, "data store %r with the initial value %s (a vector store): "
-                    "only a scalar store was recorded" % (name, mp["InitialValue"]))
+                    "only a scalar store is supported" % (name, mp["InitialValue"]))
         if not mp["OutDataTypeStr"] or not mp["OutDataTypeStr"].startswith("fixdt("):
-            _refuse("design.blocks.%s.OutDataTypeStr" % mn, "give the data store an explicit fixdt type (recorded: "
+            _refuse("design.blocks.%s.OutDataTypeStr" % mn, "give the data store an explicit fixdt type (supported: "
                     "fixdt(1,16,8))")
         wl = into.get((wn, 1))
         if wl is None:
@@ -352,8 +349,8 @@ def rewrite(spec, info):
         if _reaches(lines, rn, wn, blocks):
             read_first = True    # the data path decides (Simulink warns if the Priority says otherwise)
         else:
-            # recordings (silent wrong): a path from the read to the write only through a Unit Delay does not
-            # order them -- Simulink then runs the write first unless the Priority says the read (recorded: no
+            # a path from the read to the write only through a Unit Delay does not
+            # order them -- Simulink then runs the write first unless the Priority says the read (supported: no
             # priority and read 2 / write 1 write first, read 1 / write 2 read first); the Priority decides, as with
             # no path (an unprioritised one of these is refused below)
             try:
@@ -363,15 +360,15 @@ def rewrite(spec, info):
             if pr is None or pr == pw:
                 _refuse("design.blocks.%s.Priority" % rn, "data store %r: with no direct-feedthrough data path from "
                         "the read to the write (none, or one through a Unit Delay), give the read and the write "
-                        "different Priority values (the lower runs first); equal or missing priorities were not "
-                        "recorded" % name)
+                        "different Priority values (the lower runs first); equal or missing priorities are not "
+                        "supported yet" % name)
             read_first = pr < pw
         checks.append(("data_store", wn, (wl["src"], int(wl.get("sport", 1))), mp["OutDataTypeStr"]))
         if read_first:
             blocks[rn] = {"type": "UnitDelay", "InitialCondition": mp["InitialValue"]}
             # the written signal converted to the store type first (a no-op: the write's input has
-            # the store type, checked below) -- the delay of a pure loop read -> Unit Delay -> write had no type
-            # source (an inheritance cycle) although the store's type is explicit
+            # the store type, checked below) -- this gives the delay of a pure loop read -> Unit Delay -> write a
+            # type source (no inheritance cycle), as the store's type is explicit
             cv_ = INTERNAL + rn + "/store"
             blocks[cv_] = {"type": "DataTypeConversion", "OutDataTypeStr": mp["OutDataTypeStr"], "RndMeth": "Floor",
                            "SaturateOnIntegerOverflow": "off"}
@@ -393,20 +390,20 @@ def rewrite(spec, info):
 
 
 def post_compile(d, info, port_block, type_str):
-    """The type checks the rules were recorded with."""
+    """The type checks the rules are supported with."""
     for c in info.get("action_checks", []):
         if c[0] == "switch_case":
             s = port_block(info, c[2][0], c[2][1], "design.blocks." + c[1])
             if d.otype.get(s) != (1, 8, 0):
-                _refuse("design.blocks." + c[1], 'Switch Case input of type %s: recorded with int8 only'
+                _refuse("design.blocks." + c[1], 'Switch Case input of type %s: supported with int8 only'
                         "" % (type_str(d, s)))
         elif c[0] == "merge":
             ts = {d.otype.get(port_block(info, s, 1, "design.blocks." + c[1])) for s in c[2]}
             if len(ts) != 1:
-                _refuse("design.blocks." + c[1], "Merge inputs of different types (not recorded)")
+                _refuse("design.blocks." + c[1], "Merge inputs of different types (not supported yet)")
         elif c[0] == "data_store":
             s = port_block(info, c[2][0], c[2][1], "design.blocks." + c[1])
             want = G._fixdt(c[3], "design.blocks.%s.OutDataTypeStr" % c[1])
             if d.otype.get(s) != want:
                 _refuse("design.blocks." + c[1], "Data Store Write input of type %s into a %s store: a conversion "
-                        "on writing was not recorded -- convert it first" % (type_str(d, s), c[3]))
+                        "on writing is not supported yet -- convert it first" % (type_str(d, s), c[3]))

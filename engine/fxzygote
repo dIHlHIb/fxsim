@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Per-session fork server for one engine tool (internal; started and used only by the fxsim facade).
+
+argv: <tool> <control socket fd>. The server lays out sys.path as the tool script does and imports exactly the
+modules the script imports at its top level, in the script's order, and does nothing else: no request is ever run
+in this process. For each request it forks; the child takes the request's stdin / stdout / stderr / lookup-hits
+descriptors, the request's environment and the tree as working directory, executes the whole tool script as
+__main__ (its environment-dependent constants are read there), flushes and exits. The server reports the child's
+exit code as subprocess does (-signal when killed). It exits when the control socket is closed."""
+import ast
+import builtins
+import json
+import os
+import signal
+import socket
+import sys
+import traceback
+import types
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOOL = sys.argv[1]
+SCRIPT = os.path.join(HERE, TOOL)
+CONTROL = socket.socket(fileno=int(sys.argv[2]))
+BASE_PATH = list(sys.path)          # as a fresh `python3 -I -B engine/<tool>` starts (script directory first)
+SOURCE = open(SCRIPT, "rb").read()
+CODE = compile(SOURCE, SCRIPT, "exec", dont_inherit=True)
+
+
+def _preload():
+    """The script's own top-level setup, minus everything that reads the environment or runs work: sys.path
+    inserts, HERE / ROOT, sys.dont_write_bytecode and the import statements, in the script's order."""
+    tree = ast.parse(SOURCE, SCRIPT)
+    keep = []
+    for node in tree.body:
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            keep.append(node)
+        elif isinstance(node, ast.Assign) and all(isinstance(t, ast.Name) and t.id in ("HERE", "ROOT")
+                                                  for t in node.targets):
+            keep.append(node)
+        elif isinstance(node, ast.Assign) and len(node.targets) == 1 and \
+                ast.unparse(node.targets[0]) == "sys.dont_write_bytecode":
+            keep.append(node)
+        elif isinstance(node, ast.Expr) and isinstance(node.value, ast.Call) and \
+                ast.unparse(node.value.func) in ("sys.path.insert", "sys.path.append"):
+            keep.append(node)
+    module = ast.Module(body=keep, type_ignores=[])
+    exec(compile(module, SCRIPT, "exec", dont_inherit=True), {"__name__": "__fxzygote_preload__", "__file__": SCRIPT,
+                                                              "__builtins__": builtins})
+
+
+def _child(meta, fds):
+    import fcntl
+    target = int(meta["hits_fd"])
+    # copies above every number in use or targeted (always within the open-file limit, which the facade's own
+    # descriptor numbers already respect), then onto the numbers a fresh process would have
+    base = max([target, 2] + list(fds)) + 1
+    high = [fcntl.fcntl(fd, fcntl.F_DUPFD, base) for fd in fds]
+    for fd in fds:
+        os.close(fd)
+    os.dup2(high[0], 0)
+    os.dup2(high[1], 1)
+    os.dup2(high[2], 2)
+    os.dup2(high[3], target, inheritable=True)
+    status_w = high[4]
+    lo = 3
+    for k in sorted({target, status_w}):
+        if k >= lo:
+            os.closerange(lo, k)
+            lo = k + 1
+    os.closerange(lo, 1 << 16)
+    os.chdir(meta["cwd"])
+    os.write(status_w, b"wired\n")     # the request is now this process's own: from here on it runs as before
+    os.environ.clear()
+    os.environ.update(meta["env"])
+    sys.argv = [meta["argv0"]]
+    sys.path[:] = BASE_PATH
+    main = types.ModuleType("__main__")
+    main.__dict__.update(__file__=SCRIPT, __builtins__=builtins, __cached__=None, __loader__=None, __spec__=None,
+                         __package__=None)
+    sys.modules["__main__"] = main
+    code = 0
+    try:
+        exec(CODE, main.__dict__)
+    except SystemExit as e:
+        c = e.code
+        if c is None:
+            code = 0
+        elif isinstance(c, int):
+            code = c
+        else:
+            print(c, file=sys.stderr)
+            code = 1
+    except BaseException as e:   # noqa: BLE001 -- what a fresh interpreter prints and returns for an uncaught error
+        tb = e.__traceback__.tb_next if e.__traceback__ is not None else None
+        traceback.print_exception(type(e), e, tb)
+        code = 1
+    rc = code & 0xFF
+    try:
+        sys.stdout.flush()
+    finally:
+        try:
+            sys.stderr.flush()
+        finally:
+            try:
+                os.write(status_w, b"%d\n" % rc)    # the child's own exit code, readable even if the server dies
+            finally:
+                os._exit(rc)
+
+
+def serve():
+    while True:
+        try:
+            head, fds, _flags, _addr = socket.recv_fds(CONTROL, 8, 8)   # the descriptors travel with the header
+            if not head:
+                return
+            while len(head) < 8:
+                more = CONTROL.recv(8 - len(head))
+                if not more:
+                    return
+                head += more
+            size = int.from_bytes(head, "big")
+            body = b""
+            while len(body) < size:
+                more = CONTROL.recv(min(1 << 20, size - len(body)))
+                if not more:
+                    return
+                body += more
+        except OSError:
+            return
+        meta = json.loads(body.decode("utf-8"))
+        pid = os.fork()
+        if pid == 0:
+            try:
+                CONTROL.close()
+                signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+                _child(meta, fds)
+            finally:
+                os._exit(70)   # only reached if the child failed before running the request (never "wired")
+        for fd in fds:
+            os.close(fd)
+        _, status = os.waitpid(pid, 0)
+        CONTROL.sendall((json.dumps({"rc": os.waitstatus_to_exitcode(status)}) + "\n").encode())
+
+
+# Extension modules that load Apple frameworks (Objective-C runtime, CoreFoundation users): forking after they
+# are loaded is unsafe on macOS, so the server declines and the facade keeps launching fresh processes.
+_FORK_UNSAFE_MODULES = ("objc", "Foundation", "AppKit", "CoreFoundation", "_scproxy", "_tkinter", "_ctypes_test")
+
+
+def fork_safe():
+    if not hasattr(os, "fork") or sys.platform not in ("linux", "darwin"):
+        return False, "no fork on %s" % sys.platform
+    import threading
+    if threading.active_count() != 1:
+        return False, "threads were started by an import"
+    if sys.platform == "darwin":
+        loaded = sorted(m for m in _FORK_UNSAFE_MODULES if m in sys.modules)
+        if loaded:
+            return False, "framework modules loaded: " + ", ".join(loaded)
+    return True, ""
+
+
+if __name__ == "__main__":
+    _preload()
+    ok, why = fork_safe()
+    CONTROL.sendall((json.dumps({"ready": ok, "reason": why}) + "\n").encode())
+    if ok:
+        serve()

@@ -1,4 +1,5 @@
 """Python interface to the same flat diagrams, engine and SLX writer as batch."""
+import json
 from copy import deepcopy
 from dataclasses import replace
 from fractions import Fraction
@@ -6,9 +7,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from . import _delivery, _model as graph, _msave
-from ._backend import FxError, options, require
+from ._backend import FxError, gate, operation, options, require
 from ._marray import Array
-from ._mbuild import DEFAULT, FROM, Port, State
+from ._mbuild import DEFAULT, FROM, Port, State, binary64
 from ._pyfixed import numerictype
 
 _states = {}
@@ -75,8 +76,8 @@ def set_param(path, *args, **kwargs):
 
 def get_param(path, key):
     if isinstance(path, str) and path in graph.CATALOG:
-        values = graph.DEFAULTS.get(graph.CATALOG[path]["kind"], {})
-        require(key in values, path, "No recorded library readback for this parameter.")
+        values = graph.CATALOG[path]["defaults"]
+        require(key in values, path, "No library readback is known for this parameter.")
         return values[key]
     state = _state(path)
     if isinstance(path, Port):
@@ -103,9 +104,10 @@ def design_json(name):
     state = _state(name)
     model = graph.model(name)
     blocks = {}
+    numbered = {kind for kind in graph.ROOTS if len(model.ports(kind)) > 1}
     for n, b in model.blocks.items():
         params = state.blocks[n]["params"]
-        blocks[n] = {k: v for k, v in b.items() if k != "Port" or "Port" in params}
+        blocks[n] = {k: v for k, v in b.items() if k != "Port" or "Port" in params or b["type"] in numbered}
         require(state.blocks[n]["source"] != FROM, "design_json", "Workspace source needs a simulation binding.")
     # A single-input block's destination port and a first source port default to one.
     multi = {e["dst"] for e in model.lines if e["dport"] > 1}
@@ -124,22 +126,30 @@ def _request(state, data, nsteps, stop_time):
     require(state.settings.get("LoadExternalInput", "off") == "off", "ExternalInput",
             "Pass named Python inputs to sim. Named MATLAB workspaces use the batch entry.")
     configured_stop = state.settings.get("StopTime") if nsteps is None and stop_time is None else None
+    state.require_model_clock()
+    ports = graph.model(state.name).ports("Inport")
+    clocks = {n: state.root_clock(n) for n in ports}
     if data is None and not graph.model(state.name).ports("Inport"):
         data = {}
     if data is None:
         bound = replace(state, settings=dict(state.settings, Solver="FixedStepDiscrete"))
         if nsteps is not None:
             require(type(nsteps) is int and nsteps > 0, "nsteps", "Expected a positive step count.", "BAD_PARAM")
-            dt = graph.input_clock({"design":{"blocks":graph.model(state.name).blocks}})
+            periods = set(clocks.values())
+            require(len(periods) == 1, "nsteps", "Specify a common root clock.")
+            dt, _ = next(iter(periods))
             bound.settings["StopTime"] = str((nsteps - 1) * dt)
         elif stop_time is not None:
             bound.settings["StopTime"] = str(stop_time)
         data, _, _, _ = bound.inputs({}, saving=False)
     for n, b in state.blocks.items():
         if b["source"] == FROM:
-            require(b["params"].get("Interpolate") == "off" and b["params"].get("VariableName"),
-                    n, "Specify VariableName and disable interpolation for a workspace source.")
+            state.check_workspace_simulation(n)
+    state.require_root_types()
     req = graph.request(state.name, data, nsteps, stop_time if configured_stop is None else configured_stop)
+    for n, (period, offset) in clocks.items():
+        if not offset:
+            req["design"]["blocks"][n]["SampleTime"] = str(period)
     for b in req["design"]["blocks"].values():
         if b["type"] in ("Downsample", "Upsample", "Repeat", "CICDecimation", "FIRInterpolation", "FIRDecimation", "RateTransition"):
             defaults = graph.DEFAULTS.get(b["type"], {})
@@ -153,7 +163,13 @@ def _grid(state, req, raw):
     dt = graph.input_clock(req)
     metrics = raw["metrics"]
     if "stop_time" in metrics:
+        # The engine reports its horizon as the binary64 value of the request's stop_time; the facade keeps the
+        # exact rational it was given for its own time grid and checks that both are the same horizon.
         stop = Fraction(metrics["stop_time"])
+        if "stop_time" in req:
+            exact = graph.rational(req["stop_time"], "StopTime")
+            require(binary64(str(req["stop_time"]), "StopTime") == stop, "StopTime", "The engine horizon differs from the requested StopTime.")
+            stop = exact
     else:
         # A single-rate graph returns step numbers. A common external clock anchors
         # those steps; never put a conflicting explicit source or block on that grid.
@@ -173,6 +189,7 @@ class SimulationOutput:
         return getattr(self, name)
 
 
+@operation
 def sim(name, *args, inputs=None, nsteps=None, stop_time=None, diagnostics=False, **kwargs):
     state = _state(name)
     if args and isinstance(args[0], dict):
@@ -209,6 +226,7 @@ def sim(name, *args, inputs=None, nsteps=None, stop_time=None, diagnostics=False
             logged[label] = SimpleNamespace(Name=label, Values=stream.Values)
         out.logsout = graph.Dataset(logged)
     out.synthetic_inputs = list(req["inputs"]) if inputs is None else []
+    gate()
     _last_inputs[name] = (deepcopy(req["inputs"]), tuple(out.synthetic_inputs))
     return out
 
@@ -216,15 +234,41 @@ def sim(name, *args, inputs=None, nsteps=None, stop_time=None, diagnostics=False
 def _delivery_request(name, inputs, nsteps, stop_time):
     require(isinstance(inputs, dict), "inputs", "Specify the model inputs for replay.", "BAD_INPUT")
     state = _state(name)
-    require(not any(b["source"] == FROM for b in state.blocks.values()) and
-            not any(v.get("DataLogging") == "on" for v in state.logs.values()),
+    model = graph.model(name)
+    no_stimulus = not inputs and (bool(model.ports("Inport")) or not model.lines and not model.ports("Outport"))
+    require(not any(v.get("DataLogging") == "on" for v in state.logs.values()) and
+            (no_stimulus or not any(b["source"] == FROM for b in state.blocks.values())),
             "save_system", "Use the named flat SLX for this model.")
     defaults = (("SaveTime", "on"), ("SaveOutput", "on"), ("SignalLogging", "on"), ("LoadExternalInput", "off"))
     require(all(state.settings.get(k, v) == v for k, v in defaults), "save_system",
             "Save a named flat SLX to preserve these logging or workspace settings.")
-    return _request(state, inputs, nsteps, stop_time), state.settings.get("FixedStep", "auto")
+    reason = None
+    if no_stimulus:
+        if state.settings.get("FixedStep", "auto") == "auto" or not any(
+                b["source"] == FROM for b in state.blocks.values()):
+            state.require_model_clock(structural=True)
+        reason = FxError("NO_STIMULUS",name,"No input samples were supplied.").detail
+    else:
+        try:
+            req = _request(state, inputs, nsteps, stop_time)
+        except FxError as exc:
+            if exc.code != "UNSUPPORTED_INHERITED_ROOT_TYPE" and not state.can_save_clock(exc):
+                raise
+            reason = exc.detail
+    if reason is not None:
+        req = dict(mode="model_only", design=_msave.structural_design(state),
+                   settings=state.settings, library_paths={n: b["source"] for n,b in state.blocks.items()})
+        if stop_time is not None:
+            req["settings"] = dict(state.settings, StopTime=str(stop_time))
+        if nsteps is not None:
+            require(type(nsteps) is int and nsteps>0, "nsteps", "Use a positive integer step count.")
+            periods = {state.root_clock(n) for n in model.ports("Inport")}
+            require(len(periods)==1, "nsteps", "Specify a common root period.")
+            req["settings"] = dict(state.settings, StopTime=str((nsteps-1)*next(iter(periods))[0]))
+    return req, state.settings.get("FixedStep", "auto"), reason
 
 
+@operation
 def save_system(name, destination=None, *, inputs=None, nsteps=None, stop_time=None, **options):
     require(not options, "save_system", "Unknown save option: " + ", ".join(sorted(options)), "BAD_PARAM")
     state = _state(name)
@@ -238,8 +282,40 @@ def save_system(name, destination=None, *, inputs=None, nsteps=None, stop_time=N
     if path.suffix.lower() != ".slx":
         return _delivery.save_system(name, path, inputs=inputs, nsteps=nsteps, stop_time=stop_time,
                                      _prepare=_delivery_request)
-    req = _request(state, inputs, nsteps, stop_time)
-    raw = graph.run_model("fxgraph", req)
+    if inputs is None and nsteps is None and stop_time is None and not graph.model(name).lines and not graph.model(name).ports("Outport"):
+        reason = FxError("MODEL_ONLY",name,"Diagram has no connected output to replay.")
+        _msave.structural_save(state,path.absolute(),reason)
+        return dict(entry=state.path, manifest=state.path.with_name(name+"_manifest.json"),
+                    simulation_status="not simulated by fxsim")
+    try:
+        req = _request(state, inputs, nsteps, stop_time)
+    except FxError as exc:
+        missing_type = inputs is None and exc.message == "Explicit root type required for zero input"
+        if not (state.can_save_clock(exc) or missing_type or
+                exc.code in ("UNSUPPORTED_INHERITED_ROOT_TYPE", "UNSUPPORTED_WORKSPACE_FINAL_VALUE")):
+            raise
+        reason = exc
+    else:
+        try:
+            raw = graph.run_model("fxgraph", req)
+        except FxError as exc:
+            if not graph.cannot_simulate(exc):
+                raise
+            reason = exc
+        else:
+            reason = None
+    if reason is not None:
+        settings = dict(state.settings)
+        if stop_time is not None:
+            settings["StopTime"] = str(stop_time)
+        elif nsteps is not None:
+            clocks = {state.root_clock(n) for n in graph.model(name).ports("Inport")}
+            require(len(clocks)==1 and type(nsteps) is int and nsteps>0, "nsteps", "Specify a model stop_time.")
+            settings["StopTime"] = str((nsteps-1)*next(iter(clocks))[0])
+        _msave.structural_save(replace(state,settings=settings),path.absolute(),reason)
+        state.path, state.dirty = path.absolute(), False
+        return dict(entry=state.path, manifest=state.path.with_name(name+"_manifest.json"),
+                    simulation_status="not simulated by fxsim")
     dt, stop, _ = _grid(state, req, raw)
     # Materialize the simulation horizon in the saved model as a native dialog literal.
     native_stop = str(int(stop)) if stop.denominator == 1 else str(float(stop))
@@ -249,5 +325,8 @@ def save_system(name, destination=None, *, inputs=None, nsteps=None, stop_time=N
     _msave.save(flat, path, {}, prepared=(req, dt, stop, list(synthetic)))
     state.path = path
     state.dirty = False
+    if not path.with_name("check_" + name + ".m").is_file():
+        manifest = path.with_name(name+"_manifest.json")
+        return dict(entry=path,manifest=manifest,simulation_status=json.loads(manifest.read_text())["simulation_status"])
     return dict(entry=path, manifest=path.with_name(name + "_manifest.json"),
                 check=path.with_name("check_" + name + ".m"), io=path.with_name(name + "_io.json"))

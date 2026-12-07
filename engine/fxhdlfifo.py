@@ -1,11 +1,11 @@
 """HDL FIFO (hdlsllib/HDL RAMs/HDL FIFO), Classic mode, lowered into engine blocks.
 
-Rules, every one from recordings (recordings.jsonl, 12 Classic models):
+Rules (Classic mode, checked against Simulink):
   - every output is registered: step k shows the state after step k - 1's operation; at step 0 Out = 0,
     Empty = 1, Full = 0, Num = 0;
   - a step: pop first -- Pop and not empty takes the head, which is the next step's Out (an empty Pop does nothing,
     Out keeps its value); then push -- Push writes In at the tail when the FIFO is not full or when this step
-    popped (full, push and pop together: the write is kept; fifo2_s4_int16 tells it apart); else the write is lost;
+    popped (full, push and pop together: the write is kept); else the write is lost;
   - Empty = (count == 0), Full = (count == fifo_size), Num = count, typed ufix(ceil(log2(fifo_size + 1)));
     Out has In's type.
 The FIFO becomes fifo_size data registers (q0 the head), a count register and the Out register:
@@ -13,7 +13,7 @@ The FIFO becomes fifo_size data registers (q0 the head), a count register and th
   q_i' = In when pushed and w == i, else q_(i+1) when popped, else q_i;  Out' = q0 when popped, else Out.
 Each data register is a Hold (typed by In, as the HDL RAM's words) followed by a Unit Delay.
 
-Recorded and accepted: fifo_size 4 .. 128 (recordings 4 / 8 / 10 / 16, recordings 5 / 32 / 64 / 128; 2 and 3
+Recorded and accepted: fifo_size 4 .. 128 (2 and 3
 are rejected by Simulink); In boolean or fixed point of 8 .. 32 bits (int16 / sfix16_En8, then int8 / uint8 / uint16 /
 int32 / sfix16_En15 / sfix12 / boolean); the output ports all on, Out only, Out and Empty, Out and Full, Out and Num,
 Out, Empty and Full; push_msg / pop_msg both Warning or both Ignore (the values are equal);
@@ -23,13 +23,12 @@ import fxgraph_lib as G
 
 DEFAULTS = {"fifo_size": "10", "mode": "Classic", "ratio": "1", "dataDim": "1", "push_msg": "Warning",
             "pop_msg": "Warning", "show_empty": "on", "show_full": "on", "show_num": "on", "rst_port": "off"}
-# fifo_size recorded 4 / 8 / 10 / 16 and 5 / 32 / 64 / 128 (Num = ufix(ceil(log2(N + 1))),
-# 128 -> uint8); Simulink rejects 2 and 3 (hdlsllib:hdlsllib:fifoSizeError, recordings)
+# fifo_size 4 .. 128 (Num = ufix(ceil(log2(N + 1))), 128 -> uint8); Simulink rejects 2 and 3
+# (hdlsllib:hdlsllib:fifoSizeError)
 SIZE_MIN, SIZE_MAX = 4, 128
-# In: int16 / sfix16_En8, int8 / uint8 / uint16 / int32 / sfix16_En15 / sfix12 / boolean (
-# depth 8 / 10) -- a FIFO stores the word as it is; accepted: boolean, or fixed point of 8 .. 32 bits, 0 <= FL <= WL - 1
+# In: int16 / sfix16_En8, int8 / uint8 / uint16 / int32 / sfix16_En15 / sfix12 / boolean -- a FIFO stores the word as it is; accepted: boolean, or fixed point of 8 .. 32 bits, 0 <= FL <= WL - 1
 DATA_WL = (8, 32)
-# (show_empty, show_full, show_num) recorded (Out + Full, Out + Num, Out + Empty + Full)
+# (show_empty, show_full, show_num): all on, Out only, Out + Empty, Out + Full, Out + Num, Out + Empty + Full
 PORT_SETS = {("on", "on", "on"), ("off", "off", "off"), ("on", "off", "off"), ("off", "on", "off"),
              ("off", "off", "on"), ("on", "on", "off")}
 MSG_SETS = {("Warning", "Warning"), ("Ignore", "Ignore")}
@@ -79,12 +78,12 @@ def lower(n, b, X, src, add, wire, info, where):
         _refuse(where + (".ratio" if p["ratio"] != "1" else ".dataDim"), "ratio and dataDim other than 1 were not "
                 "recorded")
     if (p["push_msg"], p["pop_msg"]) not in MSG_SETS:
-        _refuse(where + ".push_msg", "push_msg / pop_msg %s / %s: recorded both Warning or both Ignore (Error stops "
+        _refuse(where + ".push_msg", "push_msg / pop_msg %s / %s: supported are both Warning or both Ignore (Error stops "
                 "the simulation at a push into a full FIFO, hdlsllib:hdlsllib:FIFOPushFull)"
                 % (p["push_msg"], p["pop_msg"]))
     if (p["show_empty"], p["show_full"], p["show_num"]) not in PORT_SETS:
-        _refuse(where + ".show_full", 'output ports Out%s: recorded all four, Out only, or Out and Empty'
-                "" % "".join(", " + x for x in outputs(p)[1:]))
+        _refuse(where + ".show_full", 'output ports Out%s: supported are all four, Out only, Out and Empty, Out and Full, Out and Num, or Out, '
+                "Empty and Full" % "".join(", " + x for x in outputs(p)[1:]))
     try:
         N = parameter_bounds.pint(p["fifo_size"], where + ".fifo_size")
     except ValueError:

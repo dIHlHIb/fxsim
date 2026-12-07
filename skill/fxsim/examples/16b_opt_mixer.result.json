@@ -1,16 +1,16 @@
 {
  "command": "cd <fxsim tree root> && python3 -I engine/fxopt < <skill dir>/examples/16b_opt_mixer.json",
  "exit_code": 0,
- "wall_s": 6.2,
- "note": "Example output captured from fxsim. Long lists are trimmed to their first items. The hardware accuracy field uses the current estimate notice.",
+ "wall_s": 1.06,
+ "note": "Example output captured from fxsim. Long lists are trimmed to their first items.",
  "stdout": {
   "status": "ok",
   "summary": {
    "hwbits": 44,
    "baseline_hwbits": null,
-   "max_abs_diff": 0.0004882216453552246,
+   "max_abs_diff": 0.00048817694187164307,
    "tolerance": 0.0009765625,
-   "max_error_over_tolerance": 0.499939,
+   "max_error_over_tolerance": 0.499893,
    "max_error_over_tolerance_from": "judged input sets",
    "overflow": "bounded",
    "error": "sampled",
@@ -21,7 +21,7 @@
    "binding": {
     "outport": "y",
     "input_set": "range: random uniform",
-    "error_over_tolerance": 0.499939
+    "error_over_tolerance": 0.499893
    },
    "blocks_retyped": [
     "M"
@@ -82,12 +82,12 @@
    "accuracy": "Resource estimates only. Validation data are outside this package. Synthesise your design to measure resource use.",
    "model": "engine/hwcost_model.json v4"
   },
-  "max_abs_diff": 0.0004882216453552246,
-  "max_error_over_tolerance": 0.499939,
+  "max_abs_diff": 0.00048817694187164307,
+  "max_error_over_tolerance": 0.499893,
   "outports": {
    "y": {
-    "max_abs_diff": 0.0004882216453552246,
-    "at_sample": 3706,
+    "max_abs_diff": 0.00048817694187164307,
+    "at_sample": 3605,
     "input_set": "range: random uniform",
     "tolerance": 0.0009765625,
     "type": "fixdt(1,12,11)"
@@ -135,21 +135,21 @@
    "... 8 more"
   ],
   "binding": {
-   "max_abs_diff": 0.0004882216453552246,
-   "at_sample": 3706,
+   "max_abs_diff": 0.00048817694187164307,
+   "at_sample": 3605,
    "input_set": "range: random uniform",
    "tolerance": 0.0009765625,
    "type": "fixdt(1,12,11)",
    "outport": "y",
-   "error_over_tolerance": 0.499939
+   "error_over_tolerance": 0.499893
   },
   "guarantees": {
    "contract": {
     "inputs": {
-     "c": {
+     "x": {
       "type": "fixdt(1,16,14)"
      },
-     "x": {
+     "c": {
       "type": "fixdt(1,16,14)"
      }
     },
@@ -160,14 +160,14 @@
     },
     "initial_state": "design",
     "input_ranges": {
-     "c": {
-      "min": -1.0,
-      "max": 1.0,
-      "type": "fixdt(1,16,14)"
-     },
      "x": {
       "min": -0.9000244140625,
       "max": 0.89996337890625,
+      "type": "fixdt(1,16,14)"
+     },
+     "c": {
+      "min": -1.0,
+      "max": 1.0,
       "type": "fixdt(1,16,14)"
      }
     },
@@ -220,7 +220,7 @@
     ],
     "ideal_bounds_used_for_sizing": "interval arithmetic (search heuristic, not part of the proof)",
     "proof": {
-     "fingerprint": "6d3fc7b3d7f112b421cbbe2a7e1845b0f2e552d41caeac00b45699945b9a18c9",
+     "fingerprint": "deb38f0d8fdf7cc621c2a0d4eaaabf744d6de37835b74af86e8bef782df4708f",
      "points_checked": 1,
      "loops": [],
      "points_not_proven": [],
@@ -232,10 +232,12 @@
   "solution": {
    "blocks": {
     "x": {
-     "type": "Inport"
+     "type": "Inport",
+     "SampleTime": "1"
     },
     "c": {
-     "type": "Inport"
+     "type": "Inport",
+     "SampleTime": "1"
     },
     "M": {
      "type": "Product",
@@ -261,7 +263,7 @@
    "refine_rounds": 7,
    "after_uniform": {
     "hwbits": 44,
-    "max_abs_diff": 0.0004882216453552246
+    "max_abs_diff": 0.00048817694187164307
    },
    "budget_exhausted": false,
    "seed": 0,
@@ -272,24 +274,24 @@
    "warm_start": null
   },
   "deterministic": true,
-  "input_sha256": "14ad76d060350bb388dfaa9190601cdf27b58f149b09db2688806fe0e077f02c",
+  "input_sha256": "666175186fb705e06b7f79aa5440662622f0c4efc7b9114315a96c19b19bd880",
   "run": {
    "timing_s": {
-    "setup_s": 0.19,
-    "range_proof_s": 0.081,
-    "verify_s": 3.495,
-    "uniform": 0.298,
-    "refine": 0.386,
-    "total_s": 5.385,
-    "total_wall_s": 5.385
+    "setup_s": 0.067,
+    "range_proof_s": 0.015,
+    "verify_s": 0.312,
+    "uniform": 0.073,
+    "refine": 0.051,
+    "total_s": 0.674,
+    "total_wall_s": 0.674
    },
    "workers": 2,
    "processes": 12,
    "busy_at_once": 2,
-   "core_cpu_s": 0.133,
-   "run_dir": "runs/fxopt/14ad76d060350bb3/20261123T211537Z-14ad76d060350bb3-81506-0964c57a",
-   "attempt_id": "20261123T211537Z-14ad76d060350bb3-81506-0964c57a",
-   "last_pass_run_dir": "runs/fxopt/14ad76d060350bb3/20261123T211537Z-14ad76d060350bb3-81506-0964c57a",
+   "core_cpu_s": 0.076,
+   "run_dir": "runs/<run dir>",
+   "attempt_id": "<attempt id>",
+   "last_pass_run_dir": "runs/<run dir>",
    "passes": []
   },
   "ranges": {
@@ -338,22 +340,22 @@
   },
   "time": {
    "time_budget_s": 20,
-   "elapsed_s": 5.9,
+   "elapsed_s": 0.8,
    "over_budget_s": 0.0,
    "rule": "time_budget_s bounds the optimisation passes: each re-optimisation gets the rest of the budget but at least as long as the first pass took; the error search rounds are a fixed amount of work (same result on any machine), not cut by the budget, timed here (error_search_s); time_limit_s, when given, caps the request: no error-search round or re-optimisation is started that would end after it (estimated from the previous round), and the stop is reported in error_search.rounds",
    "passes": [
     {
      "pass": "optimisation",
-     "seconds": 5.4,
+     "seconds": 1.0,
      "budget_exhausted": false
     },
     {
      "pass": "error search 1",
-     "seconds": 0.5
+     "seconds": 0.2
     }
    ],
    "any_pass_budget_exhausted": false,
-   "error_search_s": 0.5
+   "error_search_s": 0.2
   },
   "settings": {
    "pair_exchange": false,

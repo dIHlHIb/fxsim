@@ -8,7 +8,7 @@
  * Input protocol (all integers are decimal, 128-bit capable):
  *   X n s wl fl  v0 .. v(n-1)            design input, stored integers
  *   REF n s wl fl v0 .. v(n-1)           optional reference for the final stage
- *   C nstages ntaps outmode final_fl     one candidate; followed by, per stage:
+ *   C nstages ntaps outmode final_fl fast   one candidate; followed by, per stage:
  *       per tap : npar  gsh grm gs gwl gsat          (gain: product shift/cast)
  *       then    : first  and per tap: sign ash   (sum input cast to acc, via cast)
  *     see read_candidate() for the exact order.

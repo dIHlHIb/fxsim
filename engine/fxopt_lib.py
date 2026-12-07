@@ -950,9 +950,6 @@ def refine(pb, pool, log, best, deadline, max_rounds, stats, progress=None):
                     for f in (0.9, 0.6):
                         combos.append(_knapsack(c, downs, lower, f * (slack - de), i, pb.tol))
         combos = [c for c in combos if c is not None and _cost(pb, c) < c0]
-        if os.environ.get("FXOPT_DEBUG"):
-            print("dbg round", stats["rounds"], "feas", len(feas), "neg", sum(1 for d in feas if d[0] < 0),
-                  "combos", len(combos), "slack", slack / pb.tol, flush=True)
         uniq = []
         for c in combos:
             if c not in uniq:
@@ -962,8 +959,6 @@ def refine(pb, pool, log, best, deadline, max_rounds, stats, progress=None):
             cres = pool.evaluate(cur, uniq)
             for c, r in zip(uniq, cres):
                 log.add("refine-combo", pb, c, r)
-                if os.environ.get("FXOPT_DEBUG"):
-                    print("   combo", c0 - _cost(pb, c), r["err"] / pb.tol, flush=True)
                 if r["err"] <= pb.tol and (chosen is None or _cost(pb, c) < _cost(pb, chosen[0])):
                     chosen = (c, r)
         if chosen is None and feas:

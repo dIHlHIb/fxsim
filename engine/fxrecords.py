@@ -3,7 +3,7 @@ engine/fxlutplan.py). The compiler builds one named, validated, immutable record
 types; consumers read named fields instead of re-deriving values from the parameters or unpacking positional tuples.
 A record that breaks its own invariants is a compiler defect (RecordError), never a user error.
 
-Families migrated so far:
+Record families:
   CounterRecord  Counter Limited / Counter Free-Running: the limit the count wraps after, and the output type.
   DetectRecord   Detect Change / Increase / Decrease: the relation, the initial value (as given and quantised to the
                  input type), and the input / output types.

@@ -2,7 +2,7 @@
 
 These settings come from the engine’s parameter tables.
 
-What is accepted comes from Simulink R2026b recordings, in two forms:
+What is accepted was checked against Simulink, in two forms:
 
 - **sets**: the exact values or combinations recorded (tables below marked so, e.g. the deep RAMs, the
   wide counters, the FIR input types);
@@ -10,7 +10,7 @@ What is accepted comes from Simulink R2026b recordings, in two forms:
   value between the lowest and the highest recorded one, each parameter checked on its own -- so a
   combination inside the ranges may not have been recorded as such.
 
-Anything outside is refused with `UNSUPPORTED`; the message says what is recorded. Parameter names and
+Outside the supported domains the engine returns a refusal. Invalid Simulink parameter values can have a specific code such as `BAD_PARAM`. Parameter names and
 defaults: [BLOCKS.md](BLOCKS.md).
 
 ## HDLRAM (HDL RAMs: Simple dual port, Dual port, Single port)
@@ -62,17 +62,17 @@ defaults: [BLOCKS.md](BLOCKS.md).
 - Each step the counter outputs its value, then updates: reset > load > enable; Free running adds / subtracts
   the step modulo the word; Count limited goes back to `CountInit` when the value is exactly `CountMax`
   (whatever the direction), otherwise steps and wraps; Modulo counts `CountInit` .. `CountMax`.
-- `CountSampTime` 1 only; it is the period of a counter without input ports. A counter with input ports
+- `CountSampTime` accepts 1, 2, 3 or 4; it is the period of a counter without input ports. A counter with input ports
   runs at its ports' rate (all ports at one period, no offset; recorded: ports at period 2 or 3 count
-  once per port sample). count_hit is the condition AND NOT reset AND NOT load; a Count
+  once per port sample). At CountSampTime 2, 3 or 4 with input ports, the design must be single-rate with all Inports sampled at the counter period. count_hit is the condition AND NOT reset AND NOT load; a Count
   limited hit also fires when the next step leaves the word. Modulo takes fraction length 0 only.
   A negative step, or the direction port false, counts the other way in every type. count_hit and the
   direction port together are refused (Simulink: mutually exclusive).
-- **Swept ranges** (a systematic recording of 108 counters): inside these word and fraction lengths any
+- **Swept ranges** (a systematic sweep of counters): inside these word and fraction lengths any
   CountMax, CountInit and CountStep the type holds is accepted (CountFrom keeps the table below). A Free
   running counter does not use CountMax: any value is accepted, even one the word cannot hold.
   The fraction length is at most the word length when unsigned and below it when signed (Simulink refuses
-  the rest). CountSampTime other than 1 is refused (recorded, not supported yet):
+  the rest):
 
 | CountType | unsigned word lengths | signed word lengths | fraction lengths |
 |---|---|---|---|
@@ -80,7 +80,7 @@ defaults: [BLOCKS.md](BLOCKS.md).
 | Free running | 1 .. 33 | 5 .. 32 | 0 .. 3 |
 | Modulo | 1 .. 32 | 2 .. 32 | 0 .. 0 |
 
-Outside the sweep (e.g. CountSampTime other than 1 is refused anyway, a signed Free running counter below 5 bits):
+Outside the sweep (for example, a signed Free running counter below 5 bits):
 
 | parameter | recorded range (each on its own) |
 |---|---|
@@ -138,7 +138,7 @@ Beyond those ranges, these exact settings only (unsigned, fraction length 0, no 
 ## Delay with an enable and / or reset port
 
 - `DelayLength` 1 .. 64 with (ShowEnablePort, ExternalReset) off / Rising; on / Level; on / None (the recorded sweep).
-- `DelayLength` 1, 2, 3, 4, 6, 8, 16, 24, 32, 64 with the other recorded combinations: off / Either; off / Falling; off / Level; off / Level hold; on / Either; on / Falling; on / Level hold; on / Rising.
+- `DelayLength` 1, 2, 3, 4, 5, 6, 8, 16, 24, 32, 33 or 64 with off / Either, Falling, Level or Level hold, or on / Rising. With on / Either, Falling or Level hold, the recorded host lengths are 2, 5 and 33.
 - Simulink's behaviour: with the enable low the output holds its previous value (0 before
   the first enabled step) and the line holds; a Level reset drops its step's input when the next step is
   enabled; the other resets take it.
@@ -199,6 +199,10 @@ Beyond those ranges, these exact settings only (unsigned, fraction length 0, no 
 - Otherwise (a reset port, or several of these together): AccumulatorWL 12, 16, 20, 24, 32;
   NumQuantizerAccumulatorBits 8, 10, 12, 14, 16, 18; output types fixdt(1,12,10), fixdt(1,16,14), fixdt(1,18,16).
 - A Complex exponential output is a complex signal: parts of at most 16 bits.
+- LUTCompress 'on': answered for each quantiser on its recorded range of output word lengths, integer bits
+  and fraction bits, and for the recorded single features; a refusal names the recorded range for that
+  quantiser. Quantisers above 21, quantiser 4, and quantiser 6 with code generation are refused like Simulink
+  (BAD_PARAM).
 - In the other settings, dither: 1, 4, 6 bits with a 16-bit accumulator (and 4 bits with a 20-bit one).
 - In the other settings, a phase increment port (port type, AccumulatorWL, quantiser bits): uint16 16/12; uint16 20/12; int16 16/12; int16 20/12; int32 32/12; int32 32/16; int8 16/12.
 - In the other settings, valid gaps with an increment port only for int16 16/12, Sine and cosine, default output.
@@ -215,8 +219,7 @@ Beyond those ranges, these exact settings only (unsigned, fraction length 0, no 
 - Output ports (show_empty, show_full, show_num): (off, off, off); (off, off, on); (off, on, off); (on, off, off); (on, on, off); (on, on, on).
 - push_msg / pop_msg: Ignore / Ignore; Warning / Warning (the values are the same); Error is refused.
 - Refused: FWFT mode, the reset port, ratio or dataDim other than 1, Push / Pop other than boolean.
-- Export: only with push_msg and pop_msg Ignore (with Warning, Simulink warns when the FIFO is pushed full or
-  popped empty, and the check script fails on any warning).
+- Export supports push_msg and pop_msg both Ignore or both Warning. For Warning, the package allows the FIFO push-full and pop-empty warning IDs and the associated FIFO assertion warning.
 
 ## Bit operations (Bit Slice, Bit Concat, Bit Shift, Bit Rotate, Bit Set, Bit Clear)
 
@@ -230,8 +233,7 @@ Beyond those ranges, these exact settings only (unsigned, fraction length 0, no 
   for 2 .. 4 inputs; -16 .. 48 for other counts.
 - **BitShift** (Shift Left Logical, Shift Right Logical, Shift Right Arithmetic): N 0 .. 95; output up to 96 bits. **BitRotate** (Rotate Left, Rotate Right): N 0 .. 64; output up to 128 bits.
 - **BitSet**: iBit -1 .. 51; **BitClear**: iBit -1 .. 51; output up to 128 bits.
-- Bit Slice, Bit Shift, Bit Rotate, Bit Set and Bit Clear take no boolean input. Words over 126 bits
-  (Bit Slice) or 120 bits (Bit Concat) run on the Python path only.
+- Bit Slice, Bit Shift and Bit Rotate refuse boolean inputs. Bit Set and Bit Clear accept boolean bit 0 on the Python path, returning true and false respectively. Bit Slice requires Python when the input or result exceeds 126 bits or ridx reaches the input width. Bit Concat results over 120 bits require Python.
 
 ## Math Function, Repeat, Increment / Decrement Real World
 

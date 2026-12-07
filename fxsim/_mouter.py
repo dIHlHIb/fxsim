@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from itertools import repeat
 import math
 import operator
-from ._marray import Array, LIMIT, need
+from ._marray import Array, LIMIT, need, sum_lane
 
 OPS={"+":operator.add,"-":operator.sub,".*":operator.mul,"<":operator.lt,">":operator.gt,
      "<=":operator.le,">=":operator.ge,"==":operator.eq,"~=":operator.ne}
@@ -37,8 +37,8 @@ class Outer:
         fn=OPS[self.op]
         def one(v):
             vals=map(fn,repeat(v),axis.data) if reverse else map(fn,axis.data,repeat(v))
-            total=sum(vals,0.)
-            return total/len(axis.data) if name=="mean" else total
+            total=sum_lane(vals,len(axis.data),strided=dim==2)
+            return total / len(axis.data) if name=="mean" else total
         result=tuple(map(one,across.data))
         return Array(1,self.cols,result) if dim==1 else Array(self.rows,1,result)
 

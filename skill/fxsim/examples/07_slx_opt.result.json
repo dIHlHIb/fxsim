@@ -1,8 +1,8 @@
 {
  "command": "cd <fxsim tree root> && python3 -I engine/fxopt < <skill dir>/examples/07_slx_opt.json",
  "exit_code": 0,
- "wall_s": 83.1,
- "note": "Example output captured from fxsim. Long lists are trimmed to their first items. The hardware accuracy field uses the current estimate notice.",
+ "wall_s": 34.42,
+ "note": "Example output captured from fxsim. Long lists are trimmed to their first items.",
  "stdout": {
   "status": "ok",
   "summary": {
@@ -324,7 +324,7 @@
     ],
     "ideal_bounds_used_for_sizing": "impulse-response bound of linear systems (search heuristic, not part of the proof)",
     "proof": {
-     "fingerprint": "8576687ce9fbb98f3eb0c2f6d6042ebe723a3e1f256794949c255126ac95db47",
+     "fingerprint": "49213bacbca02b079cba43ea86fec1262b456540a99290fb8ce38bd9552b4bb8",
      "points_checked": 34,
      "loops": [
       {
@@ -347,10 +347,12 @@
   "solution": {
    "blocks": {
     "x1": {
-     "type": "Inport"
+     "type": "Inport",
+     "SampleTime": "1"
     },
     "x2": {
-     "type": "Inport"
+     "type": "Inport",
+     "SampleTime": "1"
     },
     "Mix": {
      "type": "Sum",
@@ -508,26 +510,26 @@
    "warm_start": null
   },
   "deterministic": true,
-  "input_sha256": "3a87e35fd28e200732edc70387c8ac8d80408ee71e17c42c0fbcd71d86d3207c",
+  "input_sha256": "21a29ed1fefb63b7160b1014349d5e2818652743924ee05ed6599aa03706a43c",
   "run": {
    "timing_s": {
-    "setup_s": 1.894,
-    "range_proof_s": 7.105,
-    "verify_s": 9.338,
-    "uniform": 2.73,
-    "refine": 7.262,
-    "total_s": 41.406,
-    "total_wall_s": 84.89
+    "setup_s": 1.011,
+    "range_proof_s": 3.653,
+    "verify_s": 2.903,
+    "uniform": 1.316,
+    "refine": 2.872,
+    "total_s": 17.079,
+    "total_wall_s": 29.993
    },
    "workers": 2,
    "processes": 16,
    "busy_at_once": 2,
-   "core_cpu_s": 25.549,
-   "run_dir": "runs/fxopt/3a87e35fd28e2007/20261123T211238Z-3a87e35fd28e2007-19785-3c55a105",
-   "attempt_id": "20261123T211238Z-3a87e35fd28e2007-19785-3c55a105",
-   "last_pass_run_dir": "runs/fxopt/3a87e35fd28e2007/20261123T211319Z-3a87e35fd28e2007-19785-dfebb115",
+   "core_cpu_s": 15.477,
+   "run_dir": "runs/<run dir>",
+   "attempt_id": "<attempt id>",
+   "last_pass_run_dir": "runs/<run dir>",
    "passes": [
-    "runs/fxopt/3a87e35fd28e2007/20261123T211319Z-3a87e35fd28e2007-19785-dfebb115"
+    "runs/<run dir>"
    ]
   },
   "error_search": {
@@ -604,34 +606,34 @@
   },
   "time": {
    "time_budget_s": 60,
-   "elapsed_s": 80.9,
-   "over_budget_s": 20.9,
+   "elapsed_s": 33.2,
+   "over_budget_s": 0.0,
    "rule": "time_budget_s bounds the optimisation passes: each re-optimisation gets the rest of the budget but at least as long as the first pass took; the error search rounds are a fixed amount of work (same result on any machine), not cut by the budget, timed here (error_search_s); time_limit_s, when given, caps the request: no error-search round or re-optimisation is started that would end after it (estimated from the previous round), and the stop is reported in error_search.rounds",
    "passes": [
     {
      "pass": "optimisation",
-     "seconds": 36.7,
+     "seconds": 14.8,
      "budget_exhausted": false
     },
     {
      "pass": "error search 1",
-     "seconds": 1.4
+     "seconds": 0.6
     },
     {
      "pass": "re-optimisation 1",
-     "seconds": 41.4,
-     "budget_s": 36.7,
-     "given_minimum": true,
+     "seconds": 17.1,
+     "budget_s": 44.6,
+     "given_minimum": false,
      "budget_exhausted": false,
      "warm_start": null
     },
     {
      "pass": "error search 2",
-     "seconds": 1.5
+     "seconds": 0.7
     }
    ],
    "any_pass_budget_exhausted": false,
-   "error_search_s": 2.9
+   "error_search_s": 1.3
   },
   "ranges": {
    "source": "request"

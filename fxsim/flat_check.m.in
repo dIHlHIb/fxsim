@@ -6,9 +6,15 @@ mf=jsondecode(fileread(fullfile(here,[mdl '_manifest.json'])));
 entry=fullfile(here,[mdl '.slx']);
 assert(strcmp(io.model_sha256,filehash(entry)));
 assert(strcmp(mf.files.(matlab.lang.makeValidName([mdl '_io.json'])),filehash(fullfile(here,[mdl '_io.json']))));
+assert(isequaln(mf.blueprint,io.blueprint),'Manifest source parameters differ from saved replay.');
 assert(isequal(numel(mf.outputs),numel(io.outputs)),'Manifest and I/O disagree on output count.');
 for k=1:numel(io.outputs)
     y=item(io.outputs,k); o=item(mf.outputs,k);
+    times=double(y.t(:)); period=double(y.period); offset=double(y.offset);
+    assert(isscalar(period) && isfinite(period) && period>0 && isscalar(offset) && offset>=0 && offset<period);
+    assert(~isempty(times) && all(abs(times-(offset+(0:numel(times)-1)'*period))<=8*eps(abs(times))), ...
+        'Output period and offset disagree with the time grid.');
+    assert(strcmp(o.root_block,y.root_block) && strcmp(y.root_block,y.port));
     assert(strcmp(o.port,y.port) && y.index==k && strcmp(o.type,y.type) && o.width==y.width ...
         && o.samples==numel(y.t) && isequal(o.period,y.period) && isequal(o.offset,y.offset), ...
         'Manifest output binding or clock differs from the saved I/O.');
@@ -27,11 +33,40 @@ fprintf('PASS %s flat model output replay\n',mdl);
 end
 function design=replay(entry,mdl,io)
 load_system(entry); cleanup=onCleanup(@()close_system(mdl,0));
-f=get_param(mdl,'FileName'); assert(strcmp(char(java.io.File(f).getCanonicalPath()),char(java.io.File(entry).getCanonicalPath())));
+% the file Simulink loaded is the saved file: the same name and the same SHA-256 (no Java needed)
+f=get_param(mdl,'FileName'); [~,fn,fe]=fileparts(f); [~,en,ee]=fileparts(entry);
+assert(strcmp([fn fe],[en ee]) && strcmp(filehash(f),filehash(entry)),'Simulink loaded another file than the saved model.');
+for k=1:numel(io.block_params)
+    row=item(io.block_params,k);
+    val=get_param([mdl '/' row.block],row.param);
+    if isnumeric(val), val=num2str(val); end
+    assert(strcmp(strtrim(val),strtrim(row.value)),'Saved dialog parameter differs at %s/%s.',row.block,row.param);
+end
+% A one-hit trace cannot identify its period by differencing two timestamps.
+few=false;
+for k=1:numel(io.outputs), y=item(io.outputs,k); few=few || numel(y.t)==1; end
+if few
+    feval(mdl,[],[],[],'compile');
+    stop_compile=onCleanup(@()feval(mdl,[],[],[],'term'));
+    for k=1:numel(io.outputs)
+        y=item(io.outputs,k); if numel(y.t)~=1, continue; end
+        st=get_param([mdl '/' y.root_block],'CompiledSampleTime');
+        if iscell(st), st=st{1}; end
+        if isinf(st(1))
+            assert(st(1)>0 && y.offset==0 && y.t==0,'Invalid constant output clock');
+        else
+            assert(numel(st)==2 && all(abs(st(:)-[y.period;y.offset])<=4*eps(abs(st(:)))), ...
+                'Single-hit output clock differs from its compiled rate.');
+        end
+    end
+    clear stop_compile
+end
 found=find_system(mdl,'SearchDepth',1,'Type','Block'); found=sort(found(:));
 design.blocks=cell(numel(found),1); design.position=cell(numel(found),1);
 for j=1:numel(found)
-    b=found{j}; keys=sort(fieldnames(get_param(b,'DialogParameters'))); values=cell(size(keys));
+    b=found{j}; params=get_param(b,'DialogParameters'); keys={};
+    if isstruct(params), keys=sort(fieldnames(params)); end
+    values=cell(size(keys));
     for q=1:numel(keys), values{q}=get_param(b,keys{q}); end
     ph=get_param(b,'PortHandles'); edges=cell(numel(ph.Inport),1);
     for q=1:numel(edges)
@@ -56,6 +91,10 @@ for j=1:numel(io.inputs)
         data=logical(strcmp(bins,'1'));
     else
         data=fi(zeros(numel(t),1),x.s,x.wl,x.fl); data.bin=char(bins);
+        if isfield(x,'native_dtype') && any(strcmp(x.native_dtype, ...
+                {'int8','uint8','int16','uint16','int32','uint32','int64','uint64'}))
+            data=cast(storedInteger(data),x.native_dtype);
+        end
     end
     ts=timeseries(data,t);
     if strcmp(x.source,'simulink/Sources/From Workspace')
@@ -65,8 +104,9 @@ for j=1:numel(io.inputs)
     end
 end
 if ds.numElements>0, in=in.setExternalInput(ds); end
-in=in.setModelParameter('SaveFormat','Dataset','SaveOutput','on','OutputSaveName','yout','ReturnWorkspaceOutputs','on');
+in=in.setModelParameter('SaveFormat','Dataset','SaveOutput','on','OutputSaveName','yout','SaveTime','on','TimeSaveName','tout','ReturnWorkspaceOutputs','on');
 result=sim(in);
+assert(isequal(result.tout(:),double(io.tout(:))),'Solver time grid mismatch');
 assert(result.yout.numElements==numel(io.outputs),'Output count differs');
 for j=1:numel(io.outputs)
     y=item(io.outputs,j); assert(y.width==1 && isempty(y.part));
@@ -88,7 +128,58 @@ function v=item(rows,k)
 if iscell(rows), v=rows{k}; else, v=rows(k); end
 end
 function h=filehash(p)
-fid=fopen(p,'rb'); assert(fid>=0); done=onCleanup(@()fclose(fid));
-md=java.security.MessageDigest.getInstance('SHA-256'); md.update(fread(fid,inf,'*uint8'));
-h=lower(reshape(dec2hex(typecast(md.digest(),'uint8'),2).',1,[]));
+% SHA-256 of a file: Java when MATLAB has it, else a plain MATLAB SHA-256 checked first on the FIPS 180-2 vectors
+fid=fopen(p,'rb'); assert(fid>=0,'Cannot read %s.',p); data=fread(fid,inf,'*uint8'); fclose(fid);
+if usejava('jvm')
+    md=java.security.MessageDigest.getInstance('SHA-256'); md.update(typecast(data(:),'int8'));
+    h=lower(reshape(dec2hex(typecast(md.digest(),'uint8'),2).',1,[])); return
+end
+assert(strcmp(sha256_plain(uint8('abc')),'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad') && ...
+    strcmp(sha256_plain(uint8('abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq')), ...
+    '248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1'),'The MATLAB SHA-256 fails its test vectors.');
+h=sha256_plain(data);
+end
+function h=sha256_plain(m)
+K=uint32([1116352408 1899447441 3049323471 3921009573 961987163 1508970993 2453635748 2870763221 ...
+    3624381080 310598401 607225278 1426881987 1925078388 2162078206 2614888103 3248222580 ...
+    3835390401 4022224774 264347078 604807628 770255983 1249150122 1555081692 1996064986 ...
+    2554220882 2821834349 2952996808 3210313671 3336571891 3584528711 113926993 338241895 ...
+    666307205 773529912 1294757372 1396182291 1695183700 1986661051 2177026350 2456956037 ...
+    2730485921 2820302411 3259730800 3345764771 3516065817 3600352804 4094571909 275423344 ...
+    430227734 506948616 659060556 883997877 958139571 1322822218 1537002063 1747873779 ...
+    1955562222 2024104815 2227730452 2361852424 2428436474 2756734187 3204031479 3329325298]);
+H=uint32([1779033703 3144134277 1013904242 2773480762 1359893119 2600822924 528734635 1541459225]);
+m=reshape(uint8(m),1,[]); n=numel(m);
+lb=zeros(1,8,'uint8'); nb=n*8;
+for i=8:-1:1, lb(i)=uint8(mod(nb,256)); nb=floor(nb/256); end
+m=[m uint8(128) zeros(1,mod(55-n,64),'uint8') lb];
+q=reshape(double(m),4,[])';
+W=uint32(q(:,1)*16777216+q(:,2)*65536+q(:,3)*256+q(:,4))';
+for blk=1:numel(W)/16
+    w=zeros(1,64,'uint32'); w(1:16)=W((blk-1)*16+(1:16));
+    for t=17:64
+        s0=bitxor(bitxor(rotr32(w(t-15),7),rotr32(w(t-15),18)),bitshift(w(t-15),-3));
+        s1=bitxor(bitxor(rotr32(w(t-2),17),rotr32(w(t-2),19)),bitshift(w(t-2),-10));
+        w(t)=add32([w(t-16); s0; w(t-7); s1]);
+    end
+    a=H(1); b=H(2); c=H(3); d=H(4); e=H(5); f=H(6); g=H(7); hh=H(8);
+    for t=1:64
+        S1=bitxor(bitxor(rotr32(e,6),rotr32(e,11)),rotr32(e,25));
+        ch=bitxor(bitand(e,f),bitand(bitcmp(e),g));
+        t1=add32([hh; S1; ch; K(t); w(t)]);
+        S0=bitxor(bitxor(rotr32(a,2),rotr32(a,13)),rotr32(a,22));
+        mj=bitxor(bitxor(bitand(a,b),bitand(a,c)),bitand(b,c));
+        t2=add32([S0; mj]);
+        hh=g; g=f; f=e; e=add32([d; t1]); d=c; c=b; b=a; a=add32([t1; t2]);
+    end
+    H=add32([H; a b c d e f g hh]);
+end
+h=lower(reshape(dec2hex(H,8)',1,[]));
+end
+function y=rotr32(x,n)
+y=bitor(bitshift(x,-n),bitshift(x,32-n));
+end
+function y=add32(x)
+% column sums modulo 2^32 (doubles are exact far beyond 5 * 2^32)
+y=uint32(mod(sum(double(x),1),4294967296));
 end

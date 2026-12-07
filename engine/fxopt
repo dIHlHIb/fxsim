@@ -34,8 +34,8 @@ def cpu_limit():
             n = min(n, max(1, int(int(q) // int(p))))
     except (OSError, ValueError):
         pass
-    # a cap for the default on a shared machine (scripts that do not write "workers" themselves,
-    # e.g. the regression check); the request's own "workers" still wins. Results do not depend on it.
+    # a cap for the default on a shared machine (scripts that do not write "workers" themselves); the request's
+    # own "workers" still wins. Results do not depend on it.
     cap = os.environ.get("FXOPT_WORKERS", "").strip()
     if cap.isdigit() and int(cap) >= 1:
         n = min(n, int(cap))
@@ -153,8 +153,7 @@ def open_run_dir(req, sha):
         raise L.OptError("LOG_DIR_EXISTS", "log_dir", "%s already exists; every run needs a new directory (there "
                          "is no resume)" % os.path.relpath(run_dir, ROOT))
     # the first directory of a request is the request's (its result.json is the final answer); the re-optimisations'
-    # directories are passes (second cold start: the top-level result.json kept a solution the error search
-    # had rejected and state.json stayed "running")
+    # directories are passes
     first = not CURRENT_RUN
     if first:
         CURRENT_RUN.update(dir=run_dir, attempt=attempt, sha=sha, passes=[], t0=time.monotonic(),
@@ -253,7 +252,7 @@ def _vector_solution(pb, blocks, d):
         if k == 1 and orig in pb.spec_vec["blocks"] and name in blocks:
             # the original block (its vector parameters and dimensions as given) with the chosen data types: the
             # scalarised copy carried element 1's scalar Gain and the internal _GainVec, so the solution was not the
-            # proven design and fxgraph refused it (side finding); recordings: a
+            # proven design and fxgraph refused it; a
             # vector Reshape / Data Type Duplicate has no block of its own in the optimised design (an identity and
             # a sink, lowered away) and keeps its parameters below
             out[orig] = dict(pb.spec_vec["blocks"][orig],
@@ -285,7 +284,7 @@ def envelope_ranges(req, stored=None, given_only=False):
         if not isinstance(t, tuple):
             return None   # boolean inputs: no range
         vals = [v for sc in pb.scenarios for v in sc["ints"][x]
-                if "~" not in sc["label"] or not given_only]   # G9 variants: part of the envelope, not "given"
+                if "~" not in sc["label"] or not given_only]   # the variants: part of the envelope, not "given"
         if not vals:
             return None
         # in doubles a 64-bit envelope 2^62 + 1040 came out 2^62 + 1024 -- narrower than the inputs.
@@ -313,8 +312,7 @@ def _outward(n, f, direction):
 
 def inputs_outside_ranges(req, ranges):
     """{Inport: {stored min, max of the given inputs, stored range}} for every Inport whose given input values leave
-    input_ranges (second cold start: a sine through a Floor conversion reaches floor(-0.9 * 2^14) = -14746,
-    one below the stored range of min -0.9)."""
+    input_ranges (e.g. a sine through a Floor conversion can reach one stored step below the range's minimum)."""
     try:
         exact = {}
         env = envelope_ranges(req, exact, given_only=True)
@@ -388,8 +386,8 @@ def error_search_loop(q, res, ranges, sha, t_start, budget, workers, seed, max_r
         res["error_search"] = {"status": "skipped (ranges not in {type, min, max} form)"}
         return res
     rounds, added, cap_hit = [], 0, False
-    # time budget rule (second cold start: the last re-optimisation got the leftover ~110 s, no refinement,
-    # +19.6 % cost, and the overrun was reported only inside that pass): time_budget_s is for the whole request; a
+    limit_hit = False   # a time_limit_s decision (a stop, or a re-optimisation made the last chance) depends on the clock
+    # time budget rule: time_budget_s is for the whole request; a
     # re-optimisation gets the rest of it, but never less than the first pass took; the overrun, if any, is reported
     # at the top level (res["time"])
     first_pass_s = max(1.0, time.monotonic() - t_start)
@@ -397,6 +395,9 @@ def error_search_loop(q, res, ranges, sha, t_start, budget, workers, seed, max_r
                "budget_exhausted": bool(res.get("search", {}).get("budget_exhausted"))}]
     q_judge = q            # the search always judges against the requested tolerance (x stress_tolerance_scale)
     sk_ = float(q.get("stress_tolerance_scale", 1))
+    # Precision-margin reoptimisation can change the final plan's training
+    # tolerances. The exhaustive search always uses the original request.
+    range_tolerances = {port: tol * sk_ for port, tol in res["guarantees"]["contract"]["tolerances"].items()}
     if sk_ != 1:
         e_ = dict(q.get("error") or {})
         if "max_abs" in e_ or "outports" not in e_:
@@ -409,6 +410,7 @@ def error_search_loop(q, res, ranges, sha, t_start, budget, workers, seed, max_r
     unsearched = False
     limit = q.get("time_limit_s")   # a cap on the whole request, error search included
     last_es_s = 0.0
+    cap_ro = q.get("max_reoptimisations")   # a count cap (run() checks it), None: the loop's own maximum
     for k in range(3 + MARGIN_ROUNDS):
         st = {}
         if limit is not None and k and time.monotonic() + last_es_s > t_start + limit:
@@ -416,6 +418,7 @@ def error_search_loop(q, res, ranges, sha, t_start, budget, workers, seed, max_r
             # it but is not searched again (reported as violated before)
             rounds[-1]["stopped"] = "time_limit_s: the next error-search round would end after %g s" % limit
             unsearched = True
+            limit_hit = True
             break
         set_phase("error search round %d" % (k + 1))
         t_es = time.monotonic()
@@ -429,6 +432,8 @@ def error_search_loop(q, res, ranges, sha, t_start, budget, workers, seed, max_r
             passes.append({"pass": "error search %d" % (k + 1), "seconds": round(time.monotonic() - t_es, 1),
                            "failed": "%s" % str(e)})
             res["error_search"] = {"status": "skipped (%s)" % str(e), "rounds": rounds}
+            if limit_hit:
+                res["deterministic"] = False
             return _time_block(res, t_start, budget, passes)
         if not math.isfinite(ratio):
             # the ideal reference is undefined (x / x at x = 0) somewhere inside the ranges -- refused
@@ -449,6 +454,10 @@ def error_search_loop(q, res, ranges, sha, t_start, budget, workers, seed, max_r
         if margin > 1.0:
             rounds[-1]["after_margin"] = round(margin, 6)
         if seq is None or k == 2 + MARGIN_ROUNDS:
+            break
+        if cap_ro is not None and added >= cap_ro:
+            # a count, not a clock: the same request stops here on any machine
+            rounds[-1]["stopped"] = "max_reoptimisations: %d re-optimisation(s) allowed, %d done" % (cap_ro, added)
             break
         sets = list(q.get("input_sets") or [])
         if len(sets) + (1 if q.get("inputs") is not None else 0) >= 64:
@@ -472,13 +481,15 @@ def error_search_loop(q, res, ranges, sha, t_start, budget, workers, seed, max_r
         if limit is not None and now + pass_budget + last_es_s > t_start + limit:
             rounds[-1]["stopped"] = ("time_limit_s: a re-optimisation (at least %.0f s) and its check would end after "
                                      "%g s" % (pass_budget, limit))
+            limit_hit = True
             break
         set_phase("re-optimisation %d" % (k + 1), pass_budget_s=round(pass_budget, 1))
         try:
             import fxgopt_lib as GL_
             # Use a cold search for the final pass, including a pass cut short by the time limit.
-            last_chance = k == 1 + MARGIN_ROUNDS or (
-                limit is not None and now + 2 * (pass_budget + last_es_s) > t_start + limit)
+            last_by_count = k == 1 + MARGIN_ROUNDS or (cap_ro is not None and added + 1 >= cap_ro)
+            last_chance = last_by_count or (limit is not None and now + 2 * (pass_budget + last_es_s) > t_start + limit)
+            limit_hit |= last_chance and not last_by_count
             auto = REOPT_MODE[0] == "auto" and not last_chance
             if auto:
                 GL_.WARM_REOPT = True
@@ -492,7 +503,7 @@ def error_search_loop(q, res, ranges, sha, t_start, budget, workers, seed, max_r
                            "budget_s": round(pass_budget, 1), "given_minimum": left < first_pass_s,
                            "budget_exhausted": bool(res2.get("search", {}).get("budget_exhausted")),
                            "warm_start": res2.get("search", {}).get("warm_start")})
-            # "auto" (recordings 20:20): the warm start is kept when it costs at most AUTO_RISE more than
+            # "auto": the warm start is kept when it costs at most AUTO_RISE more than
             # the plan before the counterexample; else a cold re-optimisation follows and the cheaper plan wins
             c_prev, c_warm = (res.get("cost") or {}).get("value"), (res2.get("cost") or {}).get("value")
             if auto and isinstance(c_prev, (int, float)) and isinstance(c_warm, (int, float)) and \
@@ -511,7 +522,7 @@ def error_search_loop(q, res, ranges, sha, t_start, budget, workers, seed, max_r
                         c_cold = (res3.get("cost") or {}).get("value")
                         if isinstance(c_cold, (int, float)) and c_cold < c_warm:
                             res2 = res3
-                    except L.OptError as e:   # the warm plan stands; the failed cold pass is recorded
+                    except L.OptError as e:   # the warm plan stands; the failed cold pass is recorded in passes
                         passes.append({"pass": "re-optimisation %d (cold)" % (k + 1),
                                        "seconds": round(time.monotonic() - now2, 1), "failed": e.code})
         except L.OptError as e:   # the counterexample cannot be met (e.g. wider than the word-length set)
@@ -560,9 +571,19 @@ def error_search_loop(q, res, ranges, sha, t_start, budget, workers, seed, max_r
         # error bound holds for every input inside the range, not only on the given sets
         g = res.setdefault("guarantees", {}).setdefault("error", {})
         g["status"] = "exhaustive"
-        g["claim"] = ("max_abs_diff <= tolerance for every judged outport and every input inside input_ranges: the "
+        bound = "tolerance"
+        if sk_ != 1 or range_tolerances != res["guarantees"]["contract"]["tolerances"]:
+            # The range search used q_judge's relaxed tolerances. Keep the original
+            # per-set contract and expose the bound the exhaustive search established.
+            g["range_tolerance_scale"] = sk_
+            g["range_tolerances"] = range_tolerances
+            bound = "the outport's range_tolerances value (requested tolerance x %g)" % sk_
+        g["claim"] = ("max_abs_diff <= %s for every judged outport and every input inside input_ranges: the "
                       "error search tried every stored input value of the range on this plan (%s)"
-                      % res["error_search"]["method"])
+                      % (bound, res["error_search"]["method"]))
+    if limit_hit:
+        # time_limit_s is read against the clock: on a slower or busier machine the loop may stop elsewhere
+        res["deterministic"] = False
     if cap_hit:
         res["deterministic"] = False   # the safety stop cut a search short: the result depends on machine load
     return _time_block(res, t_start, budget, passes)
@@ -653,6 +674,13 @@ def _run_graph_ranged(req, sha, t_start, budget, workers, seed, max_rounds):
     return res
 
 
+VERIFY_BATCH = 32                  # input sets per verification launch
+VERIFY_BATCH_BYTES = 8 << 20       # request bytes per verification launch
+# One request's budget for a whole batch: a request that hangs stops the batch after that time, the replies already
+# complete are taken and every later input set runs on its own with its full 900 s, as before batching.
+VERIFY_BATCH_TIMEOUT = 900
+
+
 def run_graph(req, sha, t_start, budget, workers, seed, max_rounds, run_dir, warm=None):
     import fxgopt_lib as GL
     timing = {}
@@ -715,6 +743,7 @@ def run_graph(req, sha, t_start, budget, workers, seed, max_rounds, run_dir, war
     seen_ovf = []  # wraps / saturations of the plan, per input set (range mode)
     worst = 0.0
     worst_abs = 0.0   # the largest error itself; `worst` is normalised to the strictest tolerance (search metric)
+    vreqs = []
     for k, sc in enumerate(pb.scenarios):
         pb.use_scenario(k)
         vreq = {"design": {"blocks": blocks, "lines": pb.spec["lines"]}, "hw": pb.hw,
@@ -725,22 +754,73 @@ def run_graph(req, sha, t_start, budget, workers, seed, max_rounds, run_dir, war
             # count the wraps / saturations of the plan on every input set (all inside input_ranges in
             # range mode) -- an overflow seen there is a witness; it was reported as "unknown" without one
             vreq["diagnostics"] = True
-        p = subprocess.run([os.path.join(HERE, "fxgraph")], input=json.dumps(vreq).encode(), capture_output=True,
-                           timeout=900, env=dict(os.environ, FXSIM_TRUSTED_CALLER="fxopt-verify",
-                                                            FXGRAPH_RUNLOG=os.devnull))   # not the agent's run
-        lines = p.stdout.decode().splitlines()
-        if p.returncode != 0 or len(lines) != 1:
-            raise L.OptError("VERIFY_FAILED", "engine/fxgraph", "fxgraph exited with code %d and %d result lines (%s)"
-                             % (p.returncode, len(lines), sc["label"]))
+        vreqs.append(vreq)
+    verify_env = dict(os.environ, FXSIM_TRUSTED_CALLER="fxopt-verify", FXGRAPH_RUNLOG=os.devnull)  # not the agent's run
+    wires = [json.dumps(q) for q in vreqs]
+    # The input sets of this pass go to fxgraph as JSONL batches (at most VERIFY_BATCH requests and VERIFY_BATCH_BYTES
+    # each; the batch gets one request's 900 s and the sets after a stop run alone with their own 900 s). A batched reply is taken only as the answer of its own request: one complete
+    # JSON line per request, in order, carrying that request's input_sha256, and every line after it present and
+    # valid in the same way. fxgraph exits non-zero exactly when one of its replies is an error, so a taken reply's
+    # status gives the exit code its own launch would have had; an error reply is reported, never run again. From the
+    # first reply that cannot be taken (missing, extra, not JSON, another request's hash, a batch that ended
+    # abnormally) each input set is launched on its own as before.
+    taken = [None] * len(wires)
+    batches, cur, size = [], [], 0
+    for k, w in enumerate(wires):
+        if cur and (len(cur) >= VERIFY_BATCH or size + len(w) + 1 > VERIFY_BATCH_BYTES):
+            batches.append(cur); cur, size = [], 0
+        cur.append(k); size += len(w) + 1
+    if cur:
+        batches.append(cur)
+    for ks in (b for b in batches if len(b) > 1):
         try:
-            o = json.loads(lines[0])
+            p = subprocess.run([os.path.join(HERE, "fxgraph")], input="".join(wires[k] + "\n" for k in ks).encode(),
+                               capture_output=True, timeout=VERIFY_BATCH_TIMEOUT, env=verify_env)
+            rc, out = p.returncode, p.stdout
+        except subprocess.TimeoutExpired as e:
+            rc, out = None, e.stdout or b""
+        raw = out.decode("utf-8", "replace").split("\n")
+        complete = raw[:-1]   # every reply ends with a newline; a last piece without one is not complete
+        good = []
+        for j, k in enumerate(ks):
+            if j >= len(complete):
+                break
+            try:
+                o = json.loads(complete[j])
+            except ValueError:
+                break
+            if not isinstance(o, dict) or o.get("input_sha256") != hashlib.sha256(wires[k].encode("utf-8")).hexdigest():
+                break
+            good.append((k, complete[j], o))
+        if len(complete) != len(ks) or rc != int(any(o.get("status") != "ok" for _, _, o in good)):
+            # extra lines or an exit that disagrees with complete replies: no reply of this batch can be attributed
+            # to its own launch, so every set of it is launched on its own, the first first (as before batching)
+            good = [] if len(good) == len(ks) else good
+        for k, line, o in good:
+            taken[k] = (int(o.get("status") != "ok"), [line])
+        if len(good) < len(ks):
+            break   # every later input set is launched on its own
+
+    def launch_one(k):
+        p = subprocess.run([os.path.join(HERE, "fxgraph")], input=(wires[k] + "\n").encode(), capture_output=True,
+                           timeout=900, env=verify_env)
+        return p.returncode, p.stdout.decode().splitlines()
+    first_untaken = next((k for k, t in enumerate(taken) if t is None), len(taken))
+    for k, sc in enumerate(pb.scenarios):
+        pb.use_scenario(k)
+        rc_k, lines_k = taken[k] if k < first_untaken else launch_one(k)
+        if rc_k != 0 or len(lines_k) != 1:
+            raise L.OptError("VERIFY_FAILED", "engine/fxgraph", "fxgraph exited with code %d and %d result lines (%s)"
+                             % (rc_k, len(lines_k), sc["label"]))
+        try:
+            o = json.loads(lines_k[0])
         except ValueError:
             raise L.OptError("VERIFY_FAILED", "engine/fxgraph", "fxgraph result is not JSON")
         if o.get("status") != "ok":
             raise L.OptError("VERIFY_FAILED", "engine/fxgraph", "fxgraph error %s on %s: %s"
                              % (o.get("code"), sc["label"], o.get("message")))
         dref = pb.reference_waveforms()  # computed again on its own (Python path for the ideal reference)
-        if vreq.get("diagnostics"):
+        if vreqs[k].get("diagnostics"):
             inside = all(pb.range_ints[n][0] <= min(pb.in_ints[n]) and max(pb.in_ints[n]) <= pb.range_ints[n][1]
                          for n in pb.d0.inports) if getattr(pb, "range_ints", None) else False
             for blk, ev in sorted(((o.get("diagnostics") or {}).get("blocks") or {}).items()):
@@ -779,7 +859,7 @@ def run_graph(req, sha, t_start, budget, workers, seed, max_rounds, run_dir, war
     d = pb.design(wl)
     hb = pb.compiled_hwbits(d)
     if hb != pb.hwbits(wl):
-        # a block whose stored bits follow another block's type is outside the linear cost model (error review
+        # a block whose stored bits follow another block's type is outside the linear cost model (e.g.
         # a lookup with breakpoints 'Same as corresponding input' behind an optimised signal); the
         # search's costs were not the design's, so no plan is returned
         luts = sorted(b for b in d.names if d.btype[b] in ("Lookup1D", "Lookup2D") and any(
@@ -831,7 +911,7 @@ def run_graph(req, sha, t_start, budget, workers, seed, max_rounds, run_dir, war
         e_ = by_block.setdefault(G.user_block_of(b, d.names), {"output_bits": 0, "inner_bits": 0, "hwbits": 0})
         e_["inner_bits"] += ib
         e_["hwbits"] += ib
-    # the design as given, costed the same way (recordings cold start: no tool reported the cost before optimisation)
+    # the design as given, costed the same way
     try:
         d_given = G.Design(pb.spec, pb.hw)
         d_given.compile(pb.in_types)
@@ -885,7 +965,7 @@ def run_graph(req, sha, t_start, budget, workers, seed, max_rounds, run_dir, war
                                             "note": "error judged at every base step on held signals; hwbits count the "
                                                     "model's own blocks (a Downsample / Upsample / Rate Transition as "
                                                     "its output register), not the lowering's phase counters and "
-                                                    "enables, as the public cost counter does"}}),
+                                                    "enables, as fxsim's cost counter does"}}),
            "search": {"candidates": pool.evals, "variables": pb.nvar, "refine_rounds": res["stats"]["rounds"],
                       "after_uniform": res["stats"]["after_uniform"], "budget_exhausted": res["timed_out"],
                       "seed": seed, "range_repairs": repairs,
@@ -920,7 +1000,7 @@ def run(req, sha, t_start):
         L.check_fields(req, common + ("inputs", "input_sets", "input_ranges", "range_test", "stress_tolerance_scale", "initial_state", "hw", "cost", "fixed_blocks",
                                       "allow_unsigned", "ranges_from_inputs", "error_search", "hwbits_slack",
                                       "preadd_full_precision", "input_variants", "block_wordlengths", "time_limit_s",
-                                      "reoptimisation", "modular"), "")
+                                      "reoptimisation", "max_reoptimisations", "modular"), "")
     else:
         L.check_fields(req, common + ("blocks", "input", "rounding", "saturate"), "")
     import fxgopt_lib as GL_
@@ -938,6 +1018,15 @@ def run(req, sha, t_start):
             raise L.OptError("BAD_PARAM", name, "%s in %g..%g required" % ("integer" if integer else "number", lo, hi))
     if not isinstance(seed, int) or isinstance(seed, bool):
         raise L.OptError("BAD_PARAM", "seed", "integer required")
+    mro = req.get("max_reoptimisations")
+    if mro is not None and (not isinstance(mro, int) or isinstance(mro, bool) or not 0 <= mro <= 2 + MARGIN_ROUNDS):
+        raise L.OptError("BAD_PARAM", "max_reoptimisations", "integer in 0..%d required (the number of "
+                         "re-optimisations after error-search counterexamples; default %d)"
+                         % (2 + MARGIN_ROUNDS, 2 + MARGIN_ROUNDS))
+    if "input_ranges" in req and not isinstance(req["input_ranges"], dict):
+        # null or a list reached the error search as a container (INTERNAL TypeError)
+        raise L.OptError("BAD_PARAM", "input_ranges", "input_ranges must be an object {Inport: {type, min, max}} "
+                         "(or leave it out)")
     tl = req.get("time_limit_s")
     if tl is not None and (not isinstance(tl, (int, float)) or isinstance(tl, bool) or not budget <= tl <= 86400):
         raise L.OptError("BAD_PARAM", "time_limit_s", "number with time_budget_s <= time_limit_s <= 86400 required")
@@ -980,7 +1069,7 @@ def run(req, sha, t_start):
             for k in bump:
                 extra[k] = extra.get(k, 0) + 1
         if mods and isinstance(res, dict) and res.get("status") == "ok":
-            # recordings: the region's Sums keep
+            # the region's Sums keep
             # one integer width and wrap by design; their fraction lengths are chosen by the search (pruning)
             sol = (res.get("solution") or {}).get("blocks") or {}
             trimmed = {t.split(".")[0] for t in (res.get("search") or {}).get("msb_trimmed") or []}
@@ -1114,8 +1203,7 @@ def search_settings():
 
 def _overflow_witness(res):
     """an overflow (wrap or saturation outside the intended modular regions) that the plan produced on an
-    input set inside input_ranges is a witness -- the overflow status is "violated" then, not "unknown" (the stress set
-    worst_case_y_max wrapped S 3526 times while the result said unknown, without a witness)."""
+    input set inside input_ranges is a witness -- the overflow status is "violated" then, not "unknown"."""
     seen = res.pop("_overflow_seen", None)
     ov = (res.get("guarantees") or {}).get("overflow")
     if res.get("status") != "ok" or not isinstance(ov, dict) or not seen:
@@ -1217,8 +1305,7 @@ def solve_one(raw, t0):
                   "max_abs_diff": out.get("max_abs_diff"), "tolerance": out.get("tolerance"),
                   # judge the plan by this ratio (<= 1 passes): with per-outport tolerances max_abs_diff and the
                   # strictest tolerance beside it belong to different outports
-                  # recordings (the native recheck): under an exhaustive error search the judged input sets gave
-                  # 0.8715 while the search over the whole range on the final plan found 0.8931 (= Simulink): the
+                  # the judged input sets and the search over the whole range on the final plan can differ: the
                   # summary takes the larger and names where it comes from
                   "max_error_over_tolerance": _summary_ratio(out)[0],
                   "max_error_over_tolerance_from": _summary_ratio(out)[1],
@@ -1231,6 +1318,9 @@ def solve_one(raw, t0):
                                            if isinstance(p, dict) and any(
                                                str(v) != str(((req_design or {}).get(b) or {}).get(k))
                                                for k, v in p.items() if k.endswith("DataTypeStr")))}
+            error_bound = g.get("error") or {}
+            if "range_tolerances" in error_bound:
+                sm["range_tolerances"] = error_bound["range_tolerances"]
             out = dict({"status": "ok", "summary": sm}, **{k: v for k, v in out.items() if k != "status"})
     req_run = CURRENT_RUN
     if req_run and out.get("status") == "ok" and isinstance(out.get("run"), dict):

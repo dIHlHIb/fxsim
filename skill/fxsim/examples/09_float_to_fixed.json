@@ -2,7 +2,7 @@
  "design": {
   "blocks": {
    "x": {
-    "type": "Inport"
+    "type": "Inport", "SampleTime": "1"
    },
    "B": {
     "type": "Gain",

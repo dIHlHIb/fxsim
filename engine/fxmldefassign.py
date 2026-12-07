@@ -13,16 +13,16 @@ with no iteration is skipped, otherwise its body is checked at the loop head's f
 intersected with the body's outcome until stable (an entry fact such as "p is empty" holds on the first
 iteration only).
 Anything not proven is refused, at the first such read in source order -- MATLAB refuses these at compile time
-("persistent variable undefined on some execution paths", recordings, at that read's line and column).
+too, reporting the read's line and column.
 
 The one place that decides this: fxmlfn.validate calls check(); the interpreter (fxmlsem) and the compiler
 (fxmlgen) run only programs that passed it, and the interpreter's own run-time guard refuses structurally."""
 
 
 class Undefined(Exception):
-    """kind: "some_paths" when an assignment to the variable comes earlier in the step (MATLAB:
-    "undefined on some execution paths"), "before_use" when none does ("must be assigned before it is used; only an
-    isempty check may come first")."""
+    """kind: "some_paths" when an assignment to the variable comes earlier in the step but does not cover every
+    path, "before_use" when none does (the variable must be assigned before use; only an isempty check may come
+    first)."""
 
     def __init__(self, name, line, col, kind="some_paths"):
         Exception.__init__(self, name)
@@ -66,7 +66,7 @@ def _facts(cond, persistent, held=frozenset()):
         t, f = _facts(args[0], persistent, held)
         return f, t
     if op in ("&&", "||") and cond.get("sc_from"):
-        return set(), set()   # a rewritten & / |: nothing proven either way (not recorded; refusing is the safe side)
+        return set(), set()   # a rewritten & / |: nothing proven either way (not supported yet; refusing is the safe side)
     if op == "&&" and len(args) == 2:
         ta, fa = _facts(args[0], persistent, held)
         tb, fb = _facts(args[1], persistent, set(held) | ta)
@@ -93,7 +93,7 @@ def _facts(cond, persistent, held=frozenset()):
 def _never(cond, held, persistent):
     """True when cond cannot be true given held: isempty(p) of a p holding a value (e.g. an `elseif isempty(p)`
     inside `if ~isempty(p)`), and the && / || / ~ combinations of such conditions. Such an arm never runs: its
-    reads are not checked and it does not take part in the merge (as the path enumeration of the regression check)."""
+    reads are not checked and it does not take part in the merge."""
     if not isinstance(cond, dict):
         return False
     if cond.get("sc_from"):
@@ -199,8 +199,8 @@ def _block(stmts, held, persistent):
                 if x is not None and arm is not None and x in arm and (
                         _defines(_FUNC[-1], x) == _defines(body, x) or _later_only(s, body, x)):
                     # (only when x is assigned nowhere else: an earlier assignment of x would skip this arm on the
-                    # first call -- the regression check's enumeration finds such programs)
-                    # recordings (recorded, accepted): `if isempty(buf) buf = ..; p = ..; end`
+                    # first call)
+                    # `if isempty(buf) buf = ..; p = ..; end`
                     # then p read -- isempty(buf) false means a later call, so every persistent the arm assigns
                     # on all its paths holds a value (one assigned only in an
                     # elseif arm is still undefined on the first call, refused)
@@ -251,7 +251,7 @@ def _max_line(node):
 
 
 def _later_only(ifstmt, body, x):
-    """recordings (two persistents initialised under one `if isempty(d1)`, then reassigned later -- a FIR delay line,
+    """Two persistents initialised under one `if isempty(d1)`, then reassigned later (a FIR delay line,
     an FSM with a counter; Simulink runs both): the `if isempty(x)` statement is a top-level statement of the
     function and every assignment of x outside its arm comes after the if in the source, so nothing before it can
     give x a value -- on the first call the arm runs and assigns the others too."""
@@ -289,7 +289,7 @@ def _first_call_check(cond, persistent):
 
 def _block_quiet(stmts, held, persistent):
     """_block for the fixed point: the outcome only (a read the weaker fixed point refuses is reported by the
-    checking pass); the variables assigned so far are not recorded."""
+    checking pass); the variables assigned so far are not reported."""
     _ASSIGNED.append(_ASSIGNED[-1])
     try:
         return _block(stmts, held, persistent)

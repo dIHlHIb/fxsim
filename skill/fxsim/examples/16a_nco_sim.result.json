@@ -1,7 +1,7 @@
 {
  "command": "cd <fxsim tree root> && python3 -I engine/fxgraph < <skill dir>/examples/16a_nco_sim.json",
  "exit_code": 0,
- "wall_s": 1.2,
+ "wall_s": 0.6,
  "note": "Example output captured from fxsim. Long lists are trimmed to their first items.",
  "stdout": {
   "status": "ok",
@@ -81,7 +81,8 @@
   "parameter_quantization": {},
   "simulink_warnings": {
    "expected": [],
-   "unchecked": []
+   "unchecked": [],
+   "overflow_evaluated": false
   },
   "accumulator_types": {
    "\u001dN/l/sum": "fixdt(1,16,0)"
@@ -132,9 +133,9 @@
   },
   "hw_default": true,
   "timing_ms": {
-   "compile": 801.289,
-   "run": 12.313
+   "compile": 360.758,
+   "run": 10.886
   },
-  "input_sha256": "09fd0ec8c7d784565e813f5caa39436bca64fc6ab40c68442a3cf989ada128ce"
+  "input_sha256": "3bbde8aa6e4f51d16a10279902575fc57fdf998da59000d4f8d63bbae087e052"
  }
 }

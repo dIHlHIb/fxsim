@@ -1,11 +1,11 @@
 """Discrete Filter / Discrete Transfer Fcn, lowered to engine blocks.
 
-What is answered (fitted to the recordings, every recorded step equal):
+What is answered (fitted to MATLAB behaviour):
 - Discrete Filter: FilterStructure 'Direct form II' (the library default), 'Direct form I', 'Direct form II
   transposed'; Discrete Transfer Fcn: 'Direct form II' (its library default; the numerator is a polynomial in z, so a
-  shorter numerator is aligned to the right -- recordings).
-- a0 = 1 (the leading denominator coefficient after quantisation); a0 != 1 is not answered (recordings differs
-  by one LSB from an exact normalisation).
+  shorter numerator is aligned to the right).
+- a0 = 1 (the leading denominator coefficient after quantisation); a0 = 2 only in its supported cells (A0_TWO_CELLS,
+  the dense class), any other a0 refused.
 - the internal types (StateDataTypeStr, NumCoefDataTypeStr, DenCoefDataTypeStr, NumProductDataTypeStr,
   DenProductDataTypeStr, NumAccumDataTypeStr, DenAccumDataTypeStr, MultiplicandDataTypeStr, OutDataTypeStr) explicit
   fixdt or left to the library (typed(), below: resolved from the input type when compile() knows it);
@@ -18,7 +18,8 @@ is the denominator sum cast to the state type (Direct form II), the output the n
 - Direct form I: v = NumAcc(sum b_k x[n-k]) -> DenAcc; y = Out(DenAcc(v - sum a_k y[n-k])); x history in the input
   type (initial: InitialStates), y history in the output type (initial: InitialDenominatorStates).
 - Direct form II transposed: y = Out(NumAcc(b0 x + s1)); s_k = State(DenAcc(NumProd(b_k x) + s_{k+1} - DenProd(a_k y))).
-'Direct form I transposed' is refused: 3 of its 7 recordings (narrow types, Floor) are not reproduced yet."""
+'Direct form I transposed' is refused for the Discrete Filter and Transfer Fcn; the Biquad Filter takes it in one
+verified cell (one or two S16.14 sections, zero state, unit scale, small exact coefficients, Floor or Nearest)."""
 import json
 import math
 import os
@@ -62,20 +63,49 @@ def _refuse(where, msg, code="UNSUPPORTED"):
     raise G.GraphError(code, where, msg)
 
 
+def _numeric_rows(text, where):
+    """Evaluate the dialog value before applying the block's row/section rules."""
+    import fxnum
+    raw = str(text)
+    if "reshape" in raw or ":" in raw:
+        _refuse(where, "reshape and range expressions are not supported for filter parameters")
+    value = fxnum.canonical(raw, "any")
+    if isinstance(value, fxnum.NumError):
+        message = value.message
+        if value.code == "BAD_PARAM":
+            message = "Simulink:Parameters:InvParamSetting: " + message
+            if re.search(r"(?<=[0-9])_[0-9]", raw):
+                message += " (Simulink:Parameters:BlkParamEvalErr / MATLAB:m_illegal_character)"
+        _refuse(where, message, value.code)
+    body = value[1:-1] if value.startswith("[") else value
+    rows = [row.split() for row in body.split(";")]
+    if not rows[0]:
+        _refuse(where, "a nonempty numeric value is required", "BAD_PARAM")
+    try:
+        return [[Fraction(float(word)) for word in row] for row in rows]
+    except (ValueError, OverflowError):
+        _refuse(where, "only finite real filter parameters are supported")
+
+
 def _vals(text, where):
-    t = str(text).strip()
-    if t.startswith("[") and t.endswith("]"):
-        t = t[1:-1]
-    parts = [x for x in re.split(r"[\s,]+", t.strip()) if x]
-    out = []
-    for x in parts:
-        try:
-            out.append(Fraction(x))
-        except ValueError:
-            _refuse(where, "a numeric literal list is required, got %r" % str(text)[:60], "BAD_PARAM")
-    if not out:
-        _refuse(where, "at least one coefficient is required", "BAD_PARAM")
-    return out
+    rows = _numeric_rows(text, where)
+    if len(rows) == 1:
+        return rows[0]
+    if where.rsplit(".", 1)[-1] in ("Numerator", "Denominator"):
+        _refuse(where, "Simulink:blocks:FilterCoefMustBeRowVector: a coefficient row is required", "BAD_PARAM")
+    _refuse(where, "only scalars and row vectors are supported for this filter parameter")
+
+
+def _check_parameter_values(block, where):
+    if block["type"] == "BiquadFilter":
+        if "BiQuadCoeffs" in block:
+            _bq_rows(block["BiQuadCoeffs"], where + ".BiQuadCoeffs")
+        keys = ("ScaleValues", "IC")
+    else:
+        keys = ("Numerator", "Denominator", "InitialStates", "InitialDenominatorStates")
+    for key in keys:
+        if key in block:
+            _vals(block[key], where + "." + key)
 
 
 def _quant(v, t):
@@ -87,23 +117,40 @@ def _quant(v, t):
     return Fraction(min(max(n, lo), hi)) / Fraction(2) ** f
 
 
+def coef_fl(vals, wl):
+    """The fraction length of Discrete Filter / Discrete Transfer Fcn's 'Inherit via internal rule' coefficient type
+    (signed, the input's word length wl): the best precision that holds every non-zero value of the vector. A
+    negative value must fit before it is rounded, as a Gain parameter does (fxcore.gain_param_fl): Simulink stores
+    [-1.002 0.5] on an 8-bit input as sfix8_En6 in both blocks (-1.002 * 2^7 rounds to -128, which fits, but is
+    below it before rounding; the rounded value fitting would give sfix8_En7)."""
+    import fxcore as fc
+    return min(fc.gain_param_fl(v, 1, wl, False) for v in vals)
+
+
 def _lit(v):
     return repr(float(v)) if v.denominator & (v.denominator - 1) == 0 else str(v)
 
 
-def coef_note(notes, loc, written, used, t):
-    """recordings (parameter_quantization): a coefficient used other than as written -- rounded into its coefficient type
+# the Biquad Filter (DSP System Toolbox) rounds its coefficients without Simulink's parameter precision loss warning
+# (a Biquad with run-time coefficients does not warn)
+WHY_BIQUAD = "rounded to the type's precision (the Biquad Filter gives no precision-loss warning)"
+
+
+def coef_note(notes, loc, written, used, t, why_round="rounded to the type's precision"):
+    """A coefficient used other than as written -- rounded into its coefficient type
     (inherited: the type the library rule chose; or written), or saturated to its bound -- is reported under the
     user's parameter location in fxgraph_lib._param_note's form (the lowered Gains carry the value already used)."""
     import fxgraph_lib as G
-    written, used = Fraction(written), Fraction(used)
+    # (MATLAB reads the coefficient text as a double: a decimal literal that is the used value's double, such as
+    # 0.4146995544433594 in fixdt(1,18,18), is used as written -- it is not reported as rounded)
+    written, used = Fraction(float(written)), Fraction(used)
     if used == written:
         return
     s_, w_, f_ = t
     lo, hi = (-(1 << (w_ - 1)), (1 << (w_ - 1)) - 1) if s_ else (0, (1 << w_) - 1)
     x = written * Fraction(2) ** f_
     notes[loc] = {"written": G._fmt_num(written), "type": G._tstr(tuple(t)), "used": G._fmt_num(used),
-                  "why": "saturated to the type's bound" if x < lo or x > hi else "rounded to the type's precision"}
+                  "why": "saturated to the type's bound" if x < lo or x > hi else why_round}
 
 
 def elem_loc(where, key, j, n):
@@ -121,6 +168,21 @@ def rewrite(spec, info):
     return _rewrite(spec, info)
 
 
+DFIIT = "Direct form II transposed"
+
+
+def structure_why(t, st, allowed):
+    """The refusal of a FilterStructure the lowering does not answer, saying what Simulink does with it."""
+    if t == "DiscreteTransferFcn" and st == DFIIT:
+        return "DiscreteTransferFcn FilterStructure %r: Simulink rejects it (unsupportedStructure: the transfer " \
+            "function's structure must be 'Direct form II')" % st
+    if t == "DiscreteFilter" and st == "Direct form I transposed":
+        return "DiscreteFilter FilterStructure %r: Simulink runs it (two state " \
+            "vectors), but its arithmetic is not modelled, so this structure is not supported yet " \
+            "(supported: %s)" % (st, ", ".join(allowed))
+    return "%s FilterStructure %r: supported for %s only" % (t, st, ", ".join(allowed))
+
+
 def _rewrite(spec, info):
     """spec with each Discrete Filter / Discrete Transfer Fcn replaced by Gain / Sum / Unit Delay / Data Type
     Conversion blocks named <block>\\x1d..., the output keeping the block's own name (a Data Type Conversion)."""
@@ -133,7 +195,8 @@ def _rewrite(spec, info):
         b = blocks[n]
         t = b["type"]
         where = "design.blocks." + n
-        unknown = sorted(set(b) - {"type", "_Pat", "_InCls"} - set(PARAMS))
+        _check_parameter_values(b, where)
+        unknown = sorted(set(b) - {"type", "_Pat", "_InCls", "_InKey"} - set(PARAMS))
         if unknown:
             _refuse(where + "." + unknown[0], "unknown parameter %s for %s" % (unknown[0], t), "BAD_PARAM")
         p = dict(DEFAULTS, **{k: str(v) for k, v in b.items() if k != "type"})
@@ -141,7 +204,7 @@ def _rewrite(spec, info):
                      ("InputProcessing", "Elements as channels (sample based)"), ("ExternalReset", "None"),
                      ("SampleTime", "-1"), ("a0EqualsOne", "off"), ("LockScale", "off")):
             if p[k].strip() != v:
-                _refuse(where + "." + k, "%s %s %r: only %r was recorded" % (t, k, p[k], v))
+                _refuse(where + "." + k, "%s %s %r: only %r is supported" % (t, k, p[k], v))
         for k in ("NumCoefMin", "NumCoefMax", "DenCoefMin", "DenCoefMax", "OutMin", "OutMax"):
             if p[k].strip() not in ("[]", ""):
                 _refuse(where + "." + k, "%s %s: design minimum / maximum values are not supported" % (t, k))
@@ -158,14 +221,16 @@ def _rewrite(spec, info):
                     'rejects it (Simulink:Parameters:InvParamSetting / '
                     'UdtEvalsToUnsupportedFixdtSignMode); write a signed state type') % (t, p[k].strip()), "PORT_TYPE_INVALID")
             if not ty[k][0] or not 2 <= ty[k][1] <= 64:
-                _refuse(where + "." + k, "%s %s %r: signed types of 2 .. 64 bits were recorded" % (t, k, p[k]))
+                _refuse(where + "." + k, "%s %s %r: signed types of 2 .. 64 bits are supported" % (t, k, p[k]))
         rm = p["RndMeth"].strip()
-        # (the dtw class: its recorded cells carry their own RndMeth, Convergent among them -- recordings,
+        # (the dtw class: its supported cells carry their own RndMeth, Convergent among them,
         # checked against engine/dtf_wide_domain.json in _type_one; the dfw class likewise, against
         # engine/dfi_wide_domain.json, only where the numerator sum is not rounded -- fxiir.dfw_agree; the xt class
-        # against its recorded cells in engine/iir_xt_domain.json)
-        if rm not in ("Floor", "Nearest", "Zero") and not (rm == "Convergent" and b.get("_InCls") in ("dtw", "dfw", "xt")):
-            _refuse(where + ".RndMeth", "%s RndMeth %r: Floor, Nearest and Zero were recorded" % (t, rm))
+        # against its supported cells in engine/iir_xt_domain.json)
+        if rm not in ("Floor", "Nearest", "Zero") and not (rm == "Convergent" and b.get("_InCls") in ("dtw", "dfw", "xt",
+                                                                                             "dfii")) and \
+                not (b.get("_InCls") == "dfiit" and rm in DFIIT_RND_ALL):   # (dfiit: checked by dfiit_type)
+            _refuse(where + ".RndMeth", "%s RndMeth %r: Floor, Nearest and Zero are supported" % (t, rm))
         sat = p["SaturateOnIntegerOverflow"].strip()
         if sat not in ("on", "off"):
             _refuse(where + ".SaturateOnIntegerOverflow", "on or off", "BAD_PARAM")
@@ -173,38 +238,40 @@ def _rewrite(spec, info):
         allowed = ("Direct form II",) if t == "DiscreteTransferFcn" else \
             ("Direct form II", "Direct form I", "Direct form II transposed")
         if st not in allowed:
-            _refuse(where + ".FilterStructure", "%s FilterStructure %r: answered for %s ("
-                    "'Direct form I transposed' is not reproduced yet)" % (t, st, ", ".join(allowed)))
+            _refuse(where + ".FilterStructure", structure_why(t, st, allowed),
+                    "BAD_PARAM" if t == "DiscreteTransferFcn" and st == DFIIT else "UNSUPPORTED")
         pat = b.get("_Pat") or next((k for k, v in REC_EXPLICIT.items() if all(ty[k_] == v[k_] for k_ in _K)), None)
         if pat is None:
-            _refuse(where, ('%s with the explicit internal types %s: only the three recorded type sets '
-                'were answered (for example, State fixdt(1,24,16), coefficients fixdt(1,16,14), '
+            _refuse(where, ('%s with the explicit internal types %s: only the three type sets '
+                'are supported (for example, State fixdt(1,24,16), coefficients fixdt(1,16,14), '
                 'products fixdt(1,32,26), accumulators fixdt(1,40,26), multiplicand fixdt(1,24,16), '
-                'output fixdt(1,16,10); another recording used State fixdt(1,24,18), '
+                'output fixdt(1,16,10); another set uses State fixdt(1,24,18), '
                 'coefficients fixdt(1,16,14) / fixdt(1,16,13), products and accumulators '
-                'fixdt(1,32,24), output fixdt(1,16,12)); record a filter with these types to open it') % (t, ", ".join("%s %s" % (k, p[k]) for k in _K)))
+                'fixdt(1,32,24), output fixdt(1,16,12)); this configuration is not supported yet (not verified against MATLAB)') % (t, ", ".join("%s %s" % (k, p[k]) for k in _K)))
         cls_all = (b.get("_InCls") or ("dense" if pat == "dense" else "old")).split("+")
-        cls_ok = [c for c in cls_all if (t, st, pat, c) in REC_PATTERNS]
+        # (the dfii class: its own span, checked by dfii_type)
+        cls_ok = [c for c in cls_all if (t, st, pat, c) in REC_PATTERNS or (c == "dfii" and st == "Direct form II") or
+                  (c == "dfiit" and t == "DiscreteFilter" and st == DFIIT)]
         cls = cls_ok[0] if cls_ok else cls_all[0]
         if not cls_ok:
-            _refuse(where, "%s %s with %s on a %s input: not recorded"
-                    "; record this combination to open it" % (t, st, _pat_text(pat), "small (8 / 10 / 12-bit dense map)"
-                                                              if cls == "dense" else "12 .. 16-bit"))
+            _refuse(where, "%s %s with %s on a %s input: not among the combinations supported for this input class, "
+                    "so this configuration is not supported yet (not verified against MATLAB)"
+                    % (t, st, _pat_text(pat), "small (8 / 10 / 12-bit dense map)" if cls == "dense" else "12 .. 16-bit"))
         if pat in ("dense", "inherited+prod") or cls == "dense":
             # the dense map ran the library rounding / overflow only
             if rm != "Floor" or sat != "off":
-                _refuse(where + ".RndMeth", "%s with %s: recorded with RndMeth Floor and SaturateOnIntegerOverflow off "
-                        "only; record this rounding to open it" % (t, _pat_text(pat)))
-        # recordings-a coefficient outside its coefficient type stops Simulink (fxpParameterOverflow, default
+                _refuse(where + ".RndMeth", "%s with %s: supported with RndMeth Floor and SaturateOnIntegerOverflow off "
+                        "only; this configuration is not supported yet (not verified against MATLAB)" % (t, _pat_text(pat)))
+        # a coefficient outside its coefficient type stops Simulink (fxpParameterOverflow, default
         # diagnostics) -- the common parameter-overflow rule, as for a Gain parameter
         for key, tk in (("Numerator", "NumCoefDataTypeStr"), ("Denominator", "DenCoefDataTypeStr")):
             for v in _vals(p[key], where + "." + key):
                 G._param_overflow(float(v), ty[tk], where + "." + key, "%s %s: %s in %s" % (t, n, key, tk),
                                   mode=G.PARAM_OVERFLOW_DEFAULT)
         for key in ("Numerator", "Denominator"):
-            if len(_vals(p[key], where + "." + key)) > REC_MAX_COEFS:
-                _refuse(where + "." + key, ('%s with %d coefficients in %s: up to %d were '
-                    'recorded; record a filter of this order to open it') % (t, len(_vals(p[key], where + "." + key)),
+            if len(_vals(p[key], where + "." + key)) > REC_MAX_COEFS and cls not in ("dfii", "dfiit"):   # (DFII_ / DFIIT_N)
+                _refuse(where + "." + key, ('%s with %d coefficients in %s: up to %d are '
+                    'supported; this configuration is not supported yet (not verified against MATLAB)') % (t, len(_vals(p[key], where + "." + key)),
                                                                           key, REC_MAX_COEFS))
         num = [_quant(v, ty["NumCoefDataTypeStr"]) for v in _vals(p["Numerator"], where + ".Numerator")]
         den = [_quant(v, ty["DenCoefDataTypeStr"]) for v in _vals(p["Denominator"], where + ".Denominator")]
@@ -218,29 +285,40 @@ def _rewrite(spec, info):
                         "denOrderGTEnumOrder)", "BAD_PARAM")
             num = [Fraction(0)] * (len(den) - len(num)) + num
         if den[0] not in (1, 2):
-            # recordings (every a0 = 2 case equal): the coefficients are
-            # kept as given and the feedback sum is divided by a0 (norm() below); only a0 = 2 was recorded
+            # the coefficients are
+            # kept as given and the feedback sum is divided by a0 (norm() below); only a0 = 2 is supported
             _refuse(where + ".Denominator", "%s with a leading denominator coefficient %s (after quantisation to "
-                    "DenCoefDataTypeStr): a0 = 1 and a0 = 2 were recorded"
-                    "; record this a0 to open it, or divide the coefficients by a0" % (t, _lit(den[0])))
+                    "DenCoefDataTypeStr): only a0 = 1 and a0 = 2 are supported"
+                    "; divide the coefficients by a0" % (t, _lit(den[0])))
         if len(_vals(p["Numerator"], where + ".Numerator")) == 1 and len(_vals(p["Denominator"], where +
                                                                                ".Denominator")) == 1:
-            # a filter without states (a gain) was not recorded
-            _refuse(where, "%s without delays (one numerator and one denominator coefficient): not recorded; record "
-                    "one to open it (or use a Gain)" % t)
+            # a filter without states (a gain) is not supported yet
+            _refuse(where, "%s without delays (one numerator and one denominator coefficient): not supported yet; use a Gain instead" % t)
         ic = _vals(p["InitialStates"], where + ".InitialStates")
         cls_ic = [c for c in cls_ok if (t, st, pat, c) in REC_IC_NONZERO]
+        if (t, st, pat) == ("DiscreteFilter", "Direct form II", "inherited") and "old" in cls_ic and ic and \
+                len(ic) == 1 and ic[0] != 0:
+            # this cell is supported for one case only: bound to their input type, hardware, coefficients, initial
+            # state, rounding and saturation
+            # compared as parsed values (0.30 is 0.3), not as written text
+            key_ = (b.get("_InKey"), tuple(_vals(p["Numerator"], where + ".Numerator")),
+                    tuple(_vals(p["Denominator"], where + ".Denominator")), ic[0], rm, sat)
+            if key_ not in {(k[0], tuple(Fraction(float(x)) for x in k[1].strip("[]").split()),
+                             tuple(Fraction(float(x)) for x in k[2].strip("[]").split()), Fraction(float(k[3])), k[4],
+                             k[5])
+                            for k in REC_DF_II_INHERITED_IC}:
+                cls_ic = [c for c in cls_ic if c != "old"]
         if ic and len(ic) == 1 and ic[0] != 0 and cls_ic:
             cls = cls_ic[0]
         elif ic and len(ic) == 1 and ic[0] != 0:
-            # a non-zero initial state outside the recorded combinations
-            _refuse(where + ".InitialStates", "%s %s with InitialStates %s and %s: a non-zero initial state was "
-                    "recorded only in other combinations; record this one to open it"
+            # a non-zero initial state outside the supported combinations
+            _refuse(where + ".InitialStates", "%s %s with InitialStates %s and %s: a non-zero initial state is "
+                    "supported only in other combinations; this configuration is not supported yet (not verified against MATLAB)"
                     % (t, st, _lit(ic[0]), _pat_text(pat)))
         dic = _vals(p["InitialDenominatorStates"], where + ".InitialDenominatorStates")
         if len(ic) != 1 or len(dic) != 1 or dic[0] != 0:
             _refuse(where + ".InitialStates", "%s initial states: a scalar InitialStates and "
-                    "InitialDenominatorStates 0 were recorded" % t)
+                    "InitialDenominatorStates 0 are supported" % t)
         src = [ln for ln in lines if ln.get("dst") == n]
         if len(src) != 1 or int(src[0].get("dport", 1)) != 1:
             _refuse(where, "%s takes exactly one input" % t, "BAD_CONNECTION")
@@ -248,7 +326,13 @@ def _rewrite(spec, info):
         info.setdefault("iir_inputs", []).append((n, x))
         info.setdefault("iir_class", {})[n] = cls
         info.setdefault("iir_type", {})[n] = (t, st, pat)
-        R = {"RndMeth": rm, "SaturateOnIntegerOverflow": sat}
+        # (checked by post_compile, which knows the input type and the hardware: a0 = 2 only in its supported cells)
+        info.setdefault("iir_a0_ic", {})[n] = (
+            den[0], ic[0], ty["StateDataTypeStr"], ty["OutDataTypeStr"] if pat == "inherited+out" else None, rm, sat,
+            len(_vals(p["Numerator"], where + ".Numerator")), len(_vals(p["Denominator"], where + ".Denominator")))
+        # (dfiit: Simplest acts as Floor at every rounding point, with saturation on and
+        # off; read as Zero it would differ)
+        R = {"RndMeth": "Floor" if cls == "dfiit" and rm == "Simplest" else rm, "SaturateOnIntegerOverflow": sat}
         fx = lambda k: "fixdt(%d,%d,%d)" % ty[k]
         new, nl = {}, []
         pre = INTERNAL + n + "/"
@@ -309,7 +393,7 @@ def _rewrite(spec, info):
                       for k in range(L + 1) if num_[k] != 0]
             if not nterms:
                 _refuse(where + ".Numerator", ('an all-zero numerator: Simulink runs it (output '
-                    '0), its output type is not recorded -- not answered'))
+                    '0), but its output type is not supported yet'))
             total("ysum", "+" * len(nterms), nterms, "NumAccumDataTypeStr", fx("NumAccumDataTypeStr"))
             conv(n, "OutDataTypeStr", pre + "ysum")
         elif st == "Direct form I":
@@ -320,7 +404,7 @@ def _rewrite(spec, info):
                       for k in range(len(num)) if num[k] != 0]
             if not nterms:
                 _refuse(where + ".Numerator", ('an all-zero numerator: Simulink runs it (output '
-                    '0), its output type is not recorded -- not answered'))
+                    '0), but its output type is not supported yet'))
             total("vsum", "+" * len(nterms), nterms, "NumAccumDataTypeStr", fx("NumAccumDataTypeStr"))
             ys = [n]
             for k in range(1, len(den)):
@@ -353,13 +437,13 @@ def _rewrite(spec, info):
     return _with_notes(dict(spec, blocks=blocks, lines=lines), pnotes)
 
 
-# recordings (after recordings): only the recorded shapes are answered. recordings: one
+# Only the supported shapes are answered: one
 # signed fixed-point input of 12 or 16 bits with 8 .. 14 fraction bits, coefficient lists of up to 4 (Biquad: up to 2
-# sections), a single-rate design at the base step. Outside them the refusal says what recording would open it.
+# sections), a single-rate design at the base step. Outside them the design is refused.
 REC_IN_WL, REC_IN_FL, REC_MAX_COEFS, REC_MAX_SECTIONS = (12, 16), (8, 14), 4, 2
-# recordings (silent wrong outside the recordings): explicit internal types are answered only as the two
-# recorded sets; inherited types only all left to the library, or with the recorded output fixdt(1,16,10); a
-# non-zero InitialStates only with the (block, structure, pattern) it was recorded in; at least one delay
+# Explicit internal types are answered only as the two
+# supported sets; inherited types only all left to the library, or with the supported output fixdt(1,16,10); a
+# non-zero InitialStates only with the (block, structure, pattern) it is supported in; at least one delay
 _K = ("StateDataTypeStr", "NumCoefDataTypeStr", "DenCoefDataTypeStr", "NumProductDataTypeStr", "DenProductDataTypeStr",
       "NumAccumDataTypeStr", "DenAccumDataTypeStr", "MultiplicandDataTypeStr", "OutDataTypeStr")
 REC_EXPLICIT = {"wide": dict(zip(_K, ((1, 24, 16), (1, 16, 14), (1, 16, 14), (1, 32, 26), (1, 32, 26), (1, 40, 26),
@@ -367,43 +451,43 @@ REC_EXPLICIT = {"wide": dict(zip(_K, ((1, 24, 16), (1, 16, 14), (1, 16, 14), (1,
                 "narrow": dict(zip(_K, ((1, 12, 8), (1, 10, 8), (1, 10, 8), (1, 20, 12), (1, 20, 12), (1, 20, 12),
                                         (1, 20, 12), (1, 12, 8), (1, 12, 8))))}
 REC_INHERITED_OUT = (1, 16, 10)
-# recordings (every stored value of each input type once, 256 .. 4096 steps): the
+# The
 # input class "dense" is exactly these three types; the old class is the box above
 REC_DENSE_IN = ((1, 8, 6), (1, 10, 8), (1, 12, 10))
-# recordings (host, 1024 steps, 54 designs every step equal): three explicit product / accumulator sets, the
+# Three explicit product / accumulator sets, the
 # rest left to the library (G1: state and output explicit too), Direct form II / I / II transposed, inputs below
 _G105_KEYS = ("NumProductDataTypeStr", "DenProductDataTypeStr", "NumAccumDataTypeStr", "DenAccumDataTypeStr")
 REC_G105 = (dict(zip(_G105_KEYS + ("StateDataTypeStr", "OutDataTypeStr"), ["fixdt(1,32,28)"] * 6)),
             dict(zip(_G105_KEYS, ("fixdt(1,32,28)", "fixdt(1,32,28)", "fixdt(1,40,28)", "fixdt(1,40,28)"))),
             dict(zip(_G105_KEYS, ("fixdt(1,24,20)", "fixdt(1,24,20)", "fixdt(1,32,20)", "fixdt(1,32,20)"))))
 REC_G105_IN = ((1, 16, 14), (1, 16, 8))
-# recordings (host, 512 steps): signed inputs beyond the 12 .. 16-bit class -- every internal type
+# Signed inputs beyond the 12 .. 16-bit class -- every internal type
 # left to the library (inherited products are 32 bits, or 64 when the operand words add up to more than 32; the output
 # the numerator accumulator), or that with the output fixdt(1,32,24) / fixdt(1,24,16): Direct form II, Transfer Fcn,
-# Biquad. (Direct form I / II transposed with a written output: 9 of 72 differ by one or a few LSB -- refused)
+# Biquad. (Direct form I / II transposed with a written output differ by one or a few LSB in some cases -- refused)
 REC_KP_IN = ((1, 32, 16), (1, 24, 12), (1, 18, 9), (1, 20, 16), (1, 8, 0), (1, 16, 15))
 REC_KP_OUT = ((1, 32, 24), (1, 24, 16))
-# Direct form I with every internal type inherited and the output written (host): the (input, output) pairs recorded
-# -- recordings (its six inputs into 32/24, 24/16, 512 steps) and recordings (six
-# inputs into 16/10, 16/12, 24/16, 32/24, 8192 steps); every step of all 132 equal with DFI_ACC (see rewrite)
+# Direct form I with every internal type inherited and the output written (host): the supported (input, output) pairs
+# -- its six inputs into 32/24, 24/16, and six
+# inputs into 16/10, 16/12, 24/16, 32/24, with DFI_ACC (see rewrite)
 REC_DFI_PAIRS = {(i, o) for i in REC_KP_IN for o in REC_KP_OUT} | \
     {(i, o) for i in ((1, 8, 6), (1, 10, 8), (1, 12, 10), (1, 16, 15), (1, 16, 8), (1, 24, 12))
      for o in ((1, 16, 10), (1, 16, 12), (1, 24, 16), (1, 32, 24))}
 REC_DFI_IN = {i for i, _ in REC_DFI_PAIRS}
-# the coefficient sets those recordings used (Floor, no saturation): independent native testing
-# found the rule wrong on other coefficients inside the
+# the supported coefficient sets (Floor, no saturation): the rule does not hold
+# on other coefficients inside the
 # envelope (tiny / not exactly quantisable ones: the inherited coefficient types follow the values) and with Nearest
 # + saturation -- only these sets are taken
 REC_DFI_COEFS = {((0.0675, 0.135, 0.0675), (1.0, -1.143, 0.4128)), ((0.2929, 0.5858, 0.2929), (1.0, 0.0, 0.1716)),
                  ((0.25, 0.25), (1.0, -0.5)), ((0.2929, 0.5858, 0.2929), (1.0, -0.4, 0.1716))}
-# its coefficient sets (the recordings sets): first / second order, numerator magnitudes up to 0.59, denominator
+# its coefficient sets (the supported sets): first / second order, numerator magnitudes up to 0.59, denominator
 # coefficients up to 1.143, zero initial states, one Biquad section -- the class is answered within that envelope only
-# (the recorded lesson: an opening covers each parameter's recorded range, not only the rule)
+# (an opening covers each parameter's supported range, not only the rule)
 KP_MAX_TAPS, KP_MAX_NUM, KP_MAX_DEN = 3, 0.6, 1.15
 
 
-# the coefficient sets recordings show (c1 / c2 / c3, Floor, no saturation): since the native
-# slice of the DF I opening (other coefficients inside the
+# the supported coefficient sets (Floor, no saturation): since
+# other coefficients inside the
 # envelope differ -- the inherited coefficient types follow the values) the kp class takes these sets only
 KP_COEF_SETS = {((0.0675, 0.135, 0.0675), (1.0, -1.143, 0.4128)), ((0.2929, 0.5858, 0.2929), (1.0, 0.0, 0.1716)),
                 ((0.25, 0.25), (1.0, -0.5))}
@@ -422,22 +506,21 @@ def kp_coverage(num, den, where, sets=KP_COEF_SETS):
     """sets None: the envelope only (Discrete Filter DF II / Transfer Fcn's kp class)"""
     if len(num) > KP_MAX_TAPS or len(den) > KP_MAX_TAPS or max(abs(v) for v in num) > KP_MAX_NUM or \
             (len(den) > 1 and max(abs(v) for v in den[1:]) > KP_MAX_DEN):
-        _refuse(where, "a filter on this input type was recorded with first / second "
-                "order sections, numerator magnitudes up to %s and denominator coefficients up to %s only; record "
-                "these coefficients to open them" % (KP_MAX_NUM, KP_MAX_DEN))
-    # compared exactly, element by element ([1 -0.5 0] is a second-order denominator, not the recorded
-    # first-order [1 -0.5]); a Biquad passes its rows padded as recorded (KP_BQ_SETS)
+        _refuse(where, "a filter on this input type is supported with first / second "
+                "order sections, numerator magnitudes up to %s and denominator coefficients up to %s only; other "
+                "coefficients are not supported yet" % (KP_MAX_NUM, KP_MAX_DEN))
+    # compared exactly, element by element ([1 -0.5 0] is a second-order denominator, not the supported
+    # first-order [1 -0.5]); a Biquad passes its rows padded as supported (KP_BQ_SETS)
     if sets is not None and (tuple(float(x) for x in num), tuple(float(x) for x in den)) not in set(sets):
-        _refuse(where, "a filter on this input type was recorded with three coefficient "
+        _refuse(where, "a filter on this input type is supported with three coefficient "
                 "sets only (%s): the inherited coefficient types follow the values, other sets inside that envelope "
-                "differ; record these coefficients to "
-                "open them" % "; ".join("%s / %s" % (list(a_), list(b_)) for a_, b_ in sorted(sets)))
+                "differ; other coefficient sets are not supported yet" % "; ".join("%s / %s" % (list(a_), list(b_)) for a_, b_ in sorted(sets)))
 REC_EXPLICIT["dense"] = dict(zip(_K, ((1, 24, 18), (1, 16, 14), (1, 16, 13), (1, 32, 24), (1, 32, 24), (1, 32, 24),
                                       (1, 32, 24), (1, 24, 18), (1, 16, 12))))
 REC_DENSE_OUT, REC_DENSE_PROD = (1, 16, 12), (1, 24, 18)   # the dense map's output-only and product-only types
 # (block, structure, pattern, input class): the inherited / output-only / product-only patterns and the explicit sets,
-# as recorded equal at every step. Direct form I / II transposed with inherited types and a written output are not
-# here: the dense map has them off by one LSB from step 1 (sfix8_En6) / 26 / 702 (sfix10_En8), rule not found
+# as supported. Direct form I / II transposed with inherited types and a written output are not
+# here: they differ by one LSB in the dense class and the rule is not known
 _DFS = (("DiscreteFilter", "Direct form II"), ("DiscreteTransferFcn", "Direct form II"))
 _DFT = (("DiscreteFilter", "Direct form I"), ("DiscreteFilter", "Direct form II transposed"))
 REC_PATTERNS = ({(t, st, p_, "old") for t, st in _DFS + _DFT for p_ in ("wide", "narrow")} |
@@ -455,22 +538,80 @@ REC_PATTERNS = ({(t, st, p_, "old") for t, st in _DFS + _DFT for p_ in ("wide", 
                 {("DiscreteFilter", "Direct form I", "inherited+out", "dfi"),
                  ("DiscreteTransferFcn", "Direct form II", "inherited+out", "dfi")} |
                 {("DiscreteFilter", "Direct form I", "inherited+out", "dfw")})   # (engine/dfi_wide_domain.json)
+# Discrete Filter Direct form II, every internal type inherited, a scalar non-zero InitialStates: the supported designs
+REC_DF_II_INHERITED_IC = {
+    ("fixdt(1,16,8)|host", "[1.9 1.9 1.9]", "[1 -0.5 0.25]", "0.25", "Floor", "off"),
+    ("fixdt(1,16,8)|host", "[0.5 0.25 0.125]", "[1 -0.5 0.25]", "0.3", "Floor", "off"),
+    ("fixdt(1,16,8)|host", "[0.5 0.25 0.125]", "[1 -0.5 0.25]", "-0.3", "Nearest", "off"),
+    ("fixdt(1,16,8)|host", "[0.5 0.25 0.125]", "[1 -0.5 0.25]", "0.1", "Floor", "off")}
 REC_IC_NONZERO = {("DiscreteFilter", "Direct form I", "wide", "old"),
                   ("DiscreteFilter", "Direct form II transposed", "narrow", "old"),
                   ("DiscreteFilter", "Direct form II", "inherited+out", "old"),
+                  # Discrete Filter Direct form II with every internal type inherited and a non-zero InitialStates:
+                  # supported (sfix16_En8, 0.25; sfix12_En10, 0.5 in the dense class; sfix16_En8 0.3 / -0.3 / 0.1), as
+                  # the Transfer Fcn's entry below
+                  ("DiscreteFilter", "Direct form II", "inherited", "old"),
                   ("DiscreteTransferFcn", "Direct form II", "wide", "old"),
                   ("DiscreteTransferFcn", "Direct form II", "narrow", "old"),
                   ("DiscreteTransferFcn", "Direct form II", "inherited", "old"),
                   ("DiscreteTransferFcn", "Direct form II", "inherited+out", "old")} | \
     {x for x in REC_PATTERNS if x[3] == "dense"}   # the dense map ran every pattern with InitialStates 0.5 too
 
+# a0 = 2 (the leading denominator coefficient after quantisation; the coefficients are kept as given and the feedback
+# sum is divided by a0 -- norm() in _rewrite). Answered only where it is supported -- every a0 = 2 case of these
+# patterns is RndMeth Floor, saturation off, 2 or 3 coefficients:
+# - the dense class: every pattern of the class on its three inputs, with InitialStates 0 and 0.5 (host);
+# - the old class: Direct form II with every internal type left to the library (the output inherited, or the class's
+#   written fixdt(1,16,10)), exactly these (block, pattern, input, written output or None, ASIC) cells; the value says
+#   whether a0 = 2 is supported there with a non-zero InitialStates too.
+A0_TWO_CELLS = {
+    ("DiscreteFilter", "inherited", (1, 16, 14), None, False): False,
+    ("DiscreteFilter", "inherited", (1, 16, 14), None, True): False,
+    ("DiscreteFilter", "inherited", (1, 16, 8), None, False): False,
+    ("DiscreteFilter", "inherited", (1, 12, 10), None, False): True,
+    ("DiscreteTransferFcn", "inherited", (1, 16, 14), None, False): False,
+    ("DiscreteTransferFcn", "inherited", (1, 16, 8), None, False): False,
+    ("DiscreteTransferFcn", "inherited", (1, 12, 10), None, False): True,
+    ("DiscreteTransferFcn", "inherited+out", (1, 12, 8), (1, 16, 10), False): False}
+A0_TWO_MAX_COEFS = 3
+
+
+def a0_ic_reason(info, n, cls, t_in, asic):
+    """None, or (parameter, reason) when the filter n's a0 = 2 lies outside what is supported (A0_TWO_CELLS above,
+    with a non-zero InitialStates only where the cell supports one)."""
+    import fxgraph_lib as G
+    a0, ic, t_st, tout, rm, sat, nn, nd = info.get("iir_a0_ic", {}).get(n) or (1, 0, None, None, "", "", 0, 0)
+    t, st, pat = (info.get("iir_type", {}).get(n) or (None, None, None))
+    if a0 != 2 or cls == "xt":   # (the xt class: its supported shapes carry their a0, engine/iir_xt_domain.json)
+        return None
+    rec = "a0 = 2 is supported with RndMeth Floor, saturation off and 2 or 3 coefficients, in the dense class " \
+        "(inputs fixdt(1,8,6), fixdt(1,10,8), fixdt(1,12,10)) and, for Direct form II " \
+        "with every internal type inherited, in the cells %s; other configurations with a0 = 2 are not supported yet (not verified against MATLAB) -- divide the " \
+        "coefficients by a0" % "; ".join("%s %s on %s%s%s" % (
+            b_, p_, G._tstr(i_), " into %s" % G._tstr(o_) if o_ else "", " (ASIC / FPGA)" if a_ else "")
+            for (b_, p_, i_, o_, a_) in sorted(A0_TWO_CELLS, key=str))
+    if rm != "Floor" or sat != "off" or max(nn, nd) > A0_TWO_MAX_COEFS:
+        return "Denominator", "%s %s with a0 = 2, RndMeth %s, saturation %s and %d / %d coefficients: %s" % (
+            t, st, rm, sat, nn, nd, rec)
+    if cls == "dense" and not asic:
+        return None
+    cell = (t, pat, t_in, tout, asic)
+    if cls != "old" or st != "Direct form II" or cell not in A0_TWO_CELLS:
+        return "Denominator", "%s %s with a0 = 2 (%s on a %s input%s%s): not supported yet -- %s" % (
+            t, st, _pat_text(pat), G._tstr(t_in), " into %s" % G._tstr(tout) if tout else "",
+            ", ASIC / FPGA" if asic else "", rec)
+    if ic != 0 and not A0_TWO_CELLS[cell]:
+        return "InitialStates", "%s %s with a0 = 2 and InitialStates %s on a %s input: this cell is supported with " \
+            "a0 = 2 and InitialStates 0 only (a0 = 2 with a non-zero initial state: InitialStates 0.5 on the dense " \
+            "inputs); this configuration is not supported yet (not verified against MATLAB)" % (t, st, _lit(ic), G._tstr(t_in))
+    return None
+
 
 _IW = _IW_BITS = None
 
 
 def iw_domain():
-    """{(block, structure, input, output or None, asic)} recorded by recordings (engine/iir_wide_domain.json,
-    generated by the regression check)"""
+    """{(block, structure, input, output or None, asic)} supported (engine/iir_wide_domain.json)"""
     global _IW, _IW_BITS
     if _IW is None:
         d = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "iir_wide_domain.json")))
@@ -493,8 +634,7 @@ _DTW = None
 
 def dtw_domain():
     """{(input, written output or None, asic, RndMeth, saturation): {"counts", "num_bits", "den_bits"}} -- the
-    Discrete Transfer Fcn wide class (engine/dtf_wide_domain.json, generated by the regression check from
-    the recordings; recordings)"""
+    Discrete Transfer Fcn wide class (engine/dtf_wide_domain.json)"""
     global _DTW
     if _DTW is None:
         d = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "dtf_wide_domain.json")))
@@ -507,32 +647,31 @@ def dtw_domain():
 
 def dtw_reason(t_in, tout_given, asic, rm, sat, num, den, tnc, tdc):
     """None when a Discrete Transfer Fcn (Direct form II, every internal type inherited but the output, a0 = 1,
-    InitialStates 0) lies in the dtw class's recorded domain, else the reason it does not. num / den: the coefficient
+    InitialStates 0) lies in the dtw class's supported domain, else the reason it does not. num / den: the coefficient
     values quantised to tnc / tdc (the library's best-precision types at the input's word).
-    - the cell (input, written output or none, hardware, RndMeth, saturation) was recorded and model reading (a)
-      reproduced it (the regression check);
-    - (numerator count, denominator count) and the coefficient types' integer bits were recorded in that cell;
+    - the cell (input, written output or none, hardware, RndMeth, saturation) is supported;
+    - (numerator count, denominator count) and the coefficient types' integer bits are supported in that cell;
     - the worst-case sums (state = input type, |w| <= 2^(I-1)) must fit their accumulators, except the denominator
-      sum on the host with saturation off: recordings (12 designs, s16En14 / s32En30, Floor / Nearest,
-      2,192 overflowing steps) witnessed it wrapping in the accumulator before the state cast (reading (a); the
-      'saturate the accumulator first' reading differs on all 12). The numerator accumulator overflowed on two host
-      16-bit designs only, the denominator one with saturation on or on ASIC never: those must fit."""
+      sum on the host with saturation off: it wraps in the accumulator before the state cast (the
+      'saturate the accumulator first' reading differs).
+      The numerator accumulator may overflow on 16-bit host designs only, the denominator one never with
+      saturation on or on ASIC: those must fit."""
     c = dtw_domain().get((tuple(t_in), tout_given, bool(asic), rm, sat))
     if c is None:
-        return "this (input, output, hardware, RndMeth, saturation) cell was not recorded"
+        return "this (input, output, hardware, RndMeth, saturation) cell is not supported yet"
     if (len(num), len(den)) not in c["counts"]:
-        return "%d numerator / %d denominator coefficients: recorded in this cell with %s" % (
+        return "%d numerator / %d denominator coefficients: supported in this cell with %s" % (
             len(num), len(den), ", ".join("%d / %d" % x for x in sorted(c["counts"])))
     if (len(num), len(den), tnc[1] - tnc[2], tdc[1] - tdc[2]) not in c["shapes"]:
-        # (the recorded whole tuple of counts and integer bits, not each value seen separately)
-        return "%d / %d coefficients with %d / %d integer bits (numerator / denominator): not recorded together in " \
-            "this cell (recorded: %s)" % (len(num), len(den), tnc[1] - tnc[2], tdc[1] - tdc[2],
+        # (the supported whole tuple of counts and integer bits, not each value seen separately)
+        return "%d / %d coefficients with %d / %d integer bits (numerator / denominator): not supported yet together in " \
+            "this cell (supported: %s)" % (len(num), len(den), tnc[1] - tnc[2], tdc[1] - tdc[2],
                                           ", ".join("%d/%d %d/%d" % x for x in sorted(c["shapes"])))
     if tnc[1] - tnc[2] not in c["num_bits"] or tdc[1] - tdc[2] not in c["den_bits"]:
-        return "coefficient types with %d / %d integer bits (numerator / denominator): recorded in this cell with " \
+        return "coefficient types with %d / %d integer bits (numerator / denominator): supported in this cell with " \
             "%s / %s" % (tnc[1] - tnc[2], tdc[1] - tdc[2], sorted(c["num_bits"]), sorted(c["den_bits"]))
     if den[0] != 1:
-        return "a0 = %s after quantisation: a0 = 1 was recorded in this class" % _lit(den[0])
+        return "a0 = %s after quantisation: a0 = 1 is supported in this class" % _lit(den[0])
     w_, f_ = t_in[1], t_in[2]
     top = Fraction(2) ** (w_ - 1 - f_)   # |x|, |w| <= top (state = input type)
 
@@ -548,7 +687,7 @@ def dtw_reason(t_in, tout_given, asic, rm, sat, num, den, tnc, tdc):
             continue
         if bound + (n_t + 1) * lsb >= Fraction(2) ** (acc[0] - 1 - acc[1]):
             return "the %s accumulator (%d bits, %d fraction) can overflow with these coefficients: an " \
-                "accumulator overflow is not witnessed in this class" % (nm, acc[0], acc[1])
+                "accumulator overflow is not supported in this class" % (nm, acc[0], acc[1])
     return None
 
 
@@ -558,8 +697,7 @@ _DFW = _DFW_IN = None
 def dfw_domain():
     """{(input, written output, asic, RndMeth, saturation): {(numerator count, denominator count, numerator coefficient
     integer bits, denominator coefficient integer bits): {"num_ovf": bool, "den_ovf": bool}}} -- the Discrete Filter
-    Direct form I class 'dfw' (engine/dfi_wide_domain.json, generated by the regression check from the
-    recordings; recordings)"""
+    Direct form I class 'dfw' (engine/dfi_wide_domain.json)"""
     global _DFW, _DFW_IN
     if _DFW is None:
         d = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "dfi_wide_domain.json")))
@@ -571,7 +709,7 @@ def dfw_domain():
 
 
 def dfw_types(t_in, tout, asic, tnc, tdc, n_num, n_den):
-    """Rule R of recordings (Discrete Filter Direct form I, every internal type inherited, the output
+    """Rule R (Discrete Filter Direct form I, every internal type inherited, the output
     written): (numerator product, numerator accumulator, denominator product, denominator accumulator, the
     denominator accumulator of the 'two 64-bit products: numerator fraction, capped' candidate or None).
     - products exact: fraction = the operands' fractions added; host 32 bits, or 64 when the operand words add up to
@@ -600,7 +738,7 @@ def dfw_types(t_in, tout, asic, tnc, tdc, n_num, n_den):
 
 
 def dfw_agree(asic, rm, tnp, tdp, tda, tout):
-    """None where the four candidate rules that reproduce every recorded run (
+    """None where the four candidate rules (
     R with the Convergent numerator-sum cast toward zero / toward +inf, R with an exact 64-bit join, R with the
     capped numerator fraction for two 64-bit products) and R itself give the same answer at every step; else why not.
     The numerator sum is cast into the denominator accumulator; it loses bits when that fraction is coarser than the
@@ -612,14 +750,14 @@ def dfw_agree(asic, rm, tnp, tdp, tda, tout):
     v34 = tda[1] == 64 or (not asic and tnp[1] == 64 and tdp[1] == 64)
     if lossy and rm == "Convergent":
         return ('RndMeth Convergent with the numerator sum rounded into the denominator accumulator '
-            '(fraction %d to %d): the candidate rules that reproduce every recording '
-            'differ there (the distinguishing value occurred at step 1979 in one recording)') % (tnp[2], tda[2]), v34
+            '(fraction %d to %d): the candidate rules '
+            'differ there') % (tnp[2], tda[2]), v34
     if lossy and rm != "Floor" and v34:
         return "RndMeth %s with the numerator sum rounded into a 64-bit denominator accumulator (fraction %d to %d): " \
-            "the candidate rules that reproduce every recording (one rounding or two) are not separated by any " \
-            "recording there" % (rm, tnp[2], tda[2]), v34
+            "the candidate rules (one rounding or two) are not told apart " \
+            "there" % (rm, tnp[2], tda[2]), v34
     if lossy and tout[2] > tda[2]:
-        return "an output fraction (%d) finer than the denominator accumulator's (%d): not recorded" % (
+        return "an output fraction (%d) finer than the denominator accumulator's (%d): not supported yet" % (
             tout[2], tda[2]), v34
     return None, v34
 
@@ -629,31 +767,31 @@ def dfw_reason(t_in, tout, asic, rm, sat, num, den, tnc, tdc):
     InitialStates / InitialDenominatorStates 0) lies in the dfw class's declared domain, else the reason it does not.
     num / den: the coefficient values quantised to tnc / tdc (the library's best-precision types at the input's word).
     - the cell (input, output, hardware, RndMeth, saturation) and, in it, the shape (numerator count, denominator
-      count, the coefficient types' integer bits) were recorded, every recorded run of that shape reproduced by every
-      surviving candidate (the regression check);
+      count, the coefficient types' integer bits) are supported, with every
+      surviving candidate rule reproducing that shape;
     - dfw_agree: the surviving candidates agree on this design;
     - every type fits 64 bits;
     - the worst-case sums (|x| <= 2^(I_in-1), |y| <= 2^(I_out-1)) fit their accumulators. The numerator accumulator
-      may overflow where that was witnessed in a recorded run of the same cell and shape (every candidate shares it;
-      recordings wrap at 32 bits). The denominator sum must always fit -- R's accumulator and the
+      may overflow where that is supported for the same cell and shape (every candidate shares it;
+      it wraps at 32 bits). The denominator sum must always fit -- R's accumulator and the
       capped-fraction candidate's: where it overflows the candidates (and a host denominator accumulator of 64 bits
-      always instead of 32 / 64, which no recording separates) differ, and no recording witnessed it in 32 bits."""
+      always instead of 32 / 64, which cannot be told apart) differ, so it is not supported yet."""
     if den[0] != 1:
-        return "a0 = %s after quantisation: a0 = 1 was recorded in this class" % _lit(den[0])
+        return "a0 = %s after quantisation: a0 = 1 is supported in this class" % _lit(den[0])
     tnp, tna, tdp, tda, v4 = dfw_types(t_in, tout, asic, tnc, tdc, len(num), len(den))
     for nm, t in (("numerator product", tnp), ("numerator accumulator", tna), ("denominator product", tdp),
                   ("denominator accumulator", tda)):
         if t[1] > 64:
-            return "the %s would need %d bits (over 64): not answered" % (nm, t[1])
+            return "the %s would need %d bits (over 64): not supported yet" % (nm, t[1])
     why, _ = dfw_agree(asic, rm, tnp, tdp, tda, tout)
     if why:
         return why
     c = dfw_domain().get((tuple(t_in), tuple(tout), bool(asic), rm, sat))
     if c is None:
-        return "this (input, output, hardware, RndMeth, saturation) cell was not recorded"
+        return "this (input, output, hardware, RndMeth, saturation) cell is not supported yet"
     shape = (len(num), len(den), tnc[1] - tnc[2], tdc[1] - tdc[2])
     if shape not in c:
-        return "%d numerator / %d denominator coefficients with coefficient types of %d / %d integer bits: recorded " \
+        return "%d numerator / %d denominator coefficients with coefficient types of %d / %d integer bits: supported " \
             "in this cell as %s" % (shape + ("; ".join("%d / %d coefficients, %d / %d integer bits" % s
                                                         for s in sorted(c)),))
     xm = Fraction(2) ** (t_in[1] - 1 - t_in[2])
@@ -663,18 +801,33 @@ def dfw_reason(t_in, tout, asic, rm, sat, num, den, tnc, tdc):
     if bn + (len(num) + 1) * Fraction(2) ** -tna[2] >= top(tna):
         if not c[shape]["num_ovf"]:
             return "the numerator accumulator (%d bits, %d fraction) can overflow with these coefficients: not " \
-                "witnessed in this cell" % (tna[1], tna[2])
+                "supported in this cell" % (tna[1], tna[2])
         bn = top(tna)
     bd = bn + sum(abs(v) for v in den[1:]) * ym
     for t in (tda,) + ((v4,) if v4 else ()):
         if bd + (len(num) + len(den) + 1) * Fraction(2) ** -t[2] >= top(t):
             return "the denominator accumulator (%d bits, %d fraction) can overflow with these coefficients, where " \
-                "the candidate rules that reproduce every recording are not separated: not answered" % (t[1], t[2])
+                "the candidate rules are not told apart: not supported yet" % (t[1], t[2])
     return None
 
 
+# the wide-input class has Direct form II transposed cells, but no rule
+# reproduces all of them, so the iw class leaves that structure out
+IW_DFIIT_WHY = ("this cell is supported (%s %s with %s on this input for %s), but Direct form II "
+                "transposed is not supported yet in the wide-input class")
+
+
+def iw_own_cell(block, st, t_in, tout, asic):
+    """The refusal text when this design's own (structure, written output, hardware) cell is an iw
+    cell that the class does not take (Direct form II transposed), else None."""
+    if st != "Direct form II transposed" or (block, st, tuple(t_in), tout, bool(asic)) not in iw_domain():
+        return None
+    return IW_DFIIT_WHY % (block, st, "the output %s" % ("fixdt(%d,%d,%d)" % tuple(tout)) if tout else
+                           "the output inherited", "ASIC / FPGA" if asic else "the host")
+
+
 def wide_recorded(block, t_in, asic):
-    """The wide-input cells recorded for this block type on this input (refusal text): the iw cells (engine/
+    """The wide-input cells supported for this block type on this input (refusal text): the iw cells (engine/
     iir_wide_domain.json: structure, written output, hardware), Discrete Filter's Direct form I dfw cells (engine/
     dfi_wide_domain.json) and Discrete Transfer Fcn's dtw cells (engine/dtf_wide_domain.json), on this hardware."""
     fx = lambda t: "fixdt(%d,%d,%d)" % tuple(t)
@@ -694,13 +847,14 @@ def wide_recorded(block, t_in, asic):
                 cells.add(("Direct form II", "the output %s" % fx(k[1]) if k[1] else "the output inherited"))
     hw_ = "ASIC / FPGA" if asic else "the host"
     if not cells:
-        return "no %s cell was recorded on this input for %s" % (block, hw_)
-    return "%s on this input for %s was recorded only as %s (every internal type but the output left to the " \
-        "library, InitialStates 0)" % (block, hw_, "; ".join("%s with %s" % c for c in sorted(cells)))
+        return "the wide-input classes answer no %s cell on this input for %s" % (block, hw_)
+    return "the wide-input classes answer %s on this input for %s only as %s (the output as listed, every other type " \
+        "left to the library, InitialStates 0)" % (
+            block, hw_, "; ".join("%s with %s" % c for c in sorted(cells)))
 
 
 def in_classes(t):
-    """The recorded input classes ('old', 'dense') a filter input type belongs to (fixdt(1,12,10) is in both)."""
+    """The supported input classes ('old', 'dense') a filter input type belongs to (fixdt(1,12,10) is in both)."""
     if not isinstance(t, tuple) or len(t) != 3 or not t[0]:
         return ()
     return tuple(c for c, ok in (("old", REC_IN_WL[0] <= t[1] <= REC_IN_WL[1] and REC_IN_FL[0] <= t[2] <= REC_IN_FL[1]),
@@ -716,34 +870,50 @@ def _pat_text(pat):
             "dense": "the dense map's explicit type set", "inherited": "every internal type left to the library",
             "inherited+out": "inherited types with the output written",
             "inherited+prod": "inherited types with the products written",
-            "g105": 'recorded explicit product / accumulator sets'}.get(pat, str(pat))
+            "g105": 'supported explicit product / accumulator sets'}.get(pat, str(pat))
 
 
 def post_compile(d, info, port_block):
-    """The recorded input (one signed fixed-point scalar of the recorded sizes) and rate (single rate)."""
+    """The supported input (one signed fixed-point scalar of the supported sizes) and rate (single rate)."""
     import fxgraph_lib as G
+    import fxcore as fc
     for n, (s, sp) in info.get("iir_inputs", []):
         pb = port_block(info, s, sp, "design.blocks." + n)
         t = d.otype.get(pb)
         if t is None or t == G.BOOL or not isinstance(t, tuple) or not t[0]:
-            _refuse("design.blocks." + n, ('filter input of type %s: a signed fixed-point input was '
-                'recorded; record the same filter on this input type to open it')
+            _refuse("design.blocks." + n, ('filter input of type %s: only signed fixed-point inputs are '
+                'supported')
                     % (d.type_str(pb) if t else t))
         want = info.get("iir_class", {}).get(n, "old")
         if want == "xt" and tuple(t) not in xt_inputs((info.get("iir_type", {}).get(n) or (None,))[0]):
-            _refuse("design.blocks." + n, "filter input %s with written internal types: not an input of a recorded "
-                    "cell; record it to open it" % G._tstr(t))
-        if want != "xt" and want not in in_classes(t):
-            # recordings: 12 .. 16 bits, 8 .. 14 fraction bits; recordings: exactly
+            _refuse("design.blocks." + n, "filter input %s with written internal types: not an input of a supported "
+                    "cell; this configuration is not supported yet (not verified against MATLAB)" % G._tstr(t))
+        if want == "bq129" and tuple(t) not in BQ129_IN:
+            _refuse("design.blocks." + n, "BiquadFilter input %s: this Biquad is supported on %s only; "
+                    "this configuration is not supported yet (not verified against MATLAB)" % (G._tstr(t), ", ".join("fixdt(%d,%d,%d)" % t_ for t_ in BQ129_IN)))
+        if want == "dfii" and not dfii_input_ok(tuple(t), bool(fc._asic(getattr(d, "hw", None) or {}))):
+            _refuse("design.blocks." + n, "filter input %s: the Direct form II inherited-type rule is supported for "
+                    "signed inputs of %s bits on this hardware; this configuration is not supported yet (not verified against MATLAB)" % (G._tstr(t), _span(DFII_WL[bool(fc._asic(getattr(d, "hw", None) or {}))])))
+        if want == "dfiit" and not dfiit_input_ok(tuple(t), bool(fc._asic(getattr(d, "hw", None) or {}))):
+            _refuse("design.blocks." + n, "filter input %s: the Direct form II transposed inherited-type rule is "
+                    "supported for signed inputs of %s bits on this hardware; this configuration is not supported yet (not verified against MATLAB)"
+                    % (G._tstr(t), _span(DFIIT_WL[bool(fc._asic(getattr(d, "hw", None)
+                                                                                                 or {}))])))
+        if want not in ("xt", "bq129", "dfii", "dfiit") and want not in in_classes(t):
+            # old class: 12 .. 16 bits, 8 .. 14 fraction bits; dense class: exactly
             # fixdt(1,8,6), fixdt(1,10,8), fixdt(1,12,10), for the patterns it ran
-            _refuse("design.blocks." + n, "filter input %s with this filter's types: recorded for signed inputs of "
-                    "%s only; record the filter on a %s input to open it"
+            _refuse("design.blocks." + n, "filter input %s with this filter's types: supported for signed inputs of "
+                    "%s only; this filter on a %s input is not supported yet (not verified against MATLAB)"
                     % (G._tstr(t), "fixdt(1,8,6), fixdt(1,10,8), fixdt(1,12,10)"
                        if want == "dense" else "%d .. %d bits with %d .. %d fraction bits"
                        % (REC_IN_WL[0], REC_IN_WL[1], REC_IN_FL[0], REC_IN_FL[1]), G._tstr(t)))
+        import fxcore as fc
+        why_ = a0_ic_reason(info, n, want, tuple(t), bool(fc._asic(getattr(d, "hw", None) or {})))
+        if why_:
+            _refuse("design.blocks." + n + "." + why_[0], why_[1])
         if getattr(d, "multirate", False):
-            _refuse("design.blocks." + n, "a filter in a multirate design: recorded at the base step of single-rate "
-                    "designs only; record it at its rate to open it")
+            _refuse("design.blocks." + n, "a filter in a multirate design: supported at the base step of single-rate "
+                    "designs only; this configuration is not supported yet (not verified against MATLAB)")
         import fxcore as fc
         if want == "iw":
             ty_ = (info.get("iir_type", {}).get(n) or (None,))[0]
@@ -751,22 +921,21 @@ def post_compile(d, info, port_block):
             if n in info.get("iw_bq_sections", {}) and (("BiquadFilter", "biquad", tuple(t), None, asic_) not in iw_domain() or
                                           asic_ and info.get("iw_bq_sections", {}).get(n) != 2):
                 _refuse("design.blocks." + n, "BiquadFilter on %s on this hardware with %d section(s): "
-                        "not recorded (one or two sections on the host, two on ASIC / FPGA); "
-                        "record it to open it" % (G._tstr(t), info.get("iw_bq_sections", {}).get(n, 0)))
-        if fc._asic(getattr(d, "hw", None) or {}) and want not in ("iw", "dtw", "dfw", "xt") and not (
+                        "not supported yet (supported: one or two sections on the host, two on "
+                        "ASIC / FPGA)" % (G._tstr(t), info.get("iw_bq_sections", {}).get(n, 0)))
+        if fc._asic(getattr(d, "hw", None) or {}) and want not in ("iw", "dtw", "dfw", "xt", "dfii", "dfiit") and not (
                 want == "old" and (info.get("iir_type", {}).get(n) or (None,))[0] == "DiscreteFilter"):
-            # on ASIC/FPGA the inherited types are not the host's 32-bit rule. recordings: the
-            # Discrete Filters of the recorded recorded shapes re-recorded on ASIC / FPGA (39 answered, every
-            # step and type equal with the ASIC rule of _type_one); Transfer Fcn, Biquad, the dense map's and
-            # the recorded explicit type sets are recorded on the host only
-            _refuse("design.blocks." + n, "a filter on ASIC/FPGA hardware: recorded on the host only for this block "
-                    "and type set (Discrete Filter in the recorded shapes); record it on this "
-                    "hardware to open it")
+            # on ASIC/FPGA the inherited types are not the host's 32-bit rule. The
+            # Discrete Filters of the supported shapes on ASIC / FPGA are answered with the ASIC rule of _type_one;
+            # Transfer Fcn, Biquad, the dense map's and
+            # the supported explicit type sets are supported on the host only
+            _refuse("design.blocks." + n, "a filter on ASIC/FPGA hardware: supported on the host only for this block "
+                    "and type set (Discrete Filter in the supported shapes); this configuration is not supported yet (not verified against MATLAB)")
 
 
-# ---- the library's inherited internal types (30 accepted designs that leave them to the
-# library, every step equal under this rule; the output type of the all-inherited Direct form II designs, 32 bits,
-# and the coefficient types (dut_rtp) are recorded directly):
+# ---- the library's inherited internal types (the rule for designs that leave them to the
+# library; the output type of the all-inherited Direct form II designs, 32 bits,
+# and the coefficient types):
 # - Num / Den coefficient: 'Inherit via internal rule' = best precision of the whole coefficient vector at the input's
 #   word length (sfix16_En17 for [0.0675 0.135 0.0675] on a 16-bit input);
 # - State / Multiplicand: 'Same as input';
@@ -774,7 +943,7 @@ def post_compile(d, info, port_block):
 #   the input for the numerator, the output for the denominator; Direct form II transposed: the input / the output);
 # - accumulator: 32 bits, its product's fraction length; output 'Inherit via internal rule' = the numerator
 #   accumulator (Direct form II only: Simulink refuses it when the denominator product is inherited too in Direct
-#   form I and II transposed, IIRFilterCirularFixedPointSpecNotAllowed, 8 recordings).
+#   form I and II transposed, IIRFilterCirularFixedPointSpecNotAllowed).
 INHERIT_RULE = "Inherit: Inherit via internal rule"
 SAME = "Inherit: Same as input"
 
@@ -806,7 +975,7 @@ def typed(spec, probe, hw=None):
     names = inherited(spec)
     if not names:
         return spec
-    # recordings (silent wrong): a filter after another one was typed while the first still stood as its Gain 1
+    # a filter after another one was typed while the first still stood as its Gain 1
     # placeholder (the input type, not the first filter's output type). Filters are resolved in data-flow order --
     # each one only when no unresolved filter is upstream of it; a filter upstream of itself (a loop through one) is
     # refused, its placeholder having the wrong type
@@ -826,13 +995,13 @@ def typed(spec, probe, hw=None):
     for n in names:
         if n in anc[n]:
             _refuse("design.blocks." + n, "%s with types that depend on its input type inside a feedback loop through "
-                    "itself: not recorded; write its internal types (or the Biquad's input) explicitly"
+                    "itself: not supported yet; write its internal types (or the Biquad's input) explicitly"
                     % spec["blocks"][n]["type"])
     todo = list(names)
     while todo:
         ready = [n for n in todo if not (anc[n] & set(todo))]
         if not ready:
-            _refuse("design.blocks." + todo[0], "filters whose types depend on each other: not recorded")
+            _refuse("design.blocks." + todo[0], "filters whose types depend on each other: not supported yet")
         n = ready[0]
         todo.remove(n)
         spec = dict(spec, blocks=dict(spec["blocks"], **{n: _type_one(spec, n, probe, hw)}))
@@ -840,6 +1009,24 @@ def typed(spec, probe, hw=None):
 
 
 def _type_one(spec, n, probe, hw=None):
+    """_type_one_cls; a refusal of a Direct form II design with inherited internal types outside the dfii span says
+    also which of the span's axes it is outside (the classes there answer only their supported cells)."""
+    import fxgraph_lib as G
+    ctx = {}
+    try:
+        return _type_one_cls(spec, n, probe, hw, ctx)
+    except G.GraphError as e:
+        if ctx.get("dfiit_why") and e.code == "UNSUPPORTED":
+            raise G.GraphError(e.code, e.where, "%s; the Direct form II transposed inherited-type rule does not "
+                               "cover it either: %s" % (e.message, ctx["dfiit_why"]))
+        if not ctx.get("dfii_why") or e.code != "UNSUPPORTED":
+            raise
+        raise G.GraphError(e.code, e.where, "%s; the Direct form II inherited-type rule"
+                           " does not cover it either: %s" % (e.message,
+                                                                                         ctx["dfii_why"]))
+
+
+def _type_one_cls(spec, n, probe, hw, ctx):
     import fxgraph_lib as G
     import fxcore as fc
     asic = fc._asic(hw or {})
@@ -847,36 +1034,79 @@ def _type_one(spec, n, probe, hw=None):
     if True:
         b = dict(spec["blocks"][n])
         where = "design.blocks." + n
+        _check_parameter_values(b, where)
         pr = probe(spec, [(n, 1)])
         if pr is None:   # the part feeding it does not compile: the full compile reports that block's refusal
             return b
         t_in = pr[0]
         if b["type"] == "BiquadFilter":
+            if isinstance(t_in, tuple) and len(t_in) == 3 and not t_in[0]:
+                # (Simulink stops on an unsigned fixed-point input,
+                # dspshared:block:inDataTypeNotFloatSIntSFixpt)
+                _refuse(where, "BiquadFilter input of type %s: Simulink rejects an unsigned fixed-point input "
+                        "(inDataTypeNotFloatSIntSFixpt)" % G._tstr(t_in))
             if not isinstance(t_in, tuple) or not t_in[0]:
-                _refuse(where, 'BiquadFilter input of type %s: a signed fixed-point input was recorded'
+                _refuse(where, 'BiquadFilter input of type %s: a signed fixed-point input is supported'
                         "" % (G._tstr(t_in) if isinstance(t_in, tuple) else t_in))
             return dict(b, _In="fixdt(%d,%d,%d)" % t_in)
         p = dict(DEFAULTS, **{k: str(v) for k, v in b.items() if k != "type"})
+        if b["type"] == "DiscreteFilter" and isinstance(t_in, tuple) and len(t_in) == 3 and not t_in[0] and \
+                p["FilterStructure"].strip() == DFIIT:
+            # (Simulink stops on an unsigned input (SignedOnlyPortDType))
+            _refuse(where, "DiscreteFilter input of type %s: Simulink rejects an unsigned input (SimulinkBlock:"
+                    "Foundation:SignedOnlyPortDType)" % G._tstr(t_in))
         if not isinstance(t_in, tuple) or not t_in[0]:
-            _refuse(where, "%s input of type %s: a signed fixed-point input was recorded"
+            _refuse(where, "%s input of type %s: a signed fixed-point input is supported"
                     % (b["type"], G._tstr(t_in) if isinstance(t_in, tuple) else t_in))
         st = p["FilterStructure"].strip()
         for k in TYPE_KEYS:
             v = p[k].strip()
             ok = _FIX.match(v) or v == (SAME if k in ("StateDataTypeStr", "MultiplicandDataTypeStr") else INHERIT_RULE)
             if not ok:
-                _refuse(where + "." + k, "%s %s %r: an explicit fixdt or the library's %r was recorded"
+                _refuse(where + "." + k, "%s %s %r: an explicit fixdt or the library's %r is supported"
                         % (b["type"], k, v, DEFAULTS[k]))
         inh = {k for k in TYPE_KEYS if not _FIX.match(p[k].strip())}
+        allowed_ = ("Direct form II",) if b["type"] == "DiscreteTransferFcn" else \
+            ("Direct form II", "Direct form I", "Direct form II transposed")
+        if st not in allowed_:   # (before the input classes: the reason is the structure's own)
+            _refuse(where + ".FilterStructure", structure_why(b["type"], st, allowed_),
+                    "BAD_PARAM" if b["type"] == "DiscreteTransferFcn" and st == DFIIT else "UNSUPPORTED")
+        if st in ("Direct form I", DFIIT) and p["OutDataTypeStr"].strip() == INHERIT_RULE and \
+                p["DenProductDataTypeStr"].strip() == INHERIT_RULE:
+            # (Simulink refuses it whatever the input)
+            _refuse(where + ".OutDataTypeStr", "%s %s with the output and the denominator product types both "
+                    "inherited via the internal rule: Simulink refuses it (IIRFilterCirularFixedPointSpecNotAllowed"
+                    "); write OutDataTypeStr" % (b["type"], st),
+                    "TYPE_MISMATCH")
+        # the dfii class: Direct form II with every internal type
+        # inherited, answered by one rule inside the supported span; outside it the classes below keep their own
+        # supported cells, and a refusal from them also says why the dfii span does not hold
+        dfii_b, dfii_why = dfii_type(b, p, st, tuple(t_in), bool(asic), inh, where)
+        if dfii_b is not None:
+            return dfii_b
+        if dfii_why:
+            ctx["dfii_why"] = dfii_why
+        # the dfiit class: Discrete Filter Direct form
+        # II transposed with every internal type inherited and the output written, one rule inside the supported span
+        dfiit_b, dfiit_why = dfiit_type(b, p, st, tuple(t_in), bool(asic), inh, where)
+        if dfiit_b is not None:
+            return dfiit_b
+        if dfiit_why and inh >= set(_G105_KEYS):
+            # (no older class answers this structure with its products and accumulators inherited: they hold the
+            # supported explicit sets only -- the reason is the span's own)
+            _refuse(where, "DiscreteFilter Direct form II transposed with inherited internal types: outside the "
+                    "supported span of its rule: %s; this configuration is not supported yet (not verified against MATLAB)" % dfiit_why)
+        if dfiit_why:
+            ctx["dfiit_why"] = dfiit_why
         xt_b = xt_type(b, p, st, tuple(t_in), bool(asic), inh, where)
         if xt_b is not None:
             return xt_b
         classes = in_classes(t_in)
         cls = "dense" if classes == ("dense",) else "old"   # refined below by the written output / products
         if not classes:
-            _refuse(where, ('%s input %s: recorded for signed inputs of %d.. %d bits with '
+            _refuse(where, ('%s input %s: supported for signed inputs of %d.. %d bits with '
                 '%d.. %d fraction bits and for fixdt(1,8,6), fixdt(1,10,8), '
-                'fixdt(1,12,10); record the filter on this input to open it')
+                'fixdt(1,12,10); this configuration is not supported yet (not verified against MATLAB)')
                     % (b["type"], G._tstr(t_in), REC_IN_WL[0], REC_IN_WL[1], REC_IN_FL[0], REC_IN_FL[1]))
         prods = {"NumProductDataTypeStr", "DenProductDataTypeStr"}
         g105 = b["type"] == "DiscreteFilter" and "g105" in classes and any(
@@ -889,24 +1119,25 @@ def _type_one(spec, n, probe, hw=None):
                 REC_DENSE_PROD for k in prods):
             cls = "dense"   # both products fixdt(1,24,18), the rest inherited
         elif inh not in (set(TYPE_KEYS), set(TYPE_KEYS) - {"OutDataTypeStr"}):
-            # recordings (silent wrong): an explicit product type with the accumulator left to the library is not
-            # the fitted rule (Simulink widens the accumulator differently); only the recorded patterns are answered
-            _refuse(where + "." + sorted(set(TYPE_KEYS) - inh)[0], "%s with some internal types explicit and others "
-                    "left to the library: not recorded -- give every internal type explicitly, or leave all of them "
-                    "(the output type may still be written)%s" % (b["type"], XT_NOTE if st == "Direct form II" and
-                                                                   b["type"] in TYPES else ""))
+            # an explicit product type with the accumulator left to the library is not
+            # the fitted rule (Simulink widens the accumulator differently); only the supported patterns are answered
+            written = sorted(set(TYPE_KEYS) - inh)
+            _refuse(where + "." + written[0],
+                    "%s %s cannot use this combination of input %s and written type settings (%s) "
+                    "in this configuration." % (b["type"], st, G._tstr(t_in),
+                     ", ".join("%s=%s" % (k, p[k].strip()) for k in written)))
         allowed = ("Direct form II",) if b["type"] == "DiscreteTransferFcn" else \
             ("Direct form II", "Direct form I", "Direct form II transposed")
         if st not in allowed:   # (checked again by rewrite; here before any claim about Simulink's refusals)
-            _refuse(where + ".FilterStructure", "%s FilterStructure %r: answered for %s"
-                    % (b["type"], st, ", ".join(allowed)))
+            _refuse(where + ".FilterStructure", structure_why(b["type"], st, allowed),
+                    "BAD_PARAM" if b["type"] == "DiscreteTransferFcn" and st == DFIIT else "UNSUPPORTED")
         if p["OutDataTypeStr"].strip() == INHERIT_RULE and st != "Direct form II" and not g105 and \
-                not (cls == "dense" and "NumProductDataTypeStr" not in inh):   # prod_only: recorded (dense map)
-            if p["DenProductDataTypeStr"].strip() == INHERIT_RULE:   # recorded for Direct form I and II transposed
+                not (cls == "dense" and "NumProductDataTypeStr" not in inh):   # prod_only: supported (dense map)
+            if p["DenProductDataTypeStr"].strip() == INHERIT_RULE:   # supported for Direct form I and II transposed
                 _refuse(where + ".OutDataTypeStr", "%s %s with the output and the denominator product types both "
                         "inherited via the internal rule: Simulink refuses it (IIRFilterCirularFixedPointSpecNot"
                         "Allowed); write OutDataTypeStr" % (b["type"], st), "TYPE_MISMATCH")
-            _refuse(where + ".OutDataTypeStr", "%s %s with an inherited output type: not recorded; write "
+            _refuse(where + ".OutDataTypeStr", "%s %s with an inherited output type: not supported yet; write "
                     "OutDataTypeStr" % (b["type"], st))
         fix = lambda t: "fixdt(%d,%d,%d)" % t
 
@@ -914,9 +1145,9 @@ def _type_one(spec, n, probe, hw=None):
             if _FIX.match(p[key].strip()):
                 m = _FIX.match(p[key].strip())
                 return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
-            vals = [float(v) for v in _vals(txt, where + "." + key.replace("CoefDataTypeStr", "erator"))]
+            vals = [float(v) for v in _vals(txt, where + "." + ("Numerator" if key == "NumCoefDataTypeStr" else "Denominator"))]
             nz = [v for v in vals if v != 0] or [0.0]
-            return (1, t_in[1], min(fc._best_precision_fl(v, 1, t_in[1]) for v in nz))
+            return (1, t_in[1], coef_fl(nz, t_in[1]))
 
         def given(key, dflt):
             m = _FIX.match(p[key].strip())
@@ -926,21 +1157,21 @@ def _type_one(spec, n, probe, hw=None):
         tst = given("StateDataTypeStr", t_in)
         tmu = given("MultiplicandDataTypeStr", t_in)
         tout_given = given("OutDataTypeStr", None)
-        # recordings (380 models, 310 run): the recorded (block, structure, input, written output or
+        # the supported (block, structure, input, written output or
         # none, hardware) cells, every internal type inherited -- the iw class (engine/iir_wide_domain.json)
-        # (every recorded cell starts from zero states: a non-zero InitialStates keeps its earlier class or refusal)
+        # (every supported cell starts from zero states: a non-zero InitialStates keeps its earlier class or refusal)
         iw_ = all(k_ in inh for k_ in TYPE_KEYS if k_ != "OutDataTypeStr") and st != "Direct form II transposed" and \
             (b["type"], st, tuple(t_in), tout_given, bool(asic)) in iw_domain() and \
             all(v_ == 0 for v_ in _vals(p.get("InitialStates", "0"), where + ".InitialStates")) and \
             all(v_ == 0 for v_ in _vals(p.get("InitialDenominatorStates", "0"), where + ".InitialDenominatorStates")) \
             and iw_coef_ok(b["type"], st, tnc, tdc)
         # the dfw class: Discrete Filter Direct form I, every internal type
-        # but the output inherited, on the recorded cells / shapes of engine/dfi_wide_domain.json where the surviving
+        # but the output inherited, on the supported cells / shapes of engine/dfi_wide_domain.json where the surviving
         # candidate rules agree (rule R; it replaces DFI_ACC there, the dfi / iw classes keep their answers elsewhere)
         dfw_ = False
         if "dfw" in classes:
-            why_ = "not Direct form I with every internal type but the output left to the library and the output " \
-                "written" if b["type"] == "DiscreteFilter" else "the Direct form I wide class recorded on this input " \
+            why_ = "not Direct form I with the output written and every other type left to the library" \
+                if b["type"] == "DiscreteFilter" else "the Direct form I wide class supported on this input " \
                 "(dfw) is Discrete Filter's; " + wide_recorded(b["type"], t_in, asic)
             if b["type"] == "DiscreteFilter" and st == "Direct form I" and tout_given is not None and \
                     all(k_ in inh for k_ in TYPE_KEYS if k_ != "OutDataTypeStr"):
@@ -957,33 +1188,41 @@ def _type_one(spec, n, probe, hw=None):
             dfw_ = why_ is None
             if not dfw_:
                 classes = tuple(c_ for c_ in classes if c_ != "dfw")
-                # a Direct form I of this pattern is answered only by the dfw class, the iw class's recorded cells
-                # or the dfi class's recorded (input, output) pairs (host): elsewhere the dfw reason is the true one
+                # a Direct form I of this pattern is answered only by the dfw class, the iw class's supported cells
+                # or the dfi class's supported (input, output) pairs (host): elsewhere the dfw reason is the true one
                 dfi_shape_ = b["type"] == "DiscreteFilter" and st == "Direct form I" and tout_given is not None and \
                     all(k_ in inh for k_ in TYPE_KEYS if k_ != "OutDataTypeStr")
+                own_ = not classes and all(k_ in inh for k_ in TYPE_KEYS if k_ != "OutDataTypeStr") and \
+                    iw_own_cell(b["type"], st, t_in, tout_given, asic)
+                if own_:   # its own cell is supported -- say why it is still refused
+                    _refuse(where, "%s %s on a %s input: %s; this configuration is not supported yet (not verified against MATLAB)" % (
+                        b["type"], st, G._tstr(t_in), own_))
                 if not classes or dfi_shape_ and not iw_ and not (
                         not asic and (tuple(t_in), tout_given) in REC_DFI_PAIRS):
-                    _refuse(where, ('%s %s on a %s input outside the recorded '
+                    _refuse(where, ('%s %s on a %s input outside the supported '
                         'Direct form I domain (engine/dfi_wide_domain.json): '
-                        '%s; record this one to open it') % (b["type"], st, G._tstr(t_in), why_))
+                        '%s; this configuration is not supported yet (not verified against MATLAB)') % (b["type"], st, G._tstr(t_in), why_))
         if not iw_ and "iw" in classes:
-            # the iw input class holds only inside its recorded cells: outside them the input counts for the other
-            # classes alone (else the generic rules would answer an unrecorded cell)
+            # the iw input class holds only inside its supported cells: outside them the input counts for the other
+            # classes alone (else the generic rules would answer an unsupported cell)
             classes = tuple(c_ for c_ in classes if c_ != "iw")
+            if not classes and all(k_ in inh for k_ in TYPE_KEYS if k_ != "OutDataTypeStr") and \
+                    iw_own_cell(b["type"], st, t_in, tout_given, asic):
+                _refuse(where, "%s %s on a %s input: %s; this configuration is not supported yet (not verified against MATLAB)" % (
+                    b["type"], st, G._tstr(t_in), iw_own_cell(b["type"], st, t_in, tout_given, asic)))
             if not classes:
-                _refuse(where, "%s %s on a %s input: native recordings cover this input in other cells only "
+                _refuse(where, "%s %s on a %s input: this input is supported in other cells only "
                         "(supported %s configurations: structure, written output, hardware; every internal type "
-                        "inherited, InitialStates 0, coefficient magnitudes of the recorded scale); record this one "
-                        "to open it" % (b["type"], st, G._tstr(t_in), b["type"]))
-        # the dtw class: Discrete Transfer Fcn on the recorded cells of
-        # recordings (engine/dtf_wide_domain.json)
-        # (an iw cell recorded here too takes the dtw class: its RndMeth is checked per cell, Convergent included)
+                        "inherited, InitialStates 0, coefficient magnitudes of the supported scale); this configuration is not supported yet (not verified against MATLAB)" % (b["type"], st, G._tstr(t_in), b["type"]))
+        # the dtw class: Discrete Transfer Fcn on the supported cells of
+        # (engine/dtf_wide_domain.json)
+        # (an iw cell supported here too takes the dtw class: its RndMeth is checked per cell, Convergent included)
         dtw_ = False
         if "dtw" in classes:
             # for a Discrete Filter the dtw class does not apply at all (it is Discrete Transfer Fcn's); say what
-            # was recorded for the block on this input instead
-            why_ = "not Direct form II with every internal type but the output left to the library" \
-                if b["type"] == "DiscreteTransferFcn" else "the Direct form II wide class recorded on this input " \
+            # is supported for the block on this input instead
+            why_ = "not Direct form II with every type other than the output (inherited or written) left to the " \
+                "library" if b["type"] == "DiscreteTransferFcn" else "the Direct form II wide class supported on this input " \
                 "(dtw) is Discrete Transfer Fcn's; " + wide_recorded(b["type"], t_in, asic)
             if b["type"] == "DiscreteTransferFcn" and st == "Direct form II" and \
                     all(k_ in inh for k_ in TYPE_KEYS if k_ != "OutDataTypeStr"):
@@ -999,12 +1238,18 @@ def _type_one(spec, n, probe, hw=None):
             dtw_ = why_ is None
             if not dtw_:
                 classes = tuple(c_ for c_ in classes if c_ != "dtw")
+                own_ = all(k_ in inh for k_ in TYPE_KEYS if k_ != "OutDataTypeStr") and \
+                    iw_own_cell(b["type"], st, t_in, tout_given, asic)
+                if not classes and own_:
+                    # its own cell is supported -- say why it is still refused
+                    _refuse(where, "%s %s on a %s input: %s; this configuration is not supported yet (not verified against MATLAB)" % (
+                        b["type"], st, G._tstr(t_in), own_))
                 if not classes:
-                    _refuse(where, ('%s %s on a %s input outside the recorded wide-input domain '
-                        '(engine/dtf_wide_domain.json): %s; record this one to open it')
+                    _refuse(where, ('%s %s on a %s input outside the supported wide-input domain '
+                        '(engine/dtf_wide_domain.json): %s; this configuration is not supported yet (not verified against MATLAB)')
                             % (b["type"], st, G._tstr(t_in), why_))
-        # a recorded (input, output) pair of the DF I / Transfer Fcn class is judged by its own whitelist,
-        # before the "inherited product over 32 bits" refusal (recordings ran those 64-bit products)
+        # a supported (input, output) pair of the DF I / Transfer Fcn class is judged by its own whitelist,
+        # before the "inherited product over 32 bits" refusal (those 64-bit products are supported)
         pair_rec_ = iw_ or dtw_ or dfw_ or not asic and tout_given is not None and (tuple(t_in), tout_given) in REC_DFI_PAIRS and \
             ((b["type"] == "DiscreteFilter" and st == "Direct form I") or b["type"] == "DiscreteTransferFcn")
         x_num = tst if st == "Direct form II" else t_in
@@ -1012,8 +1257,8 @@ def _type_one(spec, n, probe, hw=None):
         if tnp is None:
             if tnc[1] + x_num[1] > 32 and "kp" not in classes and not pair_rec_:
                 _refuse(where + ".NumProductDataTypeStr", "%s inherited product type with operands of %d and %d bits "
-                        "(over 32): not recorded; write the product type" % (b["type"], tnc[1], x_num[1]))
-            # recordings (ASIC / FPGA, 9 all-inherited designs' output types): the product at full precision
+                        "(over 32): not supported yet; write the product type" % (b["type"], tnc[1], x_num[1]))
+            # ASIC / FPGA: the product at full precision
             # (both operands' words), the accumulator its product plus ceil(log2(terms)) guard bits; host: 32 bits
             # (on the host 32 bits, or 64 when the operand words add up to more)
             tnp = (1, tnc[1] + x_num[1], tnc[2] + x_num[2]) if asic else \
@@ -1027,7 +1272,7 @@ def _type_one(spec, n, probe, hw=None):
         if tdp is None:
             if tdc[1] + x_den[1] > 32 and "kp" not in classes and not pair_rec_:
                 _refuse(where + ".DenProductDataTypeStr", "%s inherited product type with operands of %d and %d bits "
-                        "(over 32): not recorded; write the product type" % (b["type"], tdc[1], x_den[1]))
+                        "(over 32): not supported yet; write the product type" % (b["type"], tdc[1], x_den[1]))
             tdp = (1, tdc[1] + x_den[1], tdc[2] + x_den[2]) if asic else \
                 (1, 32 if tdc[1] + x_den[1] <= 32 else 64, tdc[2] + x_den[2])
         n_den = len(_vals(p["Denominator"], where + ".Denominator"))
@@ -1045,21 +1290,18 @@ def _type_one(spec, n, probe, hw=None):
                 cs_ = None
             if cs_ not in REC_DFI_COEFS or str(p.get("RndMeth", "Floor")).strip() != "Floor" or \
                     str(p.get("SaturateOnIntegerOverflow", "off")).strip() != "off":
-                _refuse(where, "%s Direct form I with inherited internal types and the output written: recorded with "
+                _refuse(where, "%s Direct form I with inherited internal types and the output written: supported with "
                         "four coefficient sets only, Floor, no "
                         'saturation -- the inherited coefficient types follow the values, other sets differ'
-                        "; record these coefficients to "
-                        "open them" % b["type"])
+                        "; other coefficient sets are not supported yet" % b["type"])
         if dfi_:
-            # DFI_ACC -- recordings (96 designs x 8192 steps), recordings (36 x 512) and
-            # the recorded a0 = 1 Direct form I (3): numerator and denominator accumulate in one type whose
+            # DFI_ACC: numerator and denominator accumulate in one type whose
             # fraction is the numerator product's when its word is at least the denominator product's, else the finer
             # of the two; the word is 32, or 64 when that fraction and the most integer bits either product needs do
-            # not fit in 32. (An earlier rule kept the integer bits but took the fraction from the
-            # word: one LSB off at K's step 2931.)
+            # not fit in 32.
             fr_ = tnp[2] if tnp[1] >= tdp[1] else max(tnp[2], tdp[2])
             ib_ = max(tnp[1] - tnp[2], tdp[1] - tdp[2])
-            try:   # (the dfi class's own recorded pairs and coefficient sets keep their validated answer)
+            try:   # (the dfi class's own supported pairs and coefficient sets keep their validated answer)
                 dfi_rec_ = (tuple(t_in), tout_given) in REC_DFI_PAIRS and \
                     (tuple(float(v) for v in _vals(p["Numerator"], where + ".Numerator")),
                      tuple(float(v) for v in _vals(p["Denominator"], where + ".Denominator"))) in REC_DFI_COEFS and \
@@ -1068,13 +1310,12 @@ def _type_one(spec, n, probe, hw=None):
             except Exception:   # noqa: BLE001
                 dfi_rec_ = False
             if iw_ and fr_ + ib_ > 64 and not dfi_rec_:
-                # recordings (the native independent slice): with the
+                # with the
                 # fraction and integer bits over 64 the one 64-bit accumulator overflows where Simulink's does not
-                # (sfix32_En31 in, fixdt(1,32,16) out: step 4 differs); the rule is unknown there -- refused
+                # (e.g. sfix32_En31 in, fixdt(1,32,16) out); the rule is unknown there -- refused
                 _refuse(where, "%s Direct form I with inherited internal types on a %s input: the accumulator would "
-                        "need %d fraction and %d integer bits (over 64); Simulink's type there is not recorded"
-                        "; write the accumulator types or "
-                        "record it to open it" % (b["type"], G._tstr(t_in), fr_, ib_))
+                        "need %d fraction and %d integer bits (over 64); Simulink's type there is not supported yet"
+                        "; write the accumulator types" % (b["type"], G._tstr(t_in), fr_, ib_))
             tna = tda = (1, 32 if fr_ + ib_ <= 32 else 64, fr_)
         if dfw_:
             # rule R (dfw_types): the numerator sum in its own accumulator, cast into the denominator accumulator
@@ -1084,7 +1325,7 @@ def _type_one(spec, n, probe, hw=None):
         dtf_ = not asic and b["type"] == "DiscreteTransferFcn" and tout_given is not None and \
             all(k_ in inh for k_ in TYPE_KEYS if k_ != "OutDataTypeStr") and (tuple(t_in), tout_given) in REC_DFI_PAIRS \
             and tout_given not in rec_outs0_.values() and not ("kp" in classes and tout_given in REC_KP_OUT)
-        # (a pair an earlier recording already covers keeps that class: the recorded 16/12 outputs on
+        # (a pair an earlier class already covers keeps that class: the supported 16/12 outputs on
         # its inputs, outputs of class kp)
         if dtw_:
             cls = "dtw"
@@ -1093,8 +1334,8 @@ def _type_one(spec, n, probe, hw=None):
         elif iw_:
             cls = "iw"
         elif dtf_:
-            # recordings (60 Discrete Transfer Fcn designs x 8192 steps, every step equal): with
-            # the output written and the internal types inherited, on the same recorded (input, output) pairs and
+            # Discrete Transfer Fcn: with
+            # the output written and the internal types inherited, on the same supported (input, output) pairs and
             # coefficient sets as DF I (REC_DFI_PAIRS / REC_DFI_COEFS) the Direct form II rule above holds as it is
             cls = "dfi"
         elif dfi_:
@@ -1104,37 +1345,35 @@ def _type_one(spec, n, probe, hw=None):
                 (["kp"] if "kp" in classes and tout_given in REC_KP_OUT else [])
             if not match:
                 _refuse(where + ".OutDataTypeStr", "%s with inherited internal types and the output %s on a %s input: "
-                        "recorded with the output %s only; record this output type to open it"
+                        "the inherited-type classes on this input support the output %s only; this configuration is not supported yet (not verified against MATLAB)"
                         % (b["type"], fix(tout_given), G._tstr(t_in), " / ".join(fix(o) for o in rec_outs.values())))
-            cls = match[0] if match else "old"   # (the refusal above raises outside the harness)
+            cls = match[0] if match else "old"   # (the refusal above raises in every other case)
         elif "NumProductDataTypeStr" in inh:
-            # every type inherited: either class's records apply. ('dfi' is the written-output DF I / Transfer Fcn
-            # class only; joined here it made 'kp+dfi', which skipped the kp class's recorded-coefficient check and
-            # answered any coefficients on inputs of class kp)
+            # every type inherited: either class's rules apply. ('dfi' is the written-output DF I / Transfer Fcn
+            # class only, so it is left out here and the kp class's coefficient check stays in force)
             cls = "+".join(c_ for c_ in classes if c_ != "dfi") or "dfi"
         b["_Pat"] = "g105" if g105 else "inherited+prod" if "NumProductDataTypeStr" not in inh else \
             "inherited+out" if tout_given is not None else "inherited"
         b["_InCls"] = cls
-        if cls in ("kp", "dfi"):   # (dfi: its own four recorded sets, REC_DFI_COEFS, checked above)
+        b["_InKey"] = "%s|%s" % (G._tstr(t_in), "asic" if asic else "host")
+        if cls in ("kp", "dfi"):   # (dfi: its own four supported sets, REC_DFI_COEFS, checked above)
             kp_coverage([float(v) for v in _vals(p["Numerator"], where + ".Numerator")],
                         [float(v) for v in _vals(p["Denominator"], where + ".Denominator")], where + ".Numerator",
                         sets=REC_DFI_COEFS if cls == "dfi" else
                         (KP_COEF_SETS | REC_DFI_COEFS if b["type"] == "DiscreteTransferFcn" and
                          (tuple(t_in), tout_given) in REC_DFI_PAIRS else KP_COEF_SETS))
-            # (recordings recheck: the kp class matches the recorded coefficient sets exactly again --
-            # one-digit perturbations such as [0.25 0.2499] were answered after recordings; values equal, but unrecorded
-            # coefficients are the free-coefficient mechanism, a leak under the recorded support criteria. recordings keeps the
-            # rounding / saturation extension, which it tested on the recorded sets)
-            # recordings (the native independent slice, 144 designs,
-            # every answered one equal): Discrete Filter DF II / Transfer Fcn's kp class holds across the coefficient
+            # (the kp class matches the supported coefficient sets exactly:
+            # one-digit perturbations such as [0.25 0.2499] are not answered. The kp class keeps the
+            # rounding / saturation extension, which holds on the supported sets)
+            # Discrete Filter DF II / Transfer Fcn's kp class holds across the coefficient
             # envelope (edge, tiny, not exactly quantisable values) and with RndMeth Nearest / Zero and saturation on;
-            # the DF I class keeps its recorded sets and Floor (its slice found the rule wrong elsewhere)
+            # the DF I class keeps its supported sets and Floor (the rule does not hold elsewhere)
             rm_ok_ = ("Floor",) if cls == "dfi" else ("Floor", "Nearest", "Zero")
             sat_ok_ = ("off",) if cls == "dfi" else ("off", "on")
             if str(p.get("RndMeth", "Floor")).strip() not in rm_ok_ or \
                     str(p.get("SaturateOnIntegerOverflow", "off")).strip() not in sat_ok_:
-                _refuse(where + ".RndMeth", "a filter of this class was recorded with RndMeth %s and saturation %s "
-                        "only; record this setting to open it" % (" / ".join(rm_ok_), " / ".join(sat_ok_)))
+                _refuse(where + ".RndMeth", "a filter of this class is supported with RndMeth %s and saturation %s "
+                        "only; this configuration is not supported yet (not verified against MATLAB)" % (" / ".join(rm_ok_), " / ".join(sat_ok_)))
         for k, t in (("NumCoefDataTypeStr", tnc), ("DenCoefDataTypeStr", tdc), ("StateDataTypeStr", tst),
                      ("MultiplicandDataTypeStr", tmu), ("NumProductDataTypeStr", tnp), ("DenProductDataTypeStr", tdp),
                      ("NumAccumDataTypeStr", tna), ("DenAccumDataTypeStr", tda), ("OutDataTypeStr", tout)):
@@ -1142,18 +1381,272 @@ def _type_one(spec, n, probe, hw=None):
         return b
 
 
+# ---- the dfii class: Discrete Filter / Discrete Transfer Fcn,
+# FilterStructure 'Direct form II', every internal type left to the library ('Inherit: Same as input' for the state
+# and multiplicand, 'Inherit: Inherit via internal rule' for coefficients, products and accumulators), the output
+# inherited or a written signed fixdt, zero initial states, a0 = 1. One rule,
+# answered only inside the supported span below: every
+# axis lists what is supported (both blocks together; per hardware where the rule differs).
+DFII_WL = {False: frozenset(range(8, 33)),   # host: every word length 8 .. 32 (16 / 17: the 32 / 64 edge)
+           True: frozenset(range(8, 33, 2)) | {9, 13, 31}}   # ASIC / FPGA: the even ones and 9, 13, 31
+DFII_OUT_WL = {False: (12, 40), True: (12, 32)}   # a written output: signed, these word lengths
+DFII_OUT_FL = {False: (2, 31), True: (4, 31)}   # ... and fraction lengths
+DFII_OUT_SHIFT = {False: (-51, 17), True: (-37, 17)}   # output fraction - numerator accumulator fraction
+DFII_NUM_N = {False: frozenset({1, 2, 3, 4, 5, 9}), True: frozenset({1, 2, 3, 4, 5, 8, 9})}
+DFII_DEN_N = {False: frozenset({2, 3, 4, 5, 9}), True: frozenset({2, 3, 4, 5, 8, 9})}
+DFII_NUM_IB, DFII_DEN_IB = (-7, 4), (2, 3)   # coefficient type integer bits (word - fraction)
+DFII_RND = ("Floor", "Nearest", "Zero", "Convergent")   # each with saturation on and off, on both hardware classes
+DFII_FIXED = (("NumeratorSource", "Dialog"), ("DenominatorSource", "Dialog"), ("InitialStatesSource", "Dialog"),
+              ("InputProcessing", "Elements as channels (sample based)"), ("ExternalReset", "None"),
+              ("SampleTime", "-1"), ("a0EqualsOne", "off"), ("LockScale", "off"))
+
+
+def _span(vals):
+    v = sorted(vals)
+    out, i = [], 0
+    while i < len(v):
+        j = i
+        while j + 1 < len(v) and v[j + 1] == v[j] + 1:
+            j += 1
+        out.append(str(v[i]) if i == j else "%d .. %d" % (v[i], v[j]))
+        i = j + 1
+    return ", ".join(out)
+
+
+def dfii_input_ok(t, asic):
+    return isinstance(t, tuple) and len(t) == 3 and t[0] == 1 and t[1] in DFII_WL[asic] and 0 <= t[2] <= t[1]
+
+
+def dfii_types(t_in, tout_given, asic, tnc, tdc, n_num, n_den):
+    """The rule's internal types: state = input; product fraction = coefficient + state fraction; host: products and
+    accumulators 32 bits when coefficient + state words <= 32, else 64; ASIC / FPGA: product = the sum of the words,
+    accumulator = product + ceil(log2(coefficients given)) bits; output inherited = the numerator accumulator."""
+    def pa(tc, n):
+        w_, f_ = tc[1] + t_in[1], tc[2] + t_in[2]
+        if asic:
+            return (1, w_, f_), (1, w_ + (n - 1).bit_length(), f_)
+        c_ = 32 if w_ <= 32 else 64
+        return (1, c_, f_), (1, c_, f_)
+    tnp, tna = pa(tnc, n_num)
+    tdp, tda = pa(tdc, n_den)
+    return tnp, tna, tdp, tda, tout_given or tna
+
+
+def dfii_type(b, p, st, t_in, asic, inh, where):
+    """(b with every type written, None) inside the dfii span; (None, why) for the shape outside the span; (None,
+    None) when the design is not the shape (another structure, written internal types)."""
+    import fxgraph_lib as G
+    if b["type"] not in TYPES or st != "Direct form II" or not inh >= set(TYPE_KEYS) - {"OutDataTypeStr"}:
+        return None, None
+    for k, v in DFII_FIXED:
+        if p[k].strip() != v:
+            return None, "%s %r (supported: %r)" % (k, p[k].strip(), v)
+    for k in ("NumCoefMin", "NumCoefMax", "DenCoefMin", "DenCoefMax", "OutMin", "OutMax"):
+        if p[k].strip() not in ("[]", ""):
+            return None, "%s set (supported: [])" % k
+    hw_ = "ASIC/FPGA" if asic else "the host"
+    if not dfii_input_ok(t_in, asic):
+        return None, "input %s on %s (supported: signed inputs of %s bits, fraction 0 .. the word length)" % (
+            G._tstr(t_in), hw_, _span(DFII_WL[asic]))
+    rm, sat = p["RndMeth"].strip(), p["SaturateOnIntegerOverflow"].strip()
+    if rm not in DFII_RND or sat not in ("on", "off"):
+        return None, "RndMeth %r (supported: %s, each with saturation on and off)" % (rm, " / ".join(DFII_RND))
+    try:
+        num = _vals(p["Numerator"], where + ".Numerator")
+        den = _vals(p["Denominator"], where + ".Denominator")
+        ic = _vals(p["InitialStates"], where + ".InitialStates")
+        dic = _vals(p["InitialDenominatorStates"], where + ".InitialDenominatorStates")
+    except G.GraphError:
+        return None, None   # (the lowering reports the parameter)
+    if b["type"] == "DiscreteTransferFcn" and len(num) > len(den):
+        return None, None   # Simulink rejects it (denOrderGTEnumOrder; the lowering refuses it)
+    if any(v != 0 for v in ic) or any(v != 0 for v in dic):
+        return None, "non-zero initial states (supported: InitialStates 0)"
+    if den[0] != 1:
+        return None, "a0 = %s (supported: a0 = 1)" % _lit(den[0])
+    if len(num) not in DFII_NUM_N[asic] or len(den) not in DFII_DEN_N[asic]:
+        return None, "%d numerator / %d denominator coefficients on %s (supported: %s / %s)" % (
+            len(num), len(den), hw_, _span(DFII_NUM_N[asic]), _span(DFII_DEN_N[asic]))
+    if all(v == 0 for v in num):
+        return None, "an all-zero numerator (its output type is not supported yet)"
+    w = t_in[1]
+    tc = []
+    for key, vals, ib in (("Numerator", num, DFII_NUM_IB), ("Denominator", den, DFII_DEN_IB)):
+        nz = [float(v) for v in vals if v != 0]
+        f = coef_fl(nz, w)
+        if not ib[0] <= w - f <= ib[1]:
+            return None, "%s type sfix%d_En%d: %d integer bits (supported: %d .. %d)" % (key, w, f, w - f, ib[0], ib[1])
+        hi = (1 << (w - 1)) - 1
+        if any(v > 0 and Fraction(v) * Fraction(2) ** f > hi for v in nz):
+            # a positive value that only fits after rounding: Simulink's choice there is not verified for a filter
+            return None, "a positive %s value fits sfix%d_En%d only after rounding (not supported yet)" % (key, w, f)
+        tc.append((1, w, f))
+    tnc, tdc = tc
+    tout_given = None
+    if "OutDataTypeStr" not in inh:
+        tout_given = tuple(int(g) for g in _FIX.match(p["OutDataTypeStr"].strip()).groups())
+    tnp, tna, tdp, tda, tout = dfii_types(t_in, tout_given, asic, tnc, tdc, len(num), len(den))
+    if max(tna[1], tda[1]) > 64:
+        return None, "an accumulator of %d bits (over 64)" % max(tna[1], tda[1])
+    if tout_given is not None:
+        lo_w, hi_w = DFII_OUT_WL[asic]
+        lo_f, hi_f = DFII_OUT_FL[asic]
+        lo_s, hi_s = DFII_OUT_SHIFT[asic]
+        if not (tout[0] == 1 and lo_w <= tout[1] <= hi_w and lo_f <= tout[2] <= hi_f and
+                lo_s <= tout[2] - tna[2] <= hi_s):
+            return None, "the output %s with a numerator accumulator of fraction %d on %s (supported: signed outputs " \
+                "of %d .. %d bits, fraction %d .. %d, %d .. %d bits finer than the accumulator)" % (
+                    G._tstr(tout), tna[2], hw_, lo_w, hi_w, lo_f, hi_f, lo_s, hi_s)
+    fix = lambda t: "fixdt(%d,%d,%d)" % t
+    b = dict(b)
+    for k, t in (("NumCoefDataTypeStr", tnc), ("DenCoefDataTypeStr", tdc), ("StateDataTypeStr", t_in),
+                 ("MultiplicandDataTypeStr", t_in), ("NumProductDataTypeStr", tnp), ("DenProductDataTypeStr", tdp),
+                 ("NumAccumDataTypeStr", tna), ("DenAccumDataTypeStr", tda), ("OutDataTypeStr", tout)):
+        b[k] = fix(t)
+    b["_Pat"] = "inherited+out" if tout_given is not None else "inherited"
+    b["_InCls"] = "dfii"
+    return b, None
+
+
+# ---- the dfiit class: Discrete Filter, FilterStructure
+# 'Direct form II transposed', every internal type left to the library ('Inherit: Same as input' for the state and
+# multiplicand, 'Inherit: Inherit via internal rule' for coefficients, products and accumulators), the output written
+# as a signed fixdt, zero initial states, a0 = 1. One rule.
+# Answered only inside the span below:
+# every axis lists what is supported, per hardware.
+DFIIT_WL = {False: frozenset({4, 5, 6, 8, 10, 12, 16, 18, 20, 24, 32}),   # input word lengths (host)
+            True: frozenset({4, 5, 6, 8, 10, 12, 16, 18, 20, 24, 32})}    # ... and on ASIC / FPGA
+DFIIT_IN_FL_TOP = {False: 0, True: 1}   # input fraction 0 .. word - this (ASIC: fraction = word is not supported)
+DFIIT_OUT_WL = {False: (6, 40), True: (6, 32)}   # the written output: signed, these word lengths
+DFIIT_OUT_FL = {False: (2, 32), True: (2, 24)}   # ... and fraction lengths
+DFIIT_OUT_SHIFT = {False: (-38, 5), True: (-31, -2)}   # output fraction - accumulator fraction
+DFIIT_N = frozenset({2, 3, 4, 5})   # coefficients per vector (numerator and denominator of the same length)
+DFIIT_NUM_IB, DFIIT_DEN_IB = (-1, 2), (2, 2)   # coefficient type integer bits (word - fraction)
+DFIIT_RND_ALL = ("Floor", "Ceiling", "Zero", "Nearest", "Round", "Convergent", "Simplest")
+DFIIT_RND = {False: frozenset((r, s) for r in DFIIT_RND_ALL for s in ("on", "off")),
+             True: frozenset({("Floor", "off"), ("Floor", "on"), ("Ceiling", "on"), ("Convergent", "on"),
+                              ("Nearest", "on"), ("Round", "off"), ("Zero", "off")})}
+
+
+def dfiit_input_ok(t, asic):
+    return isinstance(t, tuple) and len(t) == 3 and t[0] == 1 and t[1] in DFIIT_WL[asic] and \
+        0 <= t[2] <= t[1] - DFIIT_IN_FL_TOP[asic]
+
+
+def dfiit_types(t_in, tout, asic, tnc, tdc):
+    """The rule: state = input; numerator product b_k x, denominator product a_k y (y in the output type); host: a
+    product of ideal word up to 32 bits takes the C width 8 / 16 / 32, over 32 its ideal word; ASIC / FPGA: ideal.
+    One accumulator for the output and every state sum: fraction = the finest of the two products and the state,
+    integer bits = the most of the two products and the state; host: 32 bits (64 when a product is over 32), the
+    fraction cut to fit; ASIC / FPGA: integer + fraction + 2 bits."""
+    def cw(w_):
+        return w_ if asic or w_ > 32 else next(c for c in (8, 16, 32) if c >= w_)
+    tnp = (1, cw(tnc[1] + t_in[1]), tnc[2] + t_in[2])
+    tdp = (1, cw(tdc[1] + tout[1]), tdc[2] + tout[2])
+    f_ = max(tnp[2], tdp[2], t_in[2])
+    i_ = max(t_[1] - t_[2] for t_ in (tnp, tdp, t_in))
+    if asic:
+        return tnp, tdp, (1, i_ + f_ + 2, f_)
+    w_ = 64 if max(tnp[1], tdp[1]) > 32 else 32
+    return tnp, tdp, (1, w_, min(f_, w_ - i_))
+
+
+def dfiit_type(b, p, st, t_in, asic, inh, where):
+    """(b with every type written, None) inside the dfiit span; (None, why) for a Discrete Filter Direct form II
+    transposed outside it (the older classes keep their own supported cells, their refusal adds why); (None, None)
+    when the design is another block / structure, or its output is inherited (Simulink's own refusal)."""
+    import fxgraph_lib as G
+    if b["type"] != "DiscreteFilter" or st != DFIIT:
+        return None, None
+    if "OutDataTypeStr" in inh:
+        return None, None   # (IIRFilterCirularFixedPointSpecNotAllowed when the denominator product is inherited too)
+    if not inh >= set(TYPE_KEYS) - {"OutDataTypeStr"}:
+        w_ = sorted(set(TYPE_KEYS) - {"OutDataTypeStr"} - inh)
+        return None, "the internal type %s written (supported: every internal type inherited; Simulink runs a " \
+            "written state type, but one supported shape does not give its rule)" % \
+            ", ".join(w_)
+    for k, v in DFII_FIXED:
+        if p[k].strip() != v:
+            return None, "%s %r (supported: %r)" % (k, p[k].strip(), v)
+    for k in ("NumCoefMin", "NumCoefMax", "DenCoefMin", "DenCoefMax", "OutMin", "OutMax"):
+        if p[k].strip() not in ("[]", ""):
+            return None, "%s set (supported: [])" % k
+    hw_ = "ASIC/FPGA" if asic else "the host"
+    if not dfiit_input_ok(t_in, asic):
+        return None, "input %s on %s (supported: signed inputs of %s bits, fraction 0 .. the word length%s)" % (
+            G._tstr(t_in), hw_, _span(DFIIT_WL[asic]), " - 1" if asic else "")
+    rm, sat = p["RndMeth"].strip(), p["SaturateOnIntegerOverflow"].strip()
+    if (rm, sat) not in DFIIT_RND[asic]:
+        return None, "RndMeth %r with saturation %r on %s (supported: %s)" % (
+            rm, sat, hw_, "every RndMeth with saturation on and off" if not asic else
+            ", ".join("%s %s" % x for x in sorted(DFIIT_RND[asic])))
+    try:
+        num = _vals(p["Numerator"], where + ".Numerator")
+        den = _vals(p["Denominator"], where + ".Denominator")
+        ic = _vals(p["InitialStates"], where + ".InitialStates")
+        dic = _vals(p["InitialDenominatorStates"], where + ".InitialDenominatorStates")
+    except G.GraphError:
+        return None, None   # (the lowering reports the parameter)
+    if len(ic) != 1 or ic[0] != 0 or any(v != 0 for v in dic):
+        return None, "InitialStates %s (supported: the scalar 0; Simulink runs a non-zero one, " \
+            "but how it stores other values is not verified)" % \
+            str(p["InitialStates"]).strip()[:40]
+    a0_why = "a0 = %s (supported: a0 = 1; Simulink runs a0 = 2, but where " \
+        "the division rounds is not verified)"
+    if den[0] != 1:
+        return None, a0_why % _lit(den[0])
+    w = t_in[1]
+    hi = (1 << (w - 1)) - 1
+    tc = []
+    for key, vals, ib in (("Numerator", num, DFIIT_NUM_IB), ("Denominator", den, DFIIT_DEN_IB)):
+        nz = [float(v) for v in vals if v != 0] or [0.0]
+        f = coef_fl(nz, w)
+        if not ib[0] <= w - f <= ib[1]:
+            return None, "%s type sfix%d_En%d: %d integer bits (supported: %s)" % (
+                key, w, f, w - f, "%d .. %d" % ib if ib[0] != ib[1] else "%d" % ib[0])
+        if any(v > 0 and Fraction(v) * Fraction(2) ** f > hi for v in nz):
+            return None, "a positive %s value fits sfix%d_En%d only after rounding (not supported yet)" % (key, w, f)
+        tc.append((1, w, f))
+    tnc, tdc = tc
+    if _quant(den[0], tdc) != 1:
+        return None, a0_why % _lit(_quant(den[0], tdc))
+    if len(num) != len(den) or len(num) not in DFIIT_N:
+        return None, "%d numerator / %d denominator coefficients (supported: equal lengths %s)" % (
+            len(num), len(den), _span(DFIIT_N))
+    if all(_quant(v, tnc) == 0 for v in num):
+        return None, "an all-zero numerator (its output is not supported yet)"
+    tout = tuple(int(g) for g in _FIX.match(p["OutDataTypeStr"].strip()).groups())
+    tnp, tdp, tacc = dfiit_types(t_in, tout, asic, tnc, tdc)
+    if max(tnp[1], tdp[1], tacc[1]) > 64:
+        return None, "a product or accumulator of %d bits (over 64)" % max(tnp[1], tdp[1], tacc[1])
+    lo_w, hi_w = DFIIT_OUT_WL[asic]
+    lo_f, hi_f = DFIIT_OUT_FL[asic]
+    lo_s, hi_s = DFIIT_OUT_SHIFT[asic]
+    if not (tout[0] == 1 and lo_w <= tout[1] <= hi_w and lo_f <= tout[2] <= hi_f and
+            lo_s <= tout[2] - tacc[2] <= hi_s):
+        return None, "the output %s with an accumulator of fraction %d on %s (supported: signed outputs of %d .. %d " \
+            "bits, fraction %d .. %d, %d .. %d bits finer than the accumulator)" % (
+                G._tstr(tout), tacc[2], hw_, lo_w, hi_w, lo_f, hi_f, lo_s, hi_s)
+    fix = lambda t: "fixdt(%d,%d,%d)" % t
+    b = dict(b)
+    for k, t in (("NumCoefDataTypeStr", tnc), ("DenCoefDataTypeStr", tdc), ("StateDataTypeStr", t_in),
+                 ("MultiplicandDataTypeStr", t_in), ("NumProductDataTypeStr", tnp), ("DenProductDataTypeStr", tdp),
+                 ("NumAccumDataTypeStr", tacc), ("DenAccumDataTypeStr", tacc), ("OutDataTypeStr", tout)):
+        b[k] = fix(t)
+    b["_Pat"] = "inherited+out"
+    b["_InCls"] = "dfiit"
+    return b, None
+
+
 # ---- the xt class: Discrete Transfer Fcn / Discrete Filter, Direct form II,
 # with some or all internal types written. Support domain:
-# engine/iir_xt_domain.json, generated by the regression check from the recordings (each cell one recorded
-# (block, input, hardware, RndMeth, saturation, written types) tuple whose every output sample an independent model
-# reading reproduced; per cell the recorded coefficient shapes and the resolved internal types).
+# engine/iir_xt_domain.json (each cell one supported
+# (block, input, hardware, RndMeth, saturation, written types) tuple;
+# per cell the supported coefficient shapes and the resolved internal types).
 XT_KEYS = ("StateDataTypeStr", "NumCoefDataTypeStr", "DenCoefDataTypeStr", "NumProductDataTypeStr",
            "DenProductDataTypeStr", "NumAccumDataTypeStr", "DenAccumDataTypeStr", "OutDataTypeStr")
-# recordings (both blocks, host and ASIC, saturation off / on): a written unsigned state stops Simulink
+# (both blocks, host and ASIC, saturation off / on): a written unsigned state stops Simulink
 XT_UNSIGNED_STATE = (0, 16, 8)
-XT_NOTE = (('; Direct form II with written internal types is answered only for the recorded '
-    '(block, input, hardware, RndMeth, saturation, written types) tuples in '
-    'engine/iir_xt_domain.json -- this tuple is not among them; record it to open it'))
 _XT = None
 
 
@@ -1171,7 +1664,7 @@ def _xt_written(p):
 
 
 def xt_type(b, p, st, t_in, asic, inh, where):
-    """b with every internal type resolved (the xt class) when the filter lies in its recorded domain; None when
+    """b with every internal type resolved (the xt class) when the filter lies in its supported domain; None when
     the design is not of this class's shape (some internal type other than the output written, Direct form II,
     Discrete Transfer Fcn / Discrete Filter) so the other classes decide; a refusal with the reason otherwise."""
     import fxgraph_lib as G
@@ -1186,14 +1679,14 @@ def xt_type(b, p, st, t_in, asic, inh, where):
                 'rejects it (Simulink:Parameters:InvParamSetting / '
                 'UdtEvalsToUnsupportedFixdtSignMode); write a signed state type') % (b["type"], p["StateDataTypeStr"].strip()),
                     "PORT_TYPE_INVALID")
-        _refuse(where + ".StateDataTypeStr", "%s with an unsigned state type: only fixdt(0,16,8) was recorded (a "
+        _refuse(where + ".StateDataTypeStr", "%s with an unsigned state type: only fixdt(0,16,8) is supported (a "
                 "Simulink error); write a signed state type" % b["type"])
     if not set(written) - {"OutDataTypeStr"}:
         return None   # every internal type inherited (the output may be written): the other classes
     if "MultiplicandDataTypeStr" not in inh:
         _refuse(where + ".MultiplicandDataTypeStr", ('%s Direct form II with a written MultiplicandDataTypeStr '
-            'and other internal types written: not recorded (the '
-            'recorded models inherit this type); leave it to the library') % b["type"])
+            'and other internal types written: not supported yet (the '
+            'supported configurations inherit this type); leave it to the library') % b["type"])
     wide_ = [k for k in XT_KEYS if k in written and written[k][1] > 64]
     if wide_:
         # (Simulink runs fixdt(1,72,40) accumulators; the engine holds up to 64 bits here)
@@ -1206,17 +1699,17 @@ def xt_type(b, p, st, t_in, asic, inh, where):
     cell = xt_domain().get(key)
     wtxt = ", ".join("%s %s" % (k, p[k].strip()) for k in XT_KEYS if k in written)
     if cell is None:
-        return None   # (the earlier classes' explicit patterns -- the recorded sets, the dense map's products -- or
-        # their refusal, which names this class's domain: recordings)
+        return None   # (the earlier classes' explicit patterns -- the supported sets, the dense map's products -- or
+        # their refusal, which names this class's domain)
         _refuse(where, ('%s Direct form II with the written internal types %s on a %s input (%s, RndMeth '
-            '%s, saturation %s): this combination was not recorded -- the explicit-type '
-            'class (engine/iir_xt_domain.json) takes only the recorded (block, input, '
-            'hardware, rounding, saturation, written types) tuples; record this one to open it')
+            '%s, saturation %s): the explicit-type '
+            'class (engine/iir_xt_domain.json) takes only the supported (block, input, '
+            'hardware, rounding, saturation, written types) tuples; this configuration is not supported yet (not verified against MATLAB)')
                 % (b["type"], wtxt, G._tstr(t_in), "ASIC/FPGA" if asic else "host", rm, sat))
     for k_ in ("InitialStates", "InitialDenominatorStates"):
         if any(v != 0 for v in _vals(p.get(k_, "0"), where + "." + k_)):
-            _refuse(where + "." + k_, "%s with written internal types and a non-zero %s: recorded with zero initial "
-                    "states only; record it to open it" % (b["type"], k_))
+            _refuse(where + "." + k_, "%s with written internal types and a non-zero %s: supported with zero initial "
+                    "states only; this configuration is not supported yet (not verified against MATLAB)" % (b["type"], k_))
     nv = _vals(p["Numerator"], where + ".Numerator")
     dv = _vals(p["Denominator"], where + ".Denominator")
 
@@ -1224,19 +1717,19 @@ def xt_type(b, p, st, t_in, asic, inh, where):
         if k in written:
             return written[k]
         nz = [float(v) for v in vals if v != 0] or [0.0]
-        return (1, t_in[1], min(fc._best_precision_fl(v, 1, t_in[1]) for v in nz))
+        return (1, t_in[1], coef_fl(nz, t_in[1]))
     tnc, tdc = coef_t("NumCoefDataTypeStr", nv), coef_t("DenCoefDataTypeStr", dv)
     num, den = [_quant(v, tnc) for v in nv], [_quant(v, tdc) for v in dv]
     a0 = den[0]
     shape = [len(nv), len(dv), list(tnc), list(tdc), int(a0) if a0.denominator == 1 else None]
     if shape not in cell["shapes"]:
         _refuse(where, "%s with these written types: %d numerator / %d denominator coefficients in %s / %s with a0 "
-                "= %s: not recorded in this cell (recorded: %s); the library's coefficient types follow the values -- "
-                "record this shape to open it" % (b["type"], len(nv), len(dv), G._tstr(tnc), G._tstr(tdc), _lit(a0),
+                "= %s: not supported in this cell (supported: %s; the library's coefficient types follow the values); "
+                "this configuration is not supported yet (not verified against MATLAB)" % (b["type"], len(nv), len(dv), G._tstr(tnc), G._tstr(tdc), _lit(a0),
                                                   "; ".join("%d / %d in %s / %s, a0 = %s" % (
                                                       s_[0], s_[1], G._tstr(tuple(s_[2])), G._tstr(tuple(s_[3])),
                                                       s_[4]) for s_ in cell["shapes"])))
-    # the types (the regression check's reading; recordings: a denominator accumulator left to the
+    # the types (a denominator accumulator left to the
     # library with a written product takes the input's integer bits and fraction too, host 64 bits keeping the
     # integer bits)
     tst = written.get("StateDataTypeStr", t_in)
@@ -1256,9 +1749,9 @@ def xt_type(b, p, st, t_in, asic, inh, where):
          "DenProductDataTypeStr": tdp, "NumAccumDataTypeStr": tna, "DenAccumDataTypeStr": tda,
          "OutDataTypeStr": written.get("OutDataTypeStr", tna)}
     if any(tuple(cell["types"][k]) != v for k, v in T.items()):
-        _refuse(where, "%s: the resolved internal types differ from the recorded cell's -- not answered" % b["type"])
-    # an inherited accumulator whose word no recording shows (the denominator one always; the numerator one when the
-    # output is written): its word is not separated by the recordings (the same outputs were observed with 36, 37 and 64 bits),
+        _refuse(where, "%s: the resolved internal types differ from the supported cell's, so this configuration is not supported yet" % b["type"])
+    # an inherited accumulator whose word is not determined (the denominator one always; the numerator one when the
+    # output is written): candidate words of 36, 37 and 64 bits are not told apart,
     # so it is taken only when the worst-case sum cannot leave the narrowest candidate (integer bits as resolved,
     # no guard bits)
     wmax = Fraction(2) ** (tst[1] - tst[2] - 1)
@@ -1273,8 +1766,8 @@ def xt_type(b, p, st, t_in, asic, inh, where):
             (len(coefs) + 2) * Fraction(2) ** -min(tp[2], t_in[2] if xin else tp[2])
         if bound >= Fraction(2) ** (ib - 1):
             _refuse(where + "." + k_acc, "%s with %s left to the library and these coefficients: the %s sum can "
-                    "exceed %d integer bits, where the accumulator words the recordings leave open (with / without "
-                    "guard bits, 32 / 64 bits) give different results; write %s or record such an overflow to open it"
+                    "exceed %d integer bits, where the possible accumulator words (with / without "
+                    "guard bits, 32 / 64 bits) give different results; write %s (this configuration is not verified against MATLAB)"
                     % (b["type"], k_acc, nm, ib, k_acc))
     b = dict(b)
     for k, v in T.items():
@@ -1289,7 +1782,7 @@ def xt_inputs(block):
     return {tuple(c["cell"][1]) for c in xt_domain().values() if c["cell"][0] == block}
 
 
-# ---- Biquad Filter (dsparch4/Biquad Filter, recordings: 21 of its 24 recordings reproduced at every step)
+# ---- Biquad Filter (dsparch4/Biquad Filter)
 # Answered: BiQuadCoeffs (one row [b0 b1 b2 1 a1 a2] per section, a0 = 1), ScaleValues (one per section, or one more
 # for the output; a gain of 1 is skipped, as optimizeScaleValues 'on' does), IIRFiltStruct 'Direct form II
 # transposed' (default), 'Direct form II', 'Direct form I'; every data type at the library's mode except the output
@@ -1319,16 +1812,62 @@ _BQ_FIXED = ("FilterSource", "CoeffSource", "ICnum", "ICden", "optimizeScaleValu
              "roundingMode", "overflowMode", "stageInputMode", "stageOutputMode", "multiplicandMode",
              "firstCoeffMode", "secondCoeffMode", "scaleValueFracLength", "prodOutputMode", "accumMode", "memoryMode",
              "LockScale")
+# Rounding / overflow (host): roundingMode / overflowMode at
+# the library's type modes. One rule: the
+# roundingMode applies to every lossy cast (coefficient and scale-value products into the input type T, the cast to a
+# written output); with overflowMode 'on' every such cast saturates and so does every addition, in the order the sum
+# is written; Direct form I feeds back the section value in T, not the cast output. The cover below is the
+# supported span: its inputs, section counts, written outputs, coefficient / scale-value magnitudes, IC 0, host.
+BQ129_RMODES = ("Floor", "Ceiling", "Zero", "Nearest", "Round", "Convergent")
+BQ129_IN = ((1, 8, 6), (1, 12, 10), (1, 16, 14), (1, 32, 30))
+BQ129_OUT = {((1, 16, 14), (1, 16, 12)), ((1, 16, 14), (1, 16, 15)), ((1, 16, 14), (1, 24, 20)),
+             ((1, 8, 6), (1, 16, 12))}
+BQ129_MAX_SECTIONS = 3            # 4 only in the supported cell below
+BQ129_CELL4 = ("Direct form II transposed", (1, 16, 14))
+BQ129_SIMPLEST = ("Direct form II transposed", 1, (1, 16, 14), "off")   # (the one supported Simplest cell: equal with Floor)
+BQ129_MAX_NUM, BQ129_MAX_DEN = 1.75, 1.7196   # compared as the doubles written
+BQ129_SV = (0.5, 1.0)   # section scale values 0.5 .. 1; the output's is 1
+# Direct form I with an output the input type does not fit losslessly (coarser fraction or fewer integer bits): the
+# fed-back section value differs from the output -- the supported (input, output) pairs
+BQ_DF1_LOSSY_REC = {((1, 16, 14), (1, 16, 12)), ((1, 16, 14), (1, 16, 15))}
 
+
+def _bq_lossless(t_in, t_out):
+    return t_out[2] >= t_in[2] and t_out[1] - t_out[2] >= t_in[1] - t_in[2]
+
+
+def bq129_cover(t_in, t_out, st, ns, rm, ovf, sfl, rows, sv, icv):
+    """None if the design lies in the supported rounding / overflow span, else what is outside it (for the refusal)."""
+    t_in, t_out = tuple(t_in), tuple(t_out)
+    if t_in not in BQ129_IN:
+        return "input fixdt(%d,%d,%d) (supported: %s)" % (t_in + (", ".join("fixdt(%d,%d,%d)" % t for t in BQ129_IN),))
+    if t_out != t_in and (t_in, t_out) not in BQ129_OUT:
+        return "output fixdt(%d,%d,%d) on this input (supported: the input type, or %s)" % (
+            t_out + (", ".join("fixdt(%d,%d,%d) on fixdt(%d,%d,%d)" % (o + i) for i, o in sorted(BQ129_OUT)),))
+    if rm == "Simplest" and (st, ns, t_in, ovf) != BQ129_SIMPLEST or (rm == "Simplest" and t_out != t_in):
+        return "roundingMode 'Simplest' outside its one supported cell (Direct form II transposed, one section, " \
+               "fixdt(1,16,14) in and out, overflowMode off)"
+    if ns > BQ129_MAX_SECTIONS and not (ns == 4 and (st, t_in) == BQ129_CELL4 and t_out == t_in):
+        return "%d sections (supported: 1 .. %d; 4 with Direct form II transposed on fixdt(1,16,14) only)" % (
+            ns, BQ129_MAX_SECTIONS)
+    if str(sfl).strip() not in ("14", str(t_in[2])):
+        return "scaleValueFracLength %s (supported: 14 or the input's fraction length; unused at the library modes)" % sfl
+    if any(abs(float(v)) > BQ129_MAX_NUM for r in rows for v in r[:3]) or \
+            any(abs(float(v)) > BQ129_MAX_DEN for r in rows for v in r[4:6]):
+        return "coefficient magnitudes up to %s (numerator) / %s (denominator) are supported" % (
+            BQ129_MAX_NUM, BQ129_MAX_DEN)
+    if not (len(sv) == 1 and sv[0] == 1) and not (
+            len(sv) == ns + 1 and sv[ns] == 1 and all(BQ129_SV[0] <= float(v) <= BQ129_SV[1] for v in sv[:ns])):
+        return "ScaleValues %s (supported: 1, or one per section in 0.5 .. 1 and 1 for the output)" % (
+            " ".join("%g" % float(v) for v in sv))
+    if len(icv) != 1 or icv[0] != 0:
+        return "IC other than 0"
+    return None
 
 def _bq_rows(text, where):
-    t = str(text).strip()
-    if t.startswith("[") and t.endswith("]"):
-        t = t[1:-1]
-    rows = [r for r in t.split(";") if r.strip()]
-    out = [_vals(r, where) for r in rows]
-    if not out or any(len(r) != 6 for r in out):
-        _refuse(where, "one row [b0 b1 b2 a0 a1 a2] per section is required", "BAD_PARAM")
+    out = _numeric_rows(text, where)
+    if any(len(row) != 6 for row in out):
+        _refuse(where, "dsp:block:sosMatNotMx6: one row of six coefficients per section is required", "BAD_PARAM")
     return out
 
 
@@ -1336,8 +1875,7 @@ def bq_coef_fl(vals, wl):
     """The Biquad's coefficient fraction length at word length wl ('Same word length as input'), from the values
     alone: wl - 2 - floor(log2 |v|), a negative power of two one bit finer (wl - 1 - log2 |v|), the smallest over the
     values; all zero: wl - 1. The rounded value is then saturated (1.99994 at 10 bits is sfix10_En8, 511/256).
-    the stored coefficient types of all 186 recordings (the regression check
-    dense); the Discrete Filter's rule differs (it widens for the rounded value: sfix10_En7 there)."""
+    The Discrete Filter's rule differs (it widens for the rounded value: sfix10_En7 there)."""
     import math
     fls = []
     for v in vals:
@@ -1363,14 +1901,19 @@ def bq_rewrite(spec, info):
         if unknown:
             _refuse(where + "." + unknown[0], "unknown parameter %s for BiquadFilter" % unknown[0], "BAD_PARAM")
         p = dict(BQ_DEFAULTS, **{k: str(v).strip() for k, v in b.items() if k != "type"})
-        for k in _BQ_FIXED:
+        for k in [k_ for k_ in _BQ_FIXED if k_ not in ("roundingMode", "overflowMode", "scaleValueFracLength")]:
             if p[k] != BQ_DEFAULTS[k]:
-                _refuse(where + "." + k, "BiquadFilter %s %r: only the library value %r was recorded"
+                _refuse(where + "." + k, "BiquadFilter %s %r: only the library value %r is supported"
                         % (k, p[k], BQ_DEFAULTS[k]))
+        rm, ovf, sfl = p["roundingMode"], p["overflowMode"], p["scaleValueFracLength"]
+        if rm not in BQ129_RMODES + ("Simplest",):
+            _refuse(where + ".roundingMode", "BiquadFilter roundingMode %r: one of %s"
+                    % (rm, ", ".join(BQ129_RMODES + ("Simplest",))), "BAD_PARAM")
+        if ovf not in ("on", "off"):
+            _refuse(where + ".overflowMode", "BiquadFilter overflowMode %r: 'on' or 'off'" % ovf, "BAD_PARAM")
         st = p["IIRFiltStruct"]
-        if st not in ("Direct form II transposed", "Direct form II", "Direct form I"):
-            _refuse(where + ".IIRFiltStruct", "BiquadFilter IIRFiltStruct %r: answered for Direct form II transposed "
-                    "(default), Direct form II, Direct form I" % st)
+        if st not in ("Direct form II transposed", "Direct form II", "Direct form I", "Direct form I transposed"):
+            _refuse(where + ".IIRFiltStruct", "unknown BiquadFilter structure %r" % st)
         m = _FIX.match(p.get("_In", ""))
         if not m:
             _refuse(where, "BiquadFilter input type unknown (internal)", "INTERNAL")
@@ -1386,12 +1929,9 @@ def bq_rewrite(spec, info):
                 _refuse(where + ".outputWordLength", "2 .. 62 bits", "BAD_PARAM")
         else:
             _refuse(where + ".outputMode", "BiquadFilter outputMode %r: 'Same as accumulator' or 'Binary point "
-                    "scaling' were recorded" % p["outputMode"])
+                    "scaling' are supported" % p["outputMode"])
         rows = _bq_rows(p["BiQuadCoeffs"], where + ".BiQuadCoeffs")
         ns = len(rows)
-        if ns > REC_MAX_SECTIONS:
-            _refuse(where + ".BiQuadCoeffs", "BiquadFilter with %d sections: up to %d were recorded; "
-                    "record one with %d sections to open it" % (ns, REC_MAX_SECTIONS, ns))
         wl = t_in[1]
         fln = bq_coef_fl([v for r in rows for v in r[:3]], wl)
         fld = bq_coef_fl([v for r in rows for v in r[4:]], wl)
@@ -1403,113 +1943,152 @@ def bq_rewrite(spec, info):
                 # check would fail on
                 _refuse(where + ".BiQuadCoeffs", "BiquadFilter a0 = %s: Simulink ignores a0 (uses 1) and warns "
                         "(a0NotEqualOneWarn); divide the section by a0 and write a0 = 1" % _lit(r[3]))
-        classes = in_classes(t_in)
-        # in_classes also names the Discrete Filter / Transfer Fcn input
-        # classes (dfi, g105, dtw ...); a Biquad was recorded on the old box, the dense map, class kp and
-        # the recorded cells (iw) only -- any other class answered it (e.g. fixdt(1,31,29), (1,9,7))
-        classes = tuple(c_ for c_ in classes if c_ in ("old", "dense", "kp", "iw"))
-        if not classes:
-            _refuse(where, 'BiquadFilter input fixdt(%d,%d,%d): recorded for signed inputs of %d.. %d bits with %d.. '
-                    '%d fraction bits and for fixdt(1,8,6), fixdt(1,10,8), fixdt(1,12,10)'
-                    "; record it on this input to open it"
-                    % (t_in + (REC_IN_WL[0], REC_IN_WL[1], REC_IN_FL[0], REC_IN_FL[1])))
-        def bq_ct_(vals):   # the library coefficient type: best precision of all of them at the input's word
-            nz = [float(v) for v in vals if v != 0] or [0.0]
-            return (1, t_in[1], min(fc._best_precision_fl(v, 1, t_in[1]) for v in nz))
-        iw_bq_ = t_out == t_in and any(("BiquadFilter", "biquad", tuple(t_in), None, a_) in iw_domain()
-                                       for a_ in (False, True)) and len(rows) <= 2 and \
-            all(str(p.get(k_, v_)).strip() == v_ for k_, v_ in BQ_DEFAULTS.items() if k_ != "BiQuadCoeffs") and \
-            iw_coef_ok("BiquadFilter", "biquad", bq_ct_([v for r_ in rows for v in r_[:3]]),
-                       bq_ct_([v for r_ in rows for v in r_[4:6]]))
-        if not iw_bq_ and "iw" in classes:
-            classes = tuple(c_ for c_ in classes if c_ != "iw")
-            if not classes:
-                _refuse(where, ('BiquadFilter on a %s input: native recordings cover this input '
-                    'with every parameter but BiQuadCoeffs at the library default, the '
-                    'output in the input type, one or two sections and coefficient '
-                    'magnitudes of the recorded scale only; record this one to open it') % ("fixdt(%d,%d,%d)" % tuple(t_in)))
-        rec_outs = {c: o for c, o in (("old", (1, 16, 10)), ("dense", REC_DENSE_OUT)) if c in classes}
-        if iw_bq_:
-            # recorded: every parameter but BiQuadCoeffs at the library default, one or two sections (one section on
-            # the host only); the hardware of the recorded cell is checked in post_compile, which knows it
-            info.setdefault("iw_bq_sections", {})[n] = len(rows)
-            cls = "iw"   # Biquad with the library types on this input (and hardware)
-        elif t_out == t_in:
-            cls = "old" if "old" in classes else "dense" if "dense" in classes else classes[0]
-        elif "kp" in classes and t_out in REC_KP_OUT:
-            cls = "kp"   # recordings (Biquad, host)
-        elif t_out in rec_outs.values():
-            cls = [c for c, o in rec_outs.items() if o == t_out][0]
-        else:
-            # a Direct form I with a lossy output type differs (the cast output is fed back) -- only
-            # the recorded outputs are answered
-            _refuse(where + ".outputMode", "BiquadFilter output fixdt(%d,%d,%d) on a fixdt(%d,%d,%d) input: recorded "
-                    "with the accumulator's type and %s only; record this output type to open it"
-                    % (t_out + t_in + (" / ".join("fixdt(%d,%d,%d)" % o for o in rec_outs.values()),)))
-        if cls == "kp":
-            if len(rows) != 1:
-                _refuse(where + ".BiQuadCoeffs", "BiquadFilter on this input type: one section recorded "
-                        "")
-            kp_coverage(list(rows[0][:3]), [1.0] + list(rows[0][4:]), where + ".BiQuadCoeffs", sets=KP_BQ_SETS)
         icv = _vals(p["IC"], where + ".IC")
-        if len(icv) != 1:
-            _refuse(where + ".IC", "BiquadFilter IC %s: a scalar IC was recorded" % p["IC"])
-        if icv[0] != 0:
-            # IC 0.5 on the small inputs (Direct form II transposed, ScaleValues 1), every
-            # state of every section starting at IC in the input type -- recorded equal there only
-            if "dense" in classes and t_out in (t_in, REC_DENSE_OUT):
-                cls = "dense"
-            else:
-                _refuse(where + ".IC", "BiquadFilter IC %s on a fixdt(%d,%d,%d) input with this output: a non-zero IC "
-                        'was recorded on fixdt(1,8,6), fixdt(1,10,8), fixdt(1,12,10) inputs only'
-                        "; record it to open it" % ((p["IC"],) + t_in))
-        ic0 = _quant(icv[0], t_in)
-        if cls == "dense" and st != "Direct form II transposed":
-            # ran the library structure only
-            _refuse(where + ".IIRFiltStruct", "BiquadFilter %s on a fixdt(%d,%d,%d) input: the small inputs were "
-                    "recorded with Direct form II transposed only" % ((st,) + t_in))
+        sv_in = _vals(p["ScaleValues"], where + ".ScaleValues")
+        if st == "Direct form I" and not _bq_lossless(t_in, t_out) and (t_in, t_out) not in BQ_DF1_LOSSY_REC:
+            # Direct form I feeds back the section value in the input type, not the cast output: with an output the
+            # input type does not fit losslessly the two differ from the first step, so such an output is answered
+            # for the supported (input, output) pairs only
+            _refuse(where + ".outputMode", "BiquadFilter Direct form I with output fixdt(%d,%d,%d) on a fixdt(%d,%d,%d) "
+                    "input: the fed-back section value differs from this output; supported for %s only; this configuration is not supported yet (not verified against MATLAB)" % (t_out + t_in + (", ".join(
+                        "fixdt(%d,%d,%d) on fixdt(%d,%d,%d)" % (o + i) for i, o in sorted(BQ_DF1_LOSSY_REC)),)))
+        transposed_i = st == "Direct form I transposed"
+        if transposed_i and not (t_in == t_out == (1, 16, 14) and 1 <= ns <= 2 and
+                                 rm in ("Floor", "Nearest") and ovf == "off" and sfl == "14" and
+                                 sv_in == [1] and icv == [0] and all(row[3] == 1 and
+                                 all(abs(c) <= Fraction(1, 2) and (16 * c).denominator == 1
+                                     for c in row[:3] + row[4:]) for row in rows)):
+            _refuse(where + ".IIRFiltStruct", "Direct form I transposed: verified for one or two S16.14 "
+                    "sections, zero state, unit scale, and small exact coefficients with Floor or Nearest")
+        why129 = bq129_cover(t_in, t_out, st, ns, rm, ovf, sfl, rows, sv_in, icv)
+        dflt = rm == "Floor" and ovf == "off" and sfl == "14"
+        if not transposed_i and not dflt and why129 is not None:
+            k_ = "roundingMode" if rm != "Floor" else "overflowMode" if ovf != "off" else "scaleValueFracLength"
+            _refuse(where + "." + k_, "BiquadFilter roundingMode %r, overflowMode %r, scaleValueFracLength %s: "
+                    "supported within a span only, and this design is outside it: "
+                    "%s; this configuration is not supported yet (not verified against MATLAB)" % (rm, ovf, sfl, why129))
+        cls = None
+        if dflt and not transposed_i:
+            import fxgraph_lib as G_
+            try:
+                if ns > REC_MAX_SECTIONS:
+                    _refuse(where + ".BiQuadCoeffs", "BiquadFilter with %d sections: up to %d are supported; "
+                            "a filter with %d sections is not supported yet (not verified against MATLAB)" % (ns, REC_MAX_SECTIONS, ns))
+                classes = in_classes(t_in)
+                # in_classes also names the Discrete Filter / Transfer Fcn input
+                # classes (dfi, g105, dtw ...); a Biquad is supported on the old box, the dense map, class kp and
+                # the supported cells (iw) only -- any other class answered it (e.g. fixdt(1,31,29), (1,9,7))
+                classes = tuple(c_ for c_ in classes if c_ in ("old", "dense", "kp", "iw"))
+                if not classes:
+                    _refuse(where, 'BiquadFilter input fixdt(%d,%d,%d): supported for signed inputs of %d.. %d bits with %d.. '
+                            '%d fraction bits and for fixdt(1,8,6), fixdt(1,10,8), fixdt(1,12,10)'
+                            "; this configuration is not supported yet (not verified against MATLAB)"
+                            % (t_in + (REC_IN_WL[0], REC_IN_WL[1], REC_IN_FL[0], REC_IN_FL[1])))
+                def bq_ct_(vals):   # the library coefficient type: best precision of all of them at the input's word
+                    nz = [float(v) for v in vals if v != 0] or [0.0]
+                    return (1, t_in[1], min(fc._best_precision_fl(v, 1, t_in[1]) for v in nz))
+                iw_bq_ = t_out == t_in and any(("BiquadFilter", "biquad", tuple(t_in), None, a_) in iw_domain()
+                                               for a_ in (False, True)) and len(rows) <= 2 and \
+                    all(str(p.get(k_, v_)).strip() == v_ for k_, v_ in BQ_DEFAULTS.items() if k_ != "BiQuadCoeffs") and \
+                    iw_coef_ok("BiquadFilter", "biquad", bq_ct_([v for r_ in rows for v in r_[:3]]),
+                               bq_ct_([v for r_ in rows for v in r_[4:6]]))
+                if not iw_bq_ and "iw" in classes:
+                    classes = tuple(c_ for c_ in classes if c_ != "iw")
+                    if not classes:
+                        _refuse(where, ('BiquadFilter on a %s input: this input is supported '
+                            'only with every parameter but BiQuadCoeffs at the library default, the '
+                            'output in the input type, one or two sections and coefficient '
+                            'magnitudes of the supported scale only; this configuration is not supported yet (not verified against MATLAB)') % ("fixdt(%d,%d,%d)" % tuple(t_in)))
+                rec_outs = {c: o for c, o in (("old", (1, 16, 10)), ("dense", REC_DENSE_OUT)) if c in classes}
+                if iw_bq_:
+                    # supported: every parameter but BiQuadCoeffs at the library default, one or two sections (one section on
+                    # the host only); the hardware of the supported cell is checked in post_compile, which knows it
+                    info.setdefault("iw_bq_sections", {})[n] = len(rows)
+                    cls = "iw"   # Biquad with the library types on this input (and hardware)
+                elif t_out == t_in:
+                    cls = "old" if "old" in classes else "dense" if "dense" in classes else classes[0]
+                elif "kp" in classes and t_out in REC_KP_OUT:
+                    cls = "kp"   # (Biquad, host)
+                elif t_out in rec_outs.values():
+                    cls = [c for c, o in rec_outs.items() if o == t_out][0]
+                else:
+                    # a Direct form I with a lossy output type differs (the cast output is fed back) -- only
+                    # the supported outputs are answered
+                    _refuse(where + ".outputMode", "BiquadFilter output fixdt(%d,%d,%d) on a fixdt(%d,%d,%d) input: supported "
+                            "with the accumulator's type and %s only; this configuration is not supported yet (not verified against MATLAB)"
+                            % (t_out + t_in + (" / ".join("fixdt(%d,%d,%d)" % o for o in rec_outs.values()),)))
+                if cls == "kp":
+                    if len(rows) != 1:
+                        _refuse(where + ".BiQuadCoeffs", "BiquadFilter on this input type: one section supported "
+                                "")
+                    kp_coverage(list(rows[0][:3]), [1.0] + list(rows[0][4:]), where + ".BiQuadCoeffs", sets=KP_BQ_SETS)
+                icv = _vals(p["IC"], where + ".IC")
+                if len(icv) != 1:
+                    _refuse(where + ".IC", "BiquadFilter IC %s: a scalar IC is supported" % p["IC"])
+                if icv[0] != 0:
+                    # IC 0.5 on the small inputs (Direct form II transposed, ScaleValues 1), every
+                    # state of every section starting at IC in the input type -- supported there only
+                    if "dense" in classes and t_out in (t_in, REC_DENSE_OUT):
+                        cls = "dense"
+                    else:
+                        _refuse(where + ".IC", "BiquadFilter IC %s on a fixdt(%d,%d,%d) input with this output: a non-zero IC "
+                                'is supported on fixdt(1,8,6), fixdt(1,10,8), fixdt(1,12,10) inputs only'
+                                "; this configuration is not supported yet (not verified against MATLAB)" % ((p["IC"],) + t_in))
+                ic0 = _quant(icv[0], t_in)
+                if cls == "dense" and st != "Direct form II transposed":
+                    # ran the library structure only
+                    _refuse(where + ".IIRFiltStruct", "BiquadFilter %s on a fixdt(%d,%d,%d) input: small inputs are "
+                            "supported with Direct form II transposed only" % ((st,) + t_in))
+            except G_.GraphError:
+                if why129 is not None:
+                    raise
+                cls = None   # outside the older classes, inside the supported rounding / overflow span
+        if cls is None:
+            cls, ic0 = "bq129", Fraction(0)
         sv = _vals(p["ScaleValues"], where + ".ScaleValues")
         if not ((len(sv) == 1 and sv[0] == 1) or len(sv) == ns + 1):
             # a scalar gain other than 1 quantises differently; one value per section is
-            # refused by Simulink (2 sections) -- only 1, or one per section plus the output's, were recorded
-            _refuse(where + ".ScaleValues", "BiquadFilter ScaleValues %s for %d section(s): recorded as 1 or as %d values "
-                    "(one per section and one for the output); record this form to open it" % (p["ScaleValues"], ns, ns + 1))
+            # refused by Simulink (2 sections) -- only 1, or one per section plus the output's, are supported
+            _refuse(where + ".ScaleValues", "BiquadFilter ScaleValues %s for %d section(s): supported as 1 or as %d values "
+                    "(one per section and one for the output); this configuration is not supported yet (not verified against MATLAB)" % (p["ScaleValues"], ns, ns + 1))
         if len(sv) == 1 and ns > 1 and sv[0] != 1:
-            _refuse(where + ".ScaleValues", "one scale value for %d sections: not recorded; give one per section "
+            _refuse(where + ".ScaleValues", "one scale value for %d sections: not supported yet; give one per section "
                     "(and one for the output)" % ns)
         if len(sv) not in (1, ns, ns + 1):
             _refuse(where + ".ScaleValues", "%d scale values for %d sections (one per section, or one more)"
                     % (len(sv), ns), "BAD_PARAM")
         # the scale values' type: the coefficients' magnitude rule over the values other than 1 (a gain of 1 is
-        # skipped, optimizeScaleValues) at the input's word length -- the stored types of every recording
-        # (recordings [0.0675 1] at 12 bits: sfix12_En14; recordings [0.5 0.75 1] at 8 bits: sfix8_En7)
+        # skipped, optimizeScaleValues) at the input's word length -- the stored types
+        # (e.g. [0.0675 1] at 12 bits: sfix12_En14; [0.5 0.75 1] at 8 bits: sfix8_En7)
         tsc = (1, wl, bq_coef_fl([v for v in sv if v != 1], wl))
         if len(sv) == ns + 1 and sv[ns] != 1 and (sv[ns] <= 0 or not math.log2(sv[ns]).is_integer()):
-            # recordings (silent wrong, confirmed natively): the output scale value 0.3 was off by 1 LSB at some
-            # steps; only 1 and 0.5 were recorded there (section scale values 0.0675 / 0.75 are recorded and equal)
-            _refuse(where + ".ScaleValues", "BiquadFilter output scale value %s (the last of ScaleValues): recorded as 1 "
-                    "or a power of two only; scale the coefficients instead, or record this value to open it"
+            # the output scale value 0.3 would be off by 1 LSB at some
+            # steps; only 1 and 0.5 are supported there (section scale values 0.0675 / 0.75 are supported)
+            _refuse(where + ".ScaleValues", "BiquadFilter output scale value %s (the last of ScaleValues): supported as 1 "
+                    "or a power of two only; scale the coefficients instead"
                     % ("%g" % float(sv[ns])))
         sv0_ = list(sv)
         sv = [v if v == 1 else _quant(v, tsc) for v in sv]
-        # recordings (parameter_quantization): the coefficients (b into the numerator type, a0 / a1 / a2 into the
+        # the coefficients (b into the numerator type, a0 / a1 / a2 into the
         # denominator type -- a0 is used as 1), the scale values and IC as used, under the user's locations
         for i_, r_ in enumerate(rows):
             for c_, v_ in enumerate(r_):
                 loc_ = "%s.BiQuadCoeffs[%d]" % (where, c_ + 1) if ns == 1 else \
                     "%s.BiQuadCoeffs[%d,%d]" % (where, i_ + 1, c_ + 1)
                 coef_note(pnotes, loc_, v_, Fraction(1) if c_ == 3 else _quant(v_, tnc if c_ < 3 else tdc),
-                          tnc if c_ < 3 else tdc)
+                          tnc if c_ < 3 else tdc, WHY_BIQUAD)
         for j_, (v_, q_) in enumerate(zip(sv0_, sv)):
-            coef_note(pnotes, elem_loc(where, "ScaleValues", j_, len(sv0_)), v_, q_, tsc)
-        coef_note(pnotes, where + ".IC", icv[0], ic0, t_in)
+            coef_note(pnotes, elem_loc(where, "ScaleValues", j_, len(sv0_)), v_, q_, tsc, WHY_BIQUAD)
+        coef_note(pnotes, where + ".IC", icv[0], ic0, t_in, WHY_BIQUAD)
         src = [ln for ln in lines if ln.get("dst") == n]
         if len(src) != 1:
             _refuse(where, "BiquadFilter takes exactly one input", "BAD_CONNECTION")
         x = (src[0]["src"], int(src[0].get("sport", 1)))
         info.setdefault("iir_inputs", []).append((n, x))
         info.setdefault("iir_class", {})[n] = cls
-        R = {"RndMeth": "Floor", "SaturateOnIntegerOverflow": "off"}
+        # roundingMode on every lossy cast, overflowMode on every cast and addition
+        # ('Simplest' only in its supported cell, where it equals Floor)
+        R = {"RndMeth": "Floor" if rm == "Simplest" else rm, "SaturateOnIntegerOverflow": ovf}
         fx = lambda t: "fixdt(%d,%d,%d)" % t
         new, nl = {}, []
         pre = INTERNAL + n + "/"
@@ -1525,6 +2104,13 @@ def bq_rewrite(spec, info):
             return nm
 
         def total(tag, signs, ins):
+            if ovf == "on" and len(ins) > 2:
+                # saturating: each addition saturates, in the order the sum is written -- a chain of
+                # two-input sums
+                acc_ = total(tag + "_p1", signs[:2], ins[:2])
+                for j_ in range(2, len(ins)):
+                    acc_ = total(tag if j_ == len(ins) - 1 else tag + "_p%d" % j_, "+" + signs[j_], [acc_, ins[j_]])
+                return acc_
             nm = pre + tag
             new[nm] = dict({"type": "Sum", "Inputs": signs, "AccumDataTypeStr": fx(t_in), "OutDataTypeStr": fx(t_in)}, **R)
             for j, s_ in enumerate(ins):
@@ -1572,6 +2158,23 @@ def bq_rewrite(spec, info):
                 acc = total("acc%d" % k, "+++", [gain("b0_%d" % k, b0, tnc, wsum), gain("b1_%d" % k, b1, tnc, d1),
                                                   gain("b2_%d" % k, b2, tnc, d2)])
                 conv(yk, t_sec, acc)
+            elif transposed_i:
+                # Transposition reverses the order of the pole and zero sections. Round the
+                # denominator products before negating them in the feedback state updates.
+                pole1 = pre + "pole1_%d" % k
+                pole2 = pre + "pole2_%d" % k
+                zero1 = pre + "zero1_%d" % k
+                zero2 = pre + "zero2_%d" % k
+                wsum = total("w%d" % k, "++", [v, pole1])
+                pa1 = gain("a1_%d" % k, a1, tdc, wsum)
+                pa2 = gain("a2_%d" % k, a2, tdc, wsum)
+                delay("pole1_%d" % k, total("feedback1_%d" % k, "+-", [pole2, pa1]))
+                delay("pole2_%d" % k, total("feedback2_%d" % k, "-", [pa2]))
+                delay("zero1_%d" % k, total("feedforward1_%d" % k, "++",
+                                             [gain("b1_%d" % k, b1, tnc, wsum), zero2]))
+                delay("zero2_%d" % k, gain("b2_%d" % k, b2, tnc, wsum))
+                acc = total("acc%d" % k, "++", [gain("b0_%d" % k, b0, tnc, wsum), zero1])
+                conv(yk, t_sec, acc)
             else:   # Direct form I: input and section-output histories
                 x1 = delay("x1_%d" % k, v)
                 x2 = delay("x2_%d" % k, x1)
@@ -1581,7 +2184,8 @@ def bq_rewrite(spec, info):
                                                     gain("b2_%d" % k, b2, tnc, x2), gain("a1_%d" % k, a1, tdc, y1),
                                                     gain("a2_%d" % k, a2, tdc, y2)])
                 conv(yk, t_sec, acc)
-                delay("y1_%d" % k, yk)
+                # the section value in the input type is fed back, not the cast output
+                delay("y1_%d" % k, acc)
                 delay("y2_%d" % k, y1)
             v = yk
         if final_g is not None:

@@ -18,8 +18,8 @@ Limited and a Compare To Constant; all added blocks are internal and never decis
   * Rate Transition: fast -> slow y = Hold(x, E(Po, 0)); slow -> fast: Integrity + Deterministic
     y = Hold(UnitDelay(Hold(x, E(Pi)), ic), E(Pi), ic); Integrity only y = Hold(UnitDelay(Hold(x, E(Po)), ic), E(Po), ic);
     Integrity off y = x.
-FIR / CIC multirate filters are not lowered yet (UNSUPPORTED for the optimiser; fxgraph simulates them).
-The lowered design is checked against engine/fxmultirate.py by the regression check."""
+FIR decimation / interpolation and CIC filters are lowered too (_lower_fir, _lower_cic).
+The lowered design matches engine/fxmultirate.py."""
 from fractions import Fraction
 
 import fxgraph_lib as G
@@ -169,13 +169,12 @@ def lower(spec, hw=None, in_types=None):
             pi = ps[src[0]]
             x = ("SRC", src[0])
             if p["RateOptions"] != "Allow multirate processing":
-                # offset 0: enabled at step 0, the initial condition is never output (graph 19 of
-                # ran with one beyond the type) -- the Hold starts at 0
+                # offset 0: enabled at step 0, the initial condition is never output -- the Hold starts at 0
                 y = hold(n + "_y", x, enable(K * pi, o * pi), "0" if o == 0 else ic)
             elif o == 0:
                 # the hold is enabled at step 0, so the initial condition is never output -- and Simulink does not
-                # check it; recordings (069197963, two cases): this lowering carried it into
-                # the Hold, whose overflow check refused what fxgraph answers (fxcodegen PORT_TYPE_INVALID)
+                # check it; carrying it into the Hold would let the Hold's overflow check refuse what fxgraph
+                # answers
                 y = hold(n + "_y", x, enable(ps[n], 0), "0")
             else:
                 lt = hold(n + "_latch", x, enable(ps[n], o * pi), ic)
@@ -209,9 +208,8 @@ def lower(spec, hw=None, in_types=None):
                                        "simulated by fxgraph but not lowered for fxopt / fxcodegen")
             x = ("SRC", src[0])
             if po >= pi:
-                # fast to slow: the Hold is enabled at step 0 -- with no input offset the initial condition is
-                # never output (Simulink runs one beyond the type), so it starts at 0
-                y = hold(n + "_y", x, enable(po, 0), "0" if not os_.get(src[0], 0) else ic)
+                # Latch on the output hit. A zero-offset input is available at the first hit.
+                y = hold(n + "_y", x, enable(po, os_[n]), "0" if not os_.get(src[0], 0) else ic)
             elif p["Integrity"] != "on":
                 y = x
             else:
@@ -252,6 +250,8 @@ def lower(spec, hw=None, in_types=None):
         out_lines.append({"src": resolve(ln["src"]), "dst": ln["dst"], "dport": ln["dport"]})
     for b in blocks:   # everything runs at the base step now
         blocks[b].pop("SampleTime", None)
+        if blocks[b].get("type") in ("CounterLimited", "CounterFreeRunning"):
+            blocks[b].pop("tsamp", None)   # a counter's sample time (its gate holds its period)
     carrier = {n: resolve(n) for n in d.names}
     lowered = {"blocks": blocks, "lines": out_lines}
     if port_types:

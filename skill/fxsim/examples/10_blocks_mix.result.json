@@ -1,7 +1,7 @@
 {
  "command": "cd <fxsim tree root> && python3 -I engine/fxgraph < <skill dir>/examples/10_blocks_mix.json",
  "exit_code": 0,
- "wall_s": 0.3,
+ "wall_s": 0.21,
  "note": "Example output captured from fxsim. Long lists are trimmed to their first items.",
  "stdout": {
   "status": "ok",
@@ -30,7 +30,7 @@
     "... 6 more"
    ],
    "blocks_with_ignored_parameters": [],
-   "parameters_quantized": 1,
+   "parameters_quantized": 4,
    "simulink_warnings": 0,
    "simulink_warnings_unchecked": 0,
    "diagnostics": {
@@ -105,7 +105,25 @@
    }
   },
   "parameter_quantization": {
-   "design.blocks.L.Table": {
+   "design.blocks.L.Table[1]": {
+    "written": "-0.96",
+    "type": "fixdt(1,16,14)",
+    "used": "-0.96002197265625",
+    "why": "rounded to the type's precision"
+   },
+   "design.blocks.L.Table[2]": {
+    "written": "-0.76",
+    "type": "fixdt(1,16,14)",
+    "used": "-0.760009765625",
+    "why": "rounded to the type's precision"
+   },
+   "design.blocks.L.Table[4]": {
+    "written": "0.76",
+    "type": "fixdt(1,16,14)",
+    "used": "0.760009765625",
+    "why": "rounded to the type's precision"
+   },
+   "design.blocks.L.Table[5]": {
     "written": "0.96",
     "type": "fixdt(1,16,14)",
     "used": "0.96002197265625",
@@ -114,7 +132,8 @@
   },
   "simulink_warnings": {
    "expected": [],
-   "unchecked": []
+   "unchecked": [],
+   "overflow_evaluated": true
   },
   "accumulator_types": {},
   "internal_types": {},
@@ -160,8 +179,8 @@
   },
   "hw_default": true,
   "timing_ms": {
-   "compile": 17.609,
-   "run": 17.853
+   "compile": 27.505,
+   "run": 7.912
   },
   "diagnostics": {
    "summary": {
@@ -304,6 +323,6 @@
     }
    }
   },
-  "input_sha256": "f1d840ea4df007077e5804766457c7f25bcbeff5ccb8502d231046fd47caa367"
+  "input_sha256": "690761dd3de7a809d89cb7b21e49f4fc84bf88464810018aa945809af89fe8be"
  }
 }

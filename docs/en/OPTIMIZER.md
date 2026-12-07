@@ -41,6 +41,7 @@ Ground rules and errors: [README.md](README.md). Design JSON: [GRAPH.md](GRAPH.m
 | `hw` | target hardware | host |
 | `time_budget_s` | budget for the optimisation itself (the error search comes on top) | 85 |
 | `time_limit_s` | a stop condition for the whole request (>= `time_budget_s`): checked between stages, it does not interrupt one (see below) | none |
+| `max_reoptimisations` | how many re-optimisations may follow error-search counterexamples, 0..4. A count, so where the loop stops does not depend on machine load (unlike `time_limit_s`); with 0 a counterexample found by the first search is reported as `ERROR_BOUND_VIOLATED` without an attempt to absorb it | 4 |
 | `reoptimisation` | after an error-search counterexample: `"cold"` re-runs the full search (at least as long as the first pass), `"warm"` starts from the previous plan, widened just enough. Warm is usually much faster on large designs, but on some designs it gives a costlier plan than cold, so it is not the default. `"auto"`: warm, then a cold one as well when the warm plan costs more than 2 % over the plan before the counterexample, keeping the cheaper; the last re-optimisation the loop allows is always cold | `"cold"` |
 | `modular` | `true`: integrator-comb chains (CIC built from Sums and delays, also with a Downsample between the integrators and the combs) are typed for exact wrap-around, see below; `false`: every signal is sized not to overflow | `true` |
 | `workers` | evaluation processes computing at once; `FXOPT_WORKERS=N` in the environment caps the default | available cores |
@@ -78,11 +79,11 @@ The first key after `status` is `summary`:
 | `solution.compiled_types` | the compiled type of every block in the plan |
 | `hwbits`, `hwbits_by_block`, `hwbits_breakdown` | the plan's cost (counting as fxgraph's `cost.hwbits`) |
 | `baseline` | `{"hwbits": ...}` of the design as given (`null` with a reason when it does not compile) |
-| `max_abs_diff`, `max_error_over_tolerance`, `outports` | the plan's error; evaluate it using `max_error_over_tolerance` (<= 1 passes) |
+| `max_abs_diff`, `max_error_over_tolerance`, `outports` | the plan's error on the judged input sets; use `summary.max_error_over_tolerance` and `guarantees.error.status` for the final plan |
 | `summary.max_error_over_tolerance` | the larger of the judged input sets' ratio and the error search's last round on the final plan; `summary.max_error_over_tolerance_from` says which (the top-level field covers the judged input sets only) |
 | `binding` | the constraint that binds: outport, input set, sample and error / tolerance. When the error search found an input over the tolerance, it points to that input: `source: "error_search"`, `outport: null` (the ratio is the worst over the outports, each normalised to its tolerance), the set-based one under `judged_sets_binding` |
 | `guarantees` | `contract` (what was assumed; `scaled_input_sets` lists the sets judged against tolerance x `tolerance_scale` / `stress_tolerance_scale` (above 1 relaxed, below 1 tightened)), `overflow`, `error`, each with `status` and `claim` |
-| `error_by_input_set` | every input set x outport: `max_abs_diff`, `at_sample`, the set's own `tolerance` (scale included), `tolerance_scale` and `error_over_tolerance` -- `binding` is the largest ratio here |
+| `error_by_input_set` | every input set x outport: `max_abs_diff`, `at_sample`, the set's own `tolerance` (scale included), `tolerance_scale` and `error_over_tolerance` -- when a search violation supersedes the set-based binding, the latter is in `binding.judged_sets_binding` |
 | `error_search` | the worst-case error search: method, rounds (each with `worst_error_over_tolerance` and `worst_input`, the worst input that round found in fxgraph's inputs form -- replayable even when it is within the tolerance), counterexamples added |
 | `warnings` | present only when there is something to say (below) |
 | `auto_caps` | word-length caps the optimiser added itself to stay inside what the engine supports |
@@ -100,9 +101,15 @@ The first key after `status` is `summary`:
   `block_wordlengths`) and proves again; `search` / the proof list what it widened.
 - `error.status`: `sampled` (within tolerance on every judged set; nothing claimed for other inputs), `exhaustive`
   (the error search tried every stored input value of the range on the final plan -- one input, a memoryless design
-  or one whose only state is input-independent counters -- so the bound holds for every input inside the range),
+  or one whose only state is input-independent counters -- so the bound holds for every input inside the range;
+  see below for which designs qualify),
   `violated` (an input inside the ranges exceeds the tolerance: `violation.counterexample_input`, in fxgraph's input
   form, replays it).
+
+For an exhaustive error result with a relaxed range tolerance, read each judged outport's absolute
+bound from `guarantees.error.range_tolerances` or `summary.range_tolerances`. For example, a requested
+tolerance of 0.25 and `stress_tolerance_scale` of 4 give a range bound of 1. The original input sets
+retain their own tolerances. `guarantees.error.range_tolerance_scale` records the range multiplier.
 
 **Warnings**: `ERROR_BOUND_VIOLATED` (do not deliver this plan), `ERROR_BOUND_SAMPLED`, `OVERFLOW_POSSIBLE`,
 `OVERFLOW_NOT_PROVEN`, `RANGE_MODE_FAILED` (the plan for the input envelope could not be made and the plan rests on the
@@ -176,11 +183,20 @@ recipe that settles it in one or two runs:
    the ranges. fxcert judges the error against the ideal (double-precision) design only; with `reference`
    `{"kind": "design"}` its error figures do not apply -- rely on fxopt's own per-set re-check, which uses the
    reference design. Stop when fxcert reports overflow `bounded` (with fxopt's intended wraps listed in
-  `wraps_intended_in`) and every set within tolerance; if a set fails, add it to
+   `wraps_intended_in`) and every set within tolerance; if a set fails, add it to
    `input_sets` and run fxopt once more.
 
 A one-input memoryless design (or one whose only state is input-independent counters) is searched exhaustively:
-`error: "exhaustive"` is a bound for every input inside the range.
+`error: "exhaustive"` is a bound for every input inside the range. Exhaustive means every combination of state and
+input value was tried. A design qualifies only when the C core runs it as a whole at a single rate and the compiled
+plan has no state, or its only state is Counter Limited / Free-Running blocks. Each input value is then held for the
+counters' whole period in base steps. Any other block that keeps a value between steps makes the result `sampled`
+(or `violated` if the search finds a counterexample). That includes Unit Delay and Delay in every variant, Tapped
+Delay, Detect Rise / Fall / Change, integrators and filters. A multirate design is also `sampled`, so a counter
+at its own `tsamp` is never searched exhaustively.
+
+A counter's sample time parameter is `tsamp`. `SampleTime` on a Counter Limited or Free-Running block is refused with
+`BAD_PARAM`, because Simulink does not accept it.
 
 ### Run time, progress and parallel runs
 
@@ -304,7 +320,7 @@ design (connect its input and output).
 | `spacing` | breakpoint layouts to try: `"explicit"` (any values), `"even"` (first point and spacing), `"pow2"` (even with a power-of-2 spacing: the index is a bit slice, no divider) | all three |
 | `wordlengths` | word lengths for the breakpoints and the table | 8 .. 16 |
 | `rounding` | the block's rounding method | `"Floor"` |
-| `time_budget_s` | stop trying further word-length pairs after this | 60 |
+| `time_budget_s` | positive wall-clock budget in seconds, including reference evaluation and candidate verification | 60 |
 
 How it works and what is guaranteed:
 - every candidate is simulated bit-exactly (the same Lookup1D as fxgraph) on **every** stored input value of the
@@ -316,15 +332,15 @@ How it works and what is guaranteed:
   interpolation error of a convex or concave function;
 - the block saturates its output (an interpolated value just past the output range does not wrap); it interpolates
   in an intermediate type with at least the output's precision (not stored, so free in memory), signed for a falling
-  table (the unsigned case is not recorded); a near miss is refined by centring the bit-exact error per segment;
+  table (the unsigned case is not verified); a near miss is refined by centring the bit-exact error per segment;
 - `memory_bits`: explicit spacing counts points x (breakpoint word + table word), even and power-of-2 spacing points
-  x table word + 2 x breakpoint word (the first point and the spacing), as Fixed-Point Designer does;
+  x table word + 2 x breakpoint word (the first point and the spacing);
 - a `reference` the engine cannot simulate (an unsupported block setting) is refused with REFERENCE_UNSUPPORTED and
   the engine's reason;
 - table values are clipped into the table type before the block is emitted (a centred value just past the type's
   range would stop a default Simulink model with a parameter overflow error; the stored values are the same);
 - breakpoint types whose fraction length is 11 or more bits below the input's are not used: the engine refuses
-  linear interpolation there (Simulink's fraction for such inputs is not recorded and differs by 1 LSB);
+  linear interpolation there (Simulink's fraction for such inputs is not verified and can differ by 1 LSB);
 - the table is designed for the x86-64 host (there is no `hw` field: inherited lookup types differ on ASIC / FPGA
   targets, so check it with fxgraph on the target's `hw` before using it there). On ASIC / FPGA the block's input may
   be at most 7 fraction bits finer than its breakpoints (fxgraph refuses a larger gap there): fxapprox does
@@ -332,11 +348,12 @@ How it works and what is guaranteed:
   types you allow, or convert the input (Data Type Conversion) to fewer fraction bits before the table;
 - no table within the tolerance: `NO_SOLUTION` with the number of candidates checked, how many blocks the engine
   refused and why, and which word-length pairs were not tried and why; widen `wordlengths` or loosen the tolerance.
-  The message says which case it is: "among the N candidates checked" when every word-length pair was searched,
-  "before the time budget ran out" when the search stopped early (not a proof; raise `time_budget_s`). A
+  At the deadline, a completed feasible table is returned with `search.budget_exhausted` set to true.
+  If the budget expires before any feasible table is verified, the result is `TIMEOUT`. A
   quantisation step at or above the tolerance does not by itself rule a table out: values the types hold exactly
-  give error 0, and every candidate is checked bit-exactly.
+  give error 0, and every candidate is checked bit-exactly. The breakpoint placement then has no error margin left,
+  so it can miss a feasible table: treat a failed search in that case as inconclusive.
 
-For a function approximation, try `{"function":"tanh","input":{"type":{"s":1,"wl":16,"fl":12},"min":-4,"max":3.999755859375},"output":{"type":{"s":1,"wl":16,"fl":14}},"error":{"max_abs":0.0009765625}}`. Inspect the returned breakpoint and table widths, the total `memory_bits` and the maximum error over the specified inputs.
+For a function approximation, try `{"function":"tanh","input":{"type":{"s":1,"wl":16,"fl":12},"min":-4,"max":3.999755859375},"output":{"type":{"s":1,"wl":16,"fl":14}},"error":{"max_abs":0.0009765625},"time_budget_s":600}`. This search needs more than the default 60 s: the complete search took a few minutes in our tests and returned an explicit-spacing table of 34 points in 714 bits with a maximum error of about 0.000936. The budget is an upper limit; the result arrives when the search ends. Inspect the returned breakpoint and table widths, the total `memory_bits` and the maximum error over the specified inputs.
 
 For table compression, supply the existing Lookup1D block as `reference` and set the input type and error tolerance. The error is measured against the value of that block at each stored input.

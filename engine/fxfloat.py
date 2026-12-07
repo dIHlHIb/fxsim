@@ -8,9 +8,36 @@ SINGLE = "single"
 FLOAT_TYPES = (DOUBLE, SINGLE)
 
 
+def _nan_word(x):
+    return int.from_bytes(struct.pack(">d", x), "big")
+
+
+def _double_word(word):
+    return struct.unpack(">d", word.to_bytes(8, "big"))[0]
+
+
+def quiet_nan(x):
+    """Set the quiet bit without changing sign or payload."""
+    return _double_word(_nan_word(x) | (1 << 51))
+
+
+def from_hex(text, t):
+    raw = bytes.fromhex(text)
+    if t == SINGLE and len(raw) == 4:
+        word = int.from_bytes(raw, "big")
+        if (word & 0x7fffffff) > 0x7f800000:
+            # Transport the single word in a double without executing a hardware cast:
+            # a cast may quiet a signaling NaN, even when the block only selects a wire.
+            return _double_word(((word >> 31) << 63) | (0x7ff << 52) | ((word & 0x7fffff) << 29))
+    return struct.unpack(">f" if t == SINGLE else ">d", raw)[0]
+
+
 def to_single(x):
     """x rounded to IEEE binary32 (round to nearest, ties to even), returned as a Python float."""
-    if math.isnan(x) or math.isinf(x):
+    if math.isnan(x):
+        # A real precision conversion quiets NaNs and drops the low 29 payload bits.
+        return _double_word((_nan_word(x) | (1 << 51)) & ~((1 << 29) - 1))
+    if math.isinf(x):
         return x
     try:
         return struct.unpack("<f", struct.pack("<f", x))[0]
@@ -19,11 +46,12 @@ def to_single(x):
 
 
 def bits(x, t):
-    """IEEE bit pattern of x in type t as hex ('double': 16 digits, 'single': 8) -- results are compared on these. A NaN
-    keeps its sign and payload (x86-64 semantics: an invalid operation gives the negative default NaN, a NaN operand
-    propagates)."""
+    """Serialize an already-typed value, preserving zero sign and NaN sign, quiet bit and payload."""
     if t == DOUBLE:
         return "%016x" % struct.unpack("<Q", struct.pack("<d", x))[0]
+    if math.isnan(x):
+        word = _nan_word(x)
+        return "%08x" % (((word >> 63) << 31) | 0x7f800000 | ((word >> 29) & 0x7fffff))
     return "%08x" % struct.unpack("<I", struct.pack("<f", to_single(x)))[0]
 
 
@@ -62,7 +90,7 @@ ROUNDINGS = ("Floor", "Ceiling", "Zero", "Nearest", "Convergent", "Round", "Simp
 
 def _round(q, rnd):
     """q (a Fraction) rounded to an integer by the Simulink rounding mode rnd (Simplest: not defined here -- its
-    meaning depends on the block, so it is refused by the caller until recorded)."""
+    meaning depends on the block, so it is refused by the caller until supported)."""
     fl = q.numerator // q.denominator
     if q == fl:
         return fl
@@ -90,9 +118,9 @@ def _round(q, rnd):
 def float_to_fixed(x, s, w, f, rnd, saturate):
     """A float x into the fixed-point type (s, w, f): the exact value of x rounded to the 2^-f grid by rnd, then
     saturated (saturate) or wrapped into w bits. Returns the stored integer. NaN / Inf raise ValueError: what Simulink
-    gives for them is decided by the recordings, not here."""
+    gives for them is decided elsewhere, not here."""
     if math.isnan(x) or math.isinf(x):
-        raise ValueError("a non-finite value (%r) into a fixed-point type: not recorded" % x)
+        raise ValueError("a non-finite value (%r) into a fixed-point type: not supported yet" % x)
     q = Fraction(x) * (Fraction(2) ** f) if f >= 0 else Fraction(x) / (Fraction(2) ** -f)
     n = _round(q, rnd)
     lo, hi = (-(1 << (w - 1)), (1 << (w - 1)) - 1) if s else (0, (1 << w) - 1)
@@ -105,15 +133,17 @@ def float_to_fixed(x, s, w, f, rnd, saturate):
 
 
 POS_NAN = struct.unpack("<d", struct.pack("<Q", 0x7FF8000000000000))[0]
+# The host CPU's default NaN (x86-64: sign set; arm64: sign clear), as Simulink gives for an invalid operation on
+# the machine it runs on. Computed by the host's own arithmetic.
+HOST_NAN = math.inf - math.inf
 
 
 def nan_in(*xs):
-    """recordings: NaN follows x86-64 -- a NaN operand propagates with its own sign (the first NaN
-    operand), an invalid operation on non-NaN operands (Inf - Inf, 0 * Inf, 0 / 0) gives the negative default NaN.
-    Returns the first NaN operand, else None."""
+    """The first NaN operand (quieted, with its own sign), else None: a NaN operand propagates as on x86-64. The
+    default NaN of an invalid operation on non-NaN operands is handled by the operations themselves."""
     for x in xs:
         if math.isnan(x):
-            return x
+            return quiet_nan(x)
     return None
 
 
@@ -153,7 +183,7 @@ def div(a, b, t):
     if n is not None:
         r = n
     elif b == 0:
-        r = -POS_NAN if a == 0 else math.copysign(math.inf, a) * math.copysign(1.0, b)
+        r = HOST_NAN if a == 0 else math.copysign(math.inf, a) * math.copysign(1.0, b)
     else:
         r = a / b
     return to_single(r) if t == SINGLE else r

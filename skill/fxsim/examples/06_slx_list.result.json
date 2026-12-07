@@ -1,30 +1,30 @@
 {
  "command": "cd <fxsim tree root> && python3 -I engine/fxslx < <skill dir>/examples/06_slx_list.json",
  "exit_code": 0,
- "wall_s": 0.461,
- "note": "Observed after generating the FIR model with example 05 in this release.",
+ "wall_s": 0.17,
+ "note": "Example output captured from fxsim. Long lists are trimmed to their first items.",
  "stdout": {
   "status": "ok",
-  "file_sha256": "ef614c91189972e91dac30fa6365f7f835b56ad0820ffcda681d4f52f245e336",
+  "file_sha256": "840ea7775c6560106ba6b09038eb2b1bde12574ae0511743378fa7863f1358fb",
   "top_level": [
+   {
+    "name": "x",
+    "type": "Inport",
+    "params": {
+     "Interpolate": "off",
+     "OutDataTypeStr": "fixdt(1,16,14)",
+     "PortDimensions": "1",
+     "SampleTime": "1"
+    }
+   },
    {
     "name": "DUT",
     "type": "SubSystem",
     "inputs": {
      "1": {
-      "block": "src_x",
+      "block": "x",
       "port": 1
      }
-    }
-   },
-   {
-    "name": "src_x",
-    "type": "FromWorkspace",
-    "params": {
-     "Interpolate": "off",
-     "OutputAfterFinalValue": "Holding final value",
-     "SampleTime": "1",
-     "VariableName": "fir8_opt_in1"
     }
    },
    {

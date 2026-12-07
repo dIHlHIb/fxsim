@@ -110,7 +110,7 @@ def plan_candidate(req, xt):
     blocks = req.get("blocks")
     if not isinstance(blocks, dict):
         raise FxError("MISSING_FIELD", "blocks", "blocks object is required")
-    try:   # the shared hardware rule (the host word sizes were used whatever hw said)
+    try:   # the shared hardware rule
         words = G.hw_words(req.get("hw"))
     except G.GraphError as e:
         raise FxError(e.code, e.where, e.message)
@@ -148,9 +148,8 @@ def plan_candidate(req, xt):
             _FAST[0] = _FAST[0] and wi + pt[1] <= FAST_BITS and pt[1] <= FAST_BITS
             if wi + pt[1] > MAX_BITS:
                 raise FxError("UNSUPPORTED_WIDTH", where, "product word length exceeds the 126-bit engine limit")
-            # recordings (recordings fxchain, 14 of 14): a gain outside its parameter
-            # type stops Simulink (fxpParameterOverflow, default diagnostics); fxchain had saturated it while fxgraph
-            # refused the same graph -- the one rule now (hw.ParameterOverflowMsg 'warning' / 'none' saturates)
+            # a gain outside its parameter type stops Simulink (fxpParameterOverflow, default diagnostics); the same
+            # rule as fxgraph (hw.ParameterOverflowMsg 'warning' / 'none' saturates)
             try:
                 G._param_overflow(g, tuple(pt), where + ".Gain", "Gain %s: Gain" % name, mode=str(
                     (req.get("hw") or {}).get("ParameterOverflowMsg", G.PARAM_OVERFLOW_DEFAULT)).strip())
@@ -176,7 +175,7 @@ def plan_candidate(req, xt):
         for key in ("OutDataTypeStr", "AccumDataTypeStr"):
             if key not in p:
                 raise FxError("MISSING_FIELD", where + "." + key, "parameter missing")
-        # the graph engine's port-count reading (isdigit() took '٣' as a count)
+        # the graph engine's port-count reading
         signs = G.fxnum.port_count(p.get("Inputs", "+" * nt), "+-|")
         if isinstance(signs, G.fxnum.NumError):
             raise FxError(signs.code, where + ".Inputs", signs.message)
@@ -280,7 +279,7 @@ def run_batch(lines):
                 raise FxError("BAD_JSON", "stdin", "invalid JSON: %s" % e)
             if not isinstance(req, dict):
                 raise FxError("BAD_JSON", "stdin", "request must be a JSON object")
-            try:   # the shared request-field rule (unknown fields were ignored)
+            try:   # the shared request-field rule (unknown fields are refused)
                 G.check_request_fields(req, ("design", "blocks", "x", "outputs", "reference", "hw"))
             except G.GraphError as e:
                 raise FxError(e.code, e.where, e.message)

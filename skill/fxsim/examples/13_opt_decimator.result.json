@@ -1,8 +1,8 @@
 {
  "command": "cd <fxsim tree root> && python3 -I engine/fxopt < <skill dir>/examples/13_opt_decimator.json",
  "exit_code": 0,
- "wall_s": 40.4,
- "note": "Example output captured from fxsim. Long lists are trimmed to their first items. The hardware accuracy field uses the current estimate notice.",
+ "wall_s": 11.04,
+ "note": "Example output captured from fxsim. Long lists are trimmed to their first items.",
  "stdout": {
   "status": "ok",
   "summary": {
@@ -230,7 +230,8 @@
   "solution": {
    "blocks": {
     "x": {
-     "type": "Inport"
+     "type": "Inport",
+     "SampleTime": "1"
     },
     "F": {
      "type": "DiscreteFir",
@@ -263,7 +264,7 @@
    "multirate": {
     "lowered_to_base_step": "1",
     "internal_blocks": 3,
-    "note": "error judged at every base step on held signals; hwbits count the model's own blocks (a Downsample / Upsample / Rate Transition as its output register), not the lowering's phase counters and enables, as the public cost counter does"
+    "note": "error judged at every base step on held signals; hwbits count the model's own blocks (a Downsample / Upsample / Rate Transition as its output register), not the lowering's phase counters and enables, as fxsim's cost counter does"
    }
   },
   "search": {
@@ -283,27 +284,27 @@
    "warm_start": null
   },
   "deterministic": true,
-  "input_sha256": "06ab196d971fbae67af8d71c63d584d2712e9f4cc1d114db69024f9b2aed9d88",
+  "input_sha256": "f2e41a86c3097b980bc2c78d65afb3409f3ba7b90abed90ab019c3533cc6e138",
   "run": {
    "timing_s": {
-    "setup_s": 0.192,
-    "range_proof_s": 0.163,
-    "verify_s": 5.477,
-    "uniform": 2.568,
-    "refine": 0.731,
-    "total_s": 11.379,
-    "total_wall_s": 39.415
+    "setup_s": 0.063,
+    "range_proof_s": 0.025,
+    "verify_s": 0.584,
+    "uniform": 1.156,
+    "refine": 0.177,
+    "total_s": 2.545,
+    "total_wall_s": 8.633
    },
    "workers": 2,
    "processes": 17,
    "busy_at_once": 2,
-   "core_cpu_s": 3.596,
-   "run_dir": "runs/fxopt/06ab196d971fbae6/20261123T211429Z-06ab196d971fbae6-63090-dd0047a1",
-   "attempt_id": "20261123T211429Z-06ab196d971fbae6-63090-dd0047a1",
-   "last_pass_run_dir": "runs/fxopt/06ab196d971fbae6/20261123T211457Z-06ab196d971fbae6-63090-d4653874",
+   "core_cpu_s": 2.259,
+   "run_dir": "runs/<run dir>",
+   "attempt_id": "<attempt id>",
+   "last_pass_run_dir": "runs/<run dir>",
    "passes": [
-    "runs/fxopt/06ab196d971fbae6/20261123T211444Z-06ab196d971fbae6-63090-3d417720",
-    "runs/fxopt/06ab196d971fbae6/20261123T211457Z-06ab196d971fbae6-63090-d4653874"
+    "runs/<run dir>",
+    "runs/<run dir>"
    ]
   },
   "error_search": {
@@ -375,35 +376,35 @@
   },
   "time": {
    "time_budget_s": 10,
-   "elapsed_s": 40.1,
-   "over_budget_s": 30.1,
+   "elapsed_s": 10.9,
+   "over_budget_s": 0.9,
    "rule": "time_budget_s bounds the optimisation passes: each re-optimisation gets the rest of the budget but at least as long as the first pass took; the error search rounds are a fixed amount of work (same result on any machine), not cut by the budget, timed here (error_search_s); time_limit_s, when given, caps the request: no error-search round or re-optimisation is started that would end after it (estimated from the previous round), and the stop is reported in error_search.rounds",
    "passes": [
     {
      "pass": "optimisation",
-     "seconds": 9.5,
+     "seconds": 2.4,
      "budget_exhausted": false
     },
     {
      "pass": "error search 1",
-     "seconds": 3.5
+     "seconds": 1.2
     },
     {
      "pass": "re-optimisation 1",
-     "seconds": 9.3,
-     "budget_s": 9.5,
-     "given_minimum": true,
+     "seconds": 2.3,
+     "budget_s": 6.4,
+     "given_minimum": false,
      "budget_exhausted": false,
      "warm_start": null
     },
     {
      "pass": "error search 2",
-     "seconds": 3.0
+     "seconds": 1.1
     },
     "... 2 more"
    ],
    "any_pass_budget_exhausted": false,
-   "error_search_s": 9.9
+   "error_search_s": 3.6
   },
   "ranges": {
    "source": "envelope of the given inputs",

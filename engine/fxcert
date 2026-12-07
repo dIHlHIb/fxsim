@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-"""fxcert: certify a given fixed-point design (no optimisation) -- recordings.
+"""fxcert: certify a given fixed-point design (no optimisation).
 
 stdin: one JSON request
   {"design": {blocks, lines}, "hw": {...}?,
@@ -46,6 +46,33 @@ def SIM(d, seq, n, rec):  # bit-exact simulation (separate name so tests can inj
     return d.run(seq, n, rec)
 
 
+_SIM, _RUN, _RUN_DIAGNOSTICS = SIM, G.Design.run, G.Design.run_diagnostics
+
+
+def sim_with_diagnostics(d, seq, n, rec):
+    """(SIM's words, the per-block diagnostics records) of one input set inside input_ranges.
+    On a design without HDL assertions, valid guards or enabled-subsystem kernels, Design.run is the plain Python step
+    loop that run_diagnostics also runs (same kernels, same order; its overflow / division hooks return the values of
+    the functions they wrap), so one diagnostics pass returns SIM's words as well: the set is simulated once, not
+    twice. Where that does not hold -- such a design, or SIM, Design.run or Design.run_diagnostics replaced (fault
+    injection) -- SIM runs and then the diagnostics, as before. If the single pass fails for any reason, nothing of it
+    is used: the two original steps run exactly as before -- SIM, then the diagnostics with no outport supported, whose
+    failure leaves the records {} (a failure SIM shares still stops the certificate, from SIM)."""
+    info = getattr(d, "hdl_info", None) or {}
+    if SIM is _SIM and G.Design.run is _RUN and G.Design.run_diagnostics is _RUN_DIAGNOSTICS and \
+            not (info.get("es_kernels") or info.get("assertions") or info.get("valid_guards")):
+        try:
+            return d.run_diagnostics(seq, n, rec)
+        except Exception:   # noqa: BLE001 -- the two original steps below decide
+            pass
+    got = SIM(d, seq, n, rec)
+    try:
+        _l, diag_ = d.run_diagnostics(seq, n, [])
+    except Exception:   # noqa: BLE001 -- a diagnostics failure must not hide the error result
+        diag_ = {}
+    return got, diag_
+
+
 def REF(d, seq, n, rec):  # ideal double reference
     return d.run_double(seq, n, rec)
 
@@ -84,7 +111,7 @@ def check_error(req, d, types, ints):
     sets = req.get("input_sets")
     err0 = req.get("error")
     if isinstance(err0, dict):
-        # error.outports [1] was not checked when no input sets were given
+        # error.outports is checked even when no input sets are given
         L.check_fields(err0, ("max_abs", "outports"), "error")
         if err0.get("outports") is not None and not isinstance(err0.get("outports"), dict):
             raise L.OptError("BAD_PARAM", "error.outports", "object {Outport: tolerance} required")
@@ -101,17 +128,17 @@ def check_error(req, d, types, ints):
     tols = {}
     per = err.get("outports")
     if per is not None and not isinstance(per, dict):
-        # a list of names was ignored and every outport judged against max_abs
+        # a list of names is refused (it would leave every outport judged against max_abs)
         raise L.OptError("BAD_PARAM", "error.outports", "object {Outport: tolerance} required")
     not_judged, unlisted = [], []
     for o in d.outports:
         v = per.get(o) if isinstance(per, dict) and o in per else err.get("max_abs")
         if v is None and isinstance(per, dict):
-            unlisted.append(o)   # recordings -B: not listed and no max_abs -- not judged, and said so
+            unlisted.append(o)   # not listed and no max_abs -- not judged, and said so
             continue
         if d.otype[o] == G.BOOL and not (isinstance(per, dict) and o in per):
-            # max_abs covers the numeric outports; a boolean one has no error metric and is left out (it used
-            # to refuse the whole request) -- named in the result
+            # max_abs covers the numeric outports; a boolean one has no error metric and is left out
+            # -- named in the result
             not_judged.append(o)
             continue
         if not isinstance(v, (int, float)) or isinstance(v, bool) or not math.isfinite(v) or v <= 0:
@@ -145,7 +172,6 @@ def check_error(req, d, types, ints):
             spec = dict(ins.get(x)) if isinstance(ins.get(x), dict) else ins.get(x)
             if isinstance(spec, dict) and not any(k in spec for k in ("type", "s", "wl", "fl")):
                 # the type may be left out (it is input_ranges'); fxgraph's form {s, wl, fl, ints} is taken as it is
-                # (the type was added beside s / wl / fl and the set refused as giving it twice)
                 spec["type"] = {"s": types[x][0], "wl": types[x][1], "fl": types[x][2]}
             t, xs = _ints_from_spec(x, spec, where)
             if t != types[x]:
@@ -155,20 +181,30 @@ def check_error(req, d, types, ints):
             n = len(xs)
             seq[x] = xs
         outside = [x for x in d.inports if min(seq[x]) < ints[x][0] or max(seq[x]) > ints[x][1]]
-        got = SIM(d, seq, n, list(tols))
-        if not outside:
+        if outside:
+            got = SIM(d, seq, n, list(tols))
+        else:
             # the overflows this set produces (inside input_ranges: a witness against "unknown");
-            # fxopt reports them since recordings, fxcert did not
-            try:
-                _l, diag_ = d.run_diagnostics(seq, n, [])
-            except Exception:   # noqa: BLE001 -- a diagnostics failure must not hide the error result
-                diag_ = {}
+            # (fxopt reports them too)
+            got, diag_ = sim_with_diagnostics(d, seq, n, list(tols))
             for blk, ev in sorted(diag_.items()):
                 for kind in ("wrap", "saturation"):
                     if ev.get(kind + "s"):
                         OBSERVED.append({"input_set": k, "block": blk, "kind": kind, "count": ev[kind + "s"],
                                          "first_step": ev.get("first_%s_step" % kind)})
-        ref = REF(d, {x: [math.ldexp(v, -types[x][2]) for v in seq[x]] for x in d.inports}, n, list(tols))
+        try:
+            ref = REF(d, {x: [math.ldexp(v, -types[x][2]) for v in seq[x]] for x in d.inports}, n, list(tols))
+        except OverflowError:
+            pshift = sorted(b for b, bp in req["design"]["blocks"].items()
+                            if isinstance(bp, dict) and bp.get("type") == "ShiftArithmetic"
+                            and str(bp.get("BitShiftNumberSource", "Dialog")) == "Input port")
+            if pshift:
+                raise L.OptError("UNSUPPORTED", "design.blocks." + pshift[0], "fxcert cannot certify a shift whose "
+                                 "count comes from an input port (ShiftArithmetic %s): on %s the ideal double "
+                                 "reference of the shifted value is out of the double range, so no error can be "
+                                 "judged" % (", ".join(pshift), where))
+            raise L.OptError("UNSUPPORTED", where, "the ideal double reference is out of the double range on this "
+                             "input set; no error can be judged")
         ports = {}
         for o, tl in tols.items():
             tl = tl * scale   # this set's tolerance_scale
@@ -185,8 +221,8 @@ def check_error(req, d, types, ints):
             if bad is not None:
                 raise L.OptError("REFERENCE_NOT_FINITE", where + "." + o, "the ideal reference of outport %s is %r "
                                  "at sample %d (division by zero?); no error can be judged" % (o, ref[o][bad], bad))
-            # recordings -C: an output with more than 53 significant bits is compared exactly (as fxopt's re-check
-            # and the error search do after recordings); through double, 2^60 + 1 read as 2^60
+            # an output with more than 53 significant bits is compared exactly (as fxopt's re-check
+            # and the error search do); through double, 2^60 + 1 would read as 2^60
             diffs = [abs(math.ldexp(a, -fl) - b) if -(1 << 53) < a < (1 << 53) else
                      float(abs(Fraction(a) / (Fraction(2) ** fl) - Fraction(b))) for a, b in zip(got[o], ref[o])]
             md = max(diffs)
@@ -223,7 +259,7 @@ def run(req):
     import fxvector
     fxvector.refuse_vectors(req.get("design"), "fxcert")
     d = G.Design(req.get("design"), req.get("hw"))
-    if d.multirate:   # the error check simulates single-rate (a multirate design crashed with INTERNAL)
+    if d.multirate:   # the error check simulates single-rate
         raise L.OptError("UNSUPPORTED", "design", "fxcert does not certify multirate designs yet")
     if not d.inports:
         raise L.OptError("UNSUPPORTED", "design", "design needs at least one Inport")
@@ -276,7 +312,7 @@ def modular_regions(req, init):
     """The design's wrap-around regions (engine/fxmodular.py: + / - Sums and delays with a feedback loop, every
     input a fixed-point Inport, finite impulse response out), each with "proven": every Sum has the same ib integer
     bits and every leaving value, widened by the rounding error bound, fits ib bits.
-    None with modular false or initial_state any (the proof assumes the chain starts at rest, recordings)."""
+    None with modular false or initial_state any (the proof assumes the chain starts at rest)."""
     if req.get("modular", True) is False or init == "any":
         return []
     import fxmodular as M
@@ -286,7 +322,7 @@ def modular_regions(req, init):
         ibs = [t[1] - t[2] for m in r["sums"] for k in ("OutDataTypeStr", "AccumDataTypeStr")
                for t in [M._fixdt((blocks.get(m) or {}).get(k))] if t is not None]
         # every Sum of the region (outputs and accumulators) must have the same integer bits -- a
-        # wider exit Sum does not undo a narrower Sum's wrap (recordings call 09 with comb C widened: y 1024 became -3072)
+        # wider exit Sum does not undo a narrower Sum's wrap 
         ib = ibs[0] if len(ibs) == 2 * len(r["sums"]) and len(set(ibs)) == 1 else None
         ok, eb = M.fits(r, blocks, ib) if ib is not None else (False, None)
         e = {"blocks": r["blocks"], "integer_bits": ib, "inputs": r["inputs"], "proven": bool(ok)}
@@ -326,8 +362,8 @@ def _summary(proof, err):
 
 
 def _mem_limit():
-    """Per-run memory limit (without one a large request was killed by the kernel with no
-    structured answer). FX_MEM_BYTES, default 4 GiB; exceeding it is reported as OOM."""
+    """Per-run memory limit, so that a large request gets a structured answer instead of being killed by the
+    kernel. FX_MEM_BYTES, default 4 GiB; exceeding it is reported as OOM."""
     try:
         import resource
         lim = int(os.environ.get("FX_MEM_BYTES", str(4 << 30)))

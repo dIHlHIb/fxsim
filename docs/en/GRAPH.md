@@ -1,12 +1,12 @@
 # fxgraph simulation within recorded configuration domains
 
 `python3 -I engine/fxgraph < request.json` simulates a block diagram step by step. Bit-exact comparisons apply within the supported, recorded domains. The engine refuses configurations outside its supported ranges. A range can include combinations that were not individually tested.
-Each result reports outputs, compiled types, overflow events and hardware cost. Supply one JSON request (which can span several lines) or a JSONL batch with one request and one result per line. [Ground rules and errors](README.md)
+Simulation returns outputs and compiled types. Request diagnostics and cost on paths that support them. Supply one JSON request (which can span several lines) or a JSONL batch with one request and one result per line. [Ground rules and errors](README.md)
 
 ## Request
 
 ```json
-{"design": {"blocks": {"x": {"type": "Inport"},
+{"design": {"blocks": {"x": {"type": "Inport","SampleTime":"1"},
                        "S": {"type": "Sum", "Inputs": "++", "OutDataTypeStr": "fixdt(1,20,16)"},
                        "D": {"type": "UnitDelay", "InitialCondition": "0"},
                        "A": {"type": "Gain", "Gain": "0.75", "ParamDataTypeStr": "fixdt(1,16,14)",
@@ -28,8 +28,8 @@ Each result reports outputs, compiled types, overflow events and hardware cost. 
 | `diagnostics` | per-block overflow / saturation / division-by-zero counts | `false` |
 | `cost` | hardware cost of the design as given | `false` |
 | `detail` | `"summary"`: answer with the summary only and write the full result to a file | `"full"` |
-| `engine` | `"auto"` (C core when possible), `"c"`, `"python"`; results are identical. Some shapes run on the Python path only (`"c"` is refused with `UNSUPPORTED_WIDTH`): see "Python path only" below | `"auto"` |
-| `stop_time` | multirate designs only: simulate up to this time (a decimal or rational string) | |
+| `engine` | `"auto"` (C core when possible), `"c"`, `"python"`; results are identical. See "Python path only" below for registered explicit-C refusal codes and boundary controls | `"auto"` |
+| `stop_time` | simulate up to this time on multirate designs or supported single-rate floating-point designs with zero-phase inputs (a decimal or rational string) | |
 | `catalogue` | `true` alone: return the block catalogue instead of simulating | |
 
 ### Blocks and lines
@@ -37,7 +37,7 @@ Each result reports outputs, compiled types, overflow events and hardware cost. 
 - Block names are the keys of `blocks`. `type` is the Simulink block type; parameters use the Simulink dialog names
   and Simulink-style string values (`"0.75"`, `"[0.25 0.5 0.25]"`, `"fixdt(1,20,16)"`). Numeric parameters may also be
   plain arithmetic on numeric literals (`"2^-8"`, `"1/3"`, `"[1 2 3]*0.5"`, and list elements such as
-  `"[1/3 0.1; -0.7 2/3]"`), evaluated in double precision as MATLAB does; workspace variables, functions and constants such as `pi` are refused. The full list of types,
+  `"[1/3 0.1; -0.7 2/3]"`), evaluated in double precision as MATLAB does; workspace variables, functions and constants such as `pi` are refused. The block registry with its
   parameters and defaults is [BLOCKS.md](BLOCKS.md), also returned by `{"catalogue": true}`.
 - A line is `{"src", "dst", "sport", "dport"}`; ports count from 1 and default to 1. An input port driven twice is
   `BAD_CONNECTION`; an undriven input port is refused (`UNSUPPORTED`: Simulink grounds it to 0 and runs, which is not
@@ -77,10 +77,12 @@ Each result reports outputs, compiled types, overflow events and hardware cost. 
   rejected as in Simulink; with only an explicit Data Type Conversion before an untyped Outport the Sum takes its
   external input's type. With the internal rule the loop starts from the typed Outport's type T: answered with T where
   the Sum's internal rule on its external input and T gives T again, rejected as in Simulink otherwise. Answered for
-  the recorded settings only: external input signed 8, 12 or 16 bits with fraction 2, 4 or 8, or `fixdt(0,16,8)`;
-  `Inputs` `++` or `+-`; `RndMeth` Floor; a 32-bit host or ASIC/FPGA; Outport types signed 7 to 17, 24 or 32 bits
-  with fraction 2, 4, 8, 13 or 16 (internal rule: 8, 12, 16, 24 or 32 bits, fraction 2, 4, 8 or 16), or
-  `fixdt(0,16,8)`; other settings are refused.
+  the following ranges, with additional recorded tuples: with back propagation, an external input signed 8 to 16 bits (32-bit host: 8 to 24
+  bits) with fraction 0 to 14, or unsigned 16 bits with fraction 0 to 8, and Outport types signed 7 to 32 bits with
+  fraction 0 to 16, `int32` or `fixdt(0,16,8)`; with the internal rule, an external input signed 8, 12 or 16 bits
+  with fraction 2, 4 or 8, or `fixdt(0,16,8)`, and Outport types signed 8, 12, 16, 24 or 32 bits with fraction 2, 4,
+  8 or 16, or `fixdt(0,16,8)`; `Inputs` `++` or `+-`; `RndMeth` Floor; a 32-bit host or ASIC/FPGA. Back propagation also supports Nearest or Zero for the recorded host `++` loop with two identical typed exits and no other branch: signed input/exit (word,fraction) pairs (16,8)/(16,4) or (16,14)/(32,10). Other configurations outside the recorded domains
+  are refused, and the refusal names the field and the recorded range.
 - A Constant of type `boolean` is true for any non-zero value (`true` / `false` may be written); a Data Type
   Conversion to `boolean` gives (input != 0), whatever its rounding and overflow settings.
 - A Delay with an enable port and / or an external reset (`ShowEnablePort` `on`: port 2 the enable; `ExternalReset`
@@ -100,15 +102,15 @@ Each result reports outputs, compiled types, overflow events and hardware cost. 
   input's width or `-1`. Left out, a Selector takes the library values `Indices` `[1 3]` and `InputPortWidth` 3
   (listed in `assumed_defaults`); `IndexParamArray` is not taken -- give `Indices`. `IndexMode` `Zero-based` counts the indices from 0.
 - Discrete-Time Integrator methods: Integration or Accumulation, Forward Euler, Backward Euler or Trapezoidal
-  (T = 1). With h_k = round(K u_k) in the state type (K/2 for Trapezoidal, whose internal-rule type has one fraction
+  (T = 1 on the fixed-point path; for double / single signals see Floating-point signals). With h_k = round(K u_k) in the state type (K/2 for Trapezoidal, whose internal-rule type has one fraction
   bit more): Forward Euler y_k = x_k, x_k+1 = x_k + h_k; Backward Euler x_k = x_k-1 + h_k, y_k = x_k; Trapezoidal
   y_k = x_k-1 + h_k, x_k = y_k + h_k (each clamped to the output limits when LimitOutput is on). Backward Euler and
-  Trapezoidal take the internal-rule output type only and are refused inside feedback loops (not recorded); they
+  Trapezoidal take the internal-rule output type only and are refused inside feedback loops (not verified); they
   are answered for the recorded input types and gain values only: sfix16_En8, sfix12_En4, sfix8_En2, ufix12_En6,
   sfix20_En12 with gain 1, 0.5, 0.25 or 2; sfix8_En4 with 0.5 or 1; sfix32_En16, ufix8_En4, sfix24_En0, int8 with
   0.125. (Gains such as 0.1, 1.5 or 3 were recorded too, but K x T is not a power of two there, so the internal-rule
   output is not a binary-point type and the engine refuses them.)
-- Discrete-Time Integrator external reset and initial condition (Forward Euler, no output limits, internal-rule
+- Forward Euler Discrete-Time Integrator external reset and initial condition ( no output limits, internal-rule
   output, outside feedback loops; recorded inputs: sfix16_En8, sfix12_En4, sfix8_En2, ufix12_En6, sfix20_En12 with
   gain 1 or 0.5, a boolean reset alone on sfix32_En16 / ufix8_En4 with gain 0.25, an external initial condition alone
   on sfix24_En0 / int8 with gain 2): ports u, then the reset (boolean / int8 / uint8), then the initial condition,
@@ -117,7 +119,7 @@ Each result reports outputs, compiled types, overflow events and hardware cost. 
   value starts at 0). On a trigger the state becomes the initial condition (the external one at that step) before
   the output. The state port (a line with `"sport": "state"`) is refused (the recorded feedback shape
   through a Gain was not reproduced for the integrator's and the Gain's saturation, rounding and sample time); take
-  the integrator output instead.
+  the integrator output instead. Verified Backward Euler cases also support rising or level reset and an external initial condition.
 - A Discrete-Time Integrator's output type is the internal rule or an explicit fixdt; other `Inherit:` rules are
   refused. With `LimitOutput` on, its limits must be finite numbers inside the state type (the library default
   `-inf` / `inf` is a parameter overflow in Simulink).
@@ -154,14 +156,14 @@ Each result reports outputs, compiled types, overflow events and hardware cost. 
     (`InitialValue` at step 0). A lower write `Priority` gives the value written in the same step. Equal or missing
     priorities without a data path are refused.
   - The If block is refused (Simulink refuses an If input of a fixdt type; its behaviour on int8 / uint8 / boolean
-    inputs, which Simulink runs, is not recorded); use a Switch Case on an integer. fxexport writes them as Simulink saves them (action subsystems with an action port; a Data Store's `Priority` kept).
+    inputs, which Simulink runs, is not verified); use a Switch Case on an integer. fxexport writes them as Simulink saves them (action subsystems with an action port; a Data Store's `Priority` kept).
 - Discrete Filter, Discrete Transfer Fcn and Biquad Filter are answered only in the recorded shapes, in a single-rate design at the base step on the host (a Discrete Filter
   in the shapes of the first input class below also on ASIC / FPGA, where an inherited product is the full product of
   its operands and an inherited accumulator adds ceil(log2(terms)) guard bits to it), 2 to 4
   coefficients per polynomial (at least one delay, a0 = 1 or 2 -- Simulink keeps the coefficients and divides the
   feedback sum by a0 --, numerator not all zero; Biquad: up to 2 sections). Two
   input classes: a signed input of 12 to 16 bits with 8 to 14 fraction bits, or exactly fixdt(1,8,6),
-  fixdt(1,10,8), fixdt(1,12,10) (a dense recording of every input value). On the first: explicit internal types as
+  fixdt(1,10,8), fixdt(1,12,10) (verified on every input value). On the first: explicit internal types as
   the wide set (state fixdt(1,24,16), coefficients fixdt(1,16,14), products fixdt(1,32,26), accumulators
   fixdt(1,40,26), multiplicand fixdt(1,24,16), output fixdt(1,16,10)) or the narrow set (12,8 / 10,8 / 20,12 /
   20,12 / 12,8 / 12,8), any structure; inherited types all left to the library, optionally with the output
@@ -179,8 +181,7 @@ Each result reports outputs, compiled types, overflow events and hardware cost. 
   accumulator's output type or those two. Direct form I / II transposed with inherited types and a written output are
   refused (not reproduced at every step). A non-zero InitialStates only in its recorded combinations. Biquad:
   output the accumulator's type or fixdt(1,16,10) (small inputs: fixdt(1,16,12), Direct form II transposed,
-  and there a scalar IC: every state starts at it); scale values typed by the coefficients' magnitude rule, ScaleValues 1 or one per section plus one. Outside them the refusal names the recording that would
-  open the shape. Zero-Order Hold: SampleTime -1, 1, 2, 3 or 4. A Mux of signals at different sample periods is
+  and there a scalar IC: every state starts at it); scale values typed by the coefficients' magnitude rule, ScaleValues 1 or one per section plus one. Outside them the shape is refused as not verified. Zero-Order Hold: SampleTime -1, 1, 2, 3 or 4. A Mux of signals at different sample periods is
   refused (Simulink runs the vector at the fastest).
 - Discrete Filter (`DiscreteFilter`) and Discrete Transfer Fcn (`DiscreteTransferFcn`): `Numerator`,
   `Denominator` (lists of coefficients), one signed fixed-point scalar input; the internal types
@@ -188,7 +189,7 @@ Each result reports outputs, compiled types, overflow events and hardware cost. 
   `NumAccumDataTypeStr`, `DenAccumDataTypeStr`, `MultiplicandDataTypeStr`, `OutDataTypeStr` explicit `fixdt` or left
   to the library; `RndMeth` Floor (default) / Nearest / Zero, `SaturateOnIntegerOverflow` on / off (default off), and
   the leading denominator coefficient 1 after quantisation. Either every internal type is explicit, or all are left
-  to the library (the output type may still be written); other mixes are refused (not recorded). A coefficient
+  to the library (the output type may still be written); other mixes are refused (not verified). A coefficient
   outside an explicit coefficient type is refused as Simulink stops (`PORT_TYPE_INVALID`).
   - The library's types: coefficients at the best precision of the whole coefficient list with the input's word
     length; state and multiplicand = the input type; products 32 bits with the summed fraction lengths;
@@ -225,11 +226,17 @@ Each result reports outputs, compiled types, overflow events and hardware cost. 
 - Fixed point: `{"s": 1, "wl": 16, "fl": 14, "ints": [...]}` or `{"type": {"s": 1, "wl": 16, "fl": 14}, "ints": [...]}`.
   `s`, `wl`, `fl` and every sample must be JSON integers.
 - Boolean: `{"type": "boolean", "ints": [0, 1, 1, 0]}`. Booleans drive logic and selection blocks freely; into
-  arithmetic only the recorded host shapes are answered (a Gain or Data Type Conversion of the boolean, a Sum or
-  Product of the boolean and one fixed-point operand, a three-input Sum with one boolean -- counted as uint8 0 / 1 --
+  arithmetic only the recorded host and ASIC/FPGA shapes are answered (a Gain or Data Type Conversion of the boolean, a Sum or
+  Product of the boolean and one fixed-point operand -- on ASIC/FPGA with the internal rules a Sum with Inputs `++`, `+-` or `-+` --, a three-input Sum with one boolean -- counted as uint8 0 / 1 --
   and two fixed-point operands over the recorded types, sign strings, output types, `RndMeth` Floor / Nearest / Zero /
   Convergent / Ceiling and accumulators internal rule / fixdt(1,32,16) / fixdt(1,12,4); `Inherit: Same as first input`
-  after a boolean first operand is rejected as in Simulink); others are refused -- convert with a Data Type Conversion
+  after a boolean first operand is rejected as in Simulink), and a Sum of three to five operands with one boolean on
+  the recorded axis list (one shared fixed-point type int16, sfix16 with fraction 0 to 14, int32, uint8 or ufix8_En8,
+  or int16 then fixdt(1,16,8); every sign `+`, or the boolean `-` with the fixed-point signs all `+`, only the last
+  `-` or all `-`; the boolean on the last port, port 1 or port 2; the internal-rule output with saturation off,
+  fixdt(1,16,8), int32 or uint16 with saturation on; the internal-rule accumulator with Floor or int32 with Nearest;
+  host or ASIC/FPGA) where every pair of its axis values was recorded together in a 2 x 2 cross; others are
+  refused, with the axis named -- convert with a Data Type Conversion
   to `uint8` first. A boolean into a Gain with internal-rule parameter and output types: the parameter (= output)
   type is the shortest word holding the gain exactly at best precision -- on the host the first of 8 / 16 / 32 bits
   (32 when none is exact), on ASIC/FPGA any length (gain 1 there is refused).
@@ -257,7 +264,7 @@ Each result reports outputs, compiled types, overflow events and hardware cost. 
   cannot hold (uint8, -1) is a parameter overflow as in Simulink.
 - Dead Zone, Rate Limiter, Wrap To Zero (scalar fixed-point / integer inputs of 4 to 48 bits, fraction length -2 to
   the word length - 1; non-finite parameters, Dead Zone / Wrap To Zero inside a feedback loop or a multirate design
-  refused; output type = input type; full rules and evidence under each block in BLOCKS.md). The parameters
+  refused; output type = input type; full rules under each block in BLOCKS.md). The parameters
   are rounded to nearest (ties up) into the input type, and an overflow beyond one LSB is a parameter overflow, as in
   Simulink (`PORT_TYPE_INVALID` at the parameter). A negative Start with an unsigned input, Threshold 10 in
   sfix8_En4, or a rising slew of 4 in sfix8_En8 are examples.
@@ -297,6 +304,11 @@ Each result reports outputs, compiled types, overflow events and hardware cost. 
   (`engine/lutport_domain.json`: port and input types, table / output types, interpolation, extrapolation, internal-rule
   priority, hardware, number of points); n-D tables from ports are refused. Python path only. A dialog table may
   be written `reshape([v1 ... vk], m, n)` with numeric literals (filled column by column, as MATLAB does).
+- n-D Lookup Table and Interpolation Using Prelookup tables: Simulink first rounds each table literal to the nearest
+  binary64 double. A literal a double does not hold exactly (0.1, 1e-1, or one with more digits than a double keeps)
+  is answered only when both readings give the same result: in a fixed-point table the same stored integer and the
+  same sign, overflow and parameter-quantisation outcome; in a double table never. Otherwise the design is refused
+  (UNSUPPORTED at `design.blocks.<name>.Table`, naming the value and its double), on every path including export.
 - Multiport Switch `DataPortOrder` `Specify indices`: `DataPortIndices` is a cell, `{7,9}`, with one distinct index
   per data port (`Inputs` = their number); Simulink rejects a numeric vector `[7 9]` (InvCaseConditions), and so
   does the engine. The control selects the port whose index equals it, else the default port (the last data port,
@@ -305,7 +317,7 @@ Each result reports outputs, compiled types, overflow events and hardware cost. 
   None or Warning; and every other recorded setting -- control type, data port types, output type, default port,
   DiagnosticForDefault (Error stops the run at the first control value matching no index, as Simulink does), index
   order and number, hardware -- with indices inside the range recorded for it (`engine/msh_domain.json`). Not inside
-  feedback loops. Python path only.
+  feedback loops. Forced C supports recorded index lists and defaults within its control-width and index-span limits. See the backend predicates below.
 - Delay with `DelayLengthSource` `Input port` (a uint8 / uint16 / uint32 / int8 / int16 / ufix4 length on port 2,
   an integer `DelayLengthUpperLimit` 1 to 64 that port can hold; each step's length is clamped into 0 .. the limit,
   length 0 passes the input through) or `InitialConditionSource` `Input port` (`DelayLength` 1 to 32; the port's
@@ -328,7 +340,7 @@ Each result reports outputs, compiled types, overflow events and hardware cost. 
   (`SIM_DIAGNOSTIC`, as Simulink's ShiftNonIntParam) at the first step whose port value is 2^31 or more. `CheckOORBitShift` `on`: with `DiagnosticForOORShift`
   `Error` the run stops (`SIM_DIAGNOSTIC`) at the first step whose shift is outside 0 to 31 (Left / Right) or -31 to
   31 (Bidirectional); with `Warning` the values are unchanged and `simulink_warnings` lists `ShiftOutOfRange` with
-  that step and value. Not inside feedback loops; Python path only.
+  that step and value. Outside feedback loops. The recorded integer port-shift form can execute in C. Runtime diagnostics can require Python.
 - Gain `Multiplication` `Matrix(K*u)`: `Gain` is an m x n matrix (`[a b; c d]`) and the input a vector of n, the output
   a vector of m (row i = the sum of K(i,j) * u(j)). The parameter type is the whole matrix's best precision (internal
   rule) or explicit. With the internal-rule output the products are exact and the sum takes the product type. With an
@@ -370,21 +382,21 @@ Each result reports outputs, compiled types, overflow events and hardware cost. 
   An input fraction length above twice the output's is answered for Floor / Zero / Ceiling (the correctly rounded
   root) and refused for Nearest (Simulink's result there is not determined). A negative input
   value fails the run at that step, as Simulink's simulation fails (fxpSqrt_negativeinputnotsupported). The internal
-  output rule, Newton-Raphson (an iterative result, not the rounded root) and `rSqrt` are refused for now; `Inherit: Same as input`, `signedSqrt` on fixed point, `rSqrt` with Exact and a fixed
+  output rule for Exact sqrt is refused. On the host, Newton-Raphson `rSqrt` supports 3 or 4 iterations with `fixdt(0,16,12)` input and explicit matching output, the internal-rule intermediate, Floor and saturation on. Other iterative forms are refused; `Inherit: Same as input`, `signedSqrt` on fixed point, `rSqrt` with Exact and a fixed
   rSqrt intermediate type are rejected as Simulink rejects them.
 - Signum of an unsigned input with a fraction length or an unusual word (`ufixN_Ek`) gives `sfixN` (0 / 1); `uint8`,
   `uint16`, `uint32`, `uint64`-shaped inputs are refused (Simulink keeps built-in integers unsigned).
 - Relational / Logical Operator output: `boolean` (default), or `fixdt(1,16,0)` (also written `fixdt(1,16)`),
   `fixdt(0,8,0)`, `fixdt(0,1,0)`, `fixdt(1,32,0)` holding 0 / 1. `Inherit: Logical (see Configuration Parameters:
-  Optimization)` is refused as not supported (Simulink accepts it; its result type is not recorded).
-- A Constant left at its default type is double, which the engine does not simulate -- except as one input of a
-  two-input Relational Operator against fixed point of up to 40 bits: then the signal's real value is compared
-  exactly with the Constant's double value (`compiled_types` shows the Constant as `double`). Inside the
-  recorded floating-point shapes (see Floating-point signals below, e.g. a default Constant into a Gain) the design
-  runs on the floating-point path in double. Anywhere else it is refused (`not_supported`, `where` at the Constant's
-  `OutDataTypeStr` or at the first unrecorded block): set `OutDataTypeStr` to a fixed-point type (e.g.
-  `fixdt(1,16,8)`) or to `Inherit: Inherit via back propagation`. The conversion of a double design to fixed point
-  is fxopt's job (OPTIMIZER.md).
+  Optimization)` is refused as not supported (Simulink accepts it; its result type is not verified).
+- A numeric Constant at its library default or explicitly typed double produces binary64 values on both targets.
+  Scalars and one-dimensional row or column literals feed recorded floating-point shapes. Vector element names
+  follow the Inport convention below. NaN Constant values have no established cross-host sign. Matrix-valued
+  double Constants and downstream blocks outside the floating-point domain receive a located refusal.
+  A default Constant can also feed a two-input Relational Operator against fixed point of up to 40 bits.
+- Abs with internal-rule output returns the unsigned magnitude with the input's word and fraction lengths on host
+  and ASIC/FPGA. The recorded range is unsigned 1–128 or signed 2–128 bits, fraction length −128 through 256.
+  Forced C accepts the widths its integer core can represent. Back propagation into a typed Outport and double output have separate recorded host configurations.
 - A vector Inport `x` of width w: give `x[1]` .. `x[w]`; vector outputs come back as `y[1]` .. `y[w]`.
   `PortDimensions` may be left out: an Inport without it that is fed `x[1]` .. `x[w]` (w of 2 or more, no `x` itself)
   takes the width w from the data, and the reply lists it under `inferred_port_dimensions`.
@@ -434,13 +446,13 @@ The first key after `status` is `summary`; details follow.
 | `assumed_defaults` | per block, the parameters the design left out and the values used |
 | `assertion_failures` | per Assertion block whose `StopWhenAssertionFail` is `off`: the steps at which its input was 0 (Simulink warns at each). With `on`, the run stops instead: error `ASSERTION_FAILED` naming the first such step. A vector input fails at a step when any element is 0, once per step |
 | `ignored_parameters` | per block, accepted parameters that do not change the result |
-| `parameter_quantization` | per parameter location (`design.blocks.<name>.<parameter>`), a parameter the engine does not use as written: `{"written", "type", "used", "why"}`, where `why` is "rounded to the type's precision" (Simulink warns: parameter precision loss) or "saturated to the type's bound" (up to one LSB above the maximum, or with `hw.ParameterOverflowMsg` `warning` / `none`). `summary.parameters_quantized` counts them. A list parameter is reported per element, 1-based, a scalar unindexed (`...BreakpointsForDimension1[2]`, a Discrete FIR's `Coefficients[2]` -- Lattice MA too, a Discrete Filter's or Discrete Transfer Fcn's `Numerator[1]` / `Denominator[2]`, a FIR Decimation / Interpolation's `h[3]`, a Biquad Filter's `BiQuadCoeffs[j]` for one section or `BiQuadCoeffs[r,c]`, its `ScaleValues[j]` and `IC`); filter coefficients are reported against the coefficient type actually used, written or chosen by the library rule; a Discrete-Time Integrator's InitialCondition and saturation limits are reported against its state type; a Bias value and a Tapped Delay's `vinit` (`vinit[j]` for a vector) against the input type |
-| `simulink_warnings` | the warnings Simulink gives on this design, from recordings; the values are not affected. `expected`: `[{"block", "id", "when", ...}]`, one entry per block and warning: `Simulink:blocks:SwitchIgnoringThreshold` (`compile`): a Switch with a boolean control and criterion `u2 > Threshold` / `u2 >= Threshold` ignores the threshold (it acts as `u2 ~= 0`); Simulink warns unless the criterion already means that on 0 / 1 (`>` with 0 <= Threshold < 1, `>=` with 0 < Threshold <= 1). `Simulink:blocks:MPSwitchDeadPorts` (`compile`, with `dead_indices`): a Multiport Switch control type cannot represent some data port's index (a boolean into a one-based switch or into three or more ports, ufix2 into five ports...), whatever DiagnosticForDefault says. `Simulink:blocks:MPSwitchControlInputOORIndexValue` (`run`, with `first_step` and `control_value`): DiagnosticForDefault `Warning` and the control leaves the data ports' range at some step; Simulink warns once per block (its message names the value, not the step; `first_step` is the engine's). Compile-time warnings are also repeated once as the simulation starts. The rules answer only the recorded shapes: scalar Switches with thresholds -1, -0.5, 0, 0.25, 0.5, 0.75, 1, 1.5, 2; scalar zero- / one-based Multiport Switches with a boolean, ufix1 or ufix2 control (up to 6 data ports; boolean up to 4) or a uint8, int8, ufix4 or int16 control (up to 4 data ports). `unchecked`: `[{"block", "why"}]`, any other Switch with a boolean control or Multiport Switch (another threshold or control type, more ports, Specify indices, a vector, or the run-time warning on the multirate path), with the design to record. An export check that fails on any warning should expect these. `summary.simulink_warnings` / `summary.simulink_warnings_unchecked` count them |
+| `parameter_quantization` | per parameter location (`design.blocks.<name>.<parameter>`), a parameter the engine does not use as written: `{"written", "type", "used", "why"}`, where `why` is "rounded to the type's precision" (Simulink warns: parameter precision loss), "rounded to the type's precision (the Biquad Filter gives no precision-loss warning)" (the DSP Biquad Filter rounds its coefficients, scale values and IC without that warning), "rounded to the type's precision (the FIR Decimator gives no precision-loss warning)" (the DSP HDL FIR Decimator rounds its coefficients without that warning) or "saturated to the type's bound" (up to one LSB above the maximum, or with `hw.ParameterOverflowMsg` `warning` / `none`). `summary.parameters_quantized` counts them. A list parameter is reported per element, 1-based, a scalar unindexed, a matrix as `[r,c]` (a Gain Matrix's `Gain[r,c]`, a matrix Constant's `Value[r,c]`, a 2-D Lookup Table's `Table[r,c]`; an n-D table written as reshape(...) by its position in the written list, `Table[j]`); the element copies of a vector block, a Gain Matrix's products and a complex Gain's real and imaginary parts report under the user block's own parameter (`design.blocks.<gain>.Gain`); 1-D tables, Interpolation Using Prelookup tables, Prelookup and n-D breakpoints element by element, on the floating-point path too (`...BreakpointsForDimension1[2]`, a Discrete FIR's `Coefficients[2]` -- Lattice MA too, a Discrete Filter's or Discrete Transfer Fcn's `Numerator[1]` / `Denominator[2]`, a FIR Decimation / Interpolation's `h[3]`, a Biquad Filter's `BiQuadCoeffs[j]` for one section or `BiQuadCoeffs[r,c]`, its `ScaleValues[j]` and `IC`); filter coefficients are reported against the coefficient type actually used, written or chosen by the library rule; a Discrete-Time Integrator's InitialCondition and saturation limits are reported against its state type; a Bias value and a Tapped Delay's `vinit` (`vinit[j]` for a vector) against the input type; an HDL RAM's initial value as `RAMInitialValue` and a Data Store's as the Data Store Memory's `InitialValue`, against the data type |
+| `simulink_warnings` | the warnings Simulink gives on this design, from verified rules; the values are not affected. `expected`: `[{"block", "id", "when", ...}]`, one entry per block and warning: `Simulink:blocks:SwitchIgnoringThreshold` (`compile`): a Switch with a boolean control and criterion `u2 > Threshold` / `u2 >= Threshold` ignores the threshold (it acts as `u2 ~= 0`); Simulink warns unless the criterion already means that on 0 / 1 (`>` with 0 <= Threshold < 1, `>=` with 0 < Threshold <= 1). `Simulink:blocks:MPSwitchDeadPorts` (`compile`, with `dead_indices`): a Multiport Switch control type cannot represent some data port's index (a boolean into a one-based switch or into three or more ports, ufix2 into five ports...), whatever DiagnosticForDefault says. `Simulink:blocks:MPSwitchControlInputOORIndexValue` (`run`, with `first_step` and `control_value`): DiagnosticForDefault `Warning` and the control leaves the data ports' range at some step; Simulink warns once per block (its message names the value, not the step; `first_step` is the engine's). Compile-time warnings are also repeated once as the simulation starts. The rules answer only the recorded shapes: scalar Switches with thresholds -1, -0.5, 0, 0.25, 0.5, 0.75, 1, 1.5, 2; scalar zero- / one-based Multiport Switches with a boolean, ufix1 or ufix2 control (up to 6 data ports; boolean up to 4) or a uint8, int8, ufix4 or int16 control (up to 4 data ports). `unchecked`: `[{"block", "why"}]`, any other Switch with a boolean control or Multiport Switch (another threshold or control type, more ports, Specify indices, a vector, or the run-time warning on the multirate path); a Bit Shift with `DiagnosticForOORShift` `Warning` on the multirate path (its run-time ShiftOutOfRange is not evaluated there); and on the floating-point path one entry for the whole design (`"block": "design"`: that path does not evaluate Simulink warnings). An export check that fails on any warning should expect these. Overflow warnings (with `"diagnostics": true` only; `overflow_evaluated` says whether they were evaluated): under Simulink's default diagnostics a block warns once per overflowing operation and names itself; `expected` gets one entry per block and id (`run`, with `first_step`, or `first_time` on the multirate path -- the engine's first event) exactly where `diagnostics.blocks.<b>` counts a wrap or a saturation: `SimulinkFixedPoint:util:Overflowoccurred` for a wrap in a Sum, Discrete-Time Integrator, Data Type Conversion, Gain, Switch, Multiport Switch, Shift Arithmetic, FIR Decimation or FIR Interpolation (`Simulink:DataType:WarningOverFlowDetected` instead for a Sum whose ports are all one builtin integer type), `SimulinkFixedPoint:util:Saturationoccurred` for a saturation in a Sum, Gain or FIR Decimation. These follow Simulink block by block. `unchecked` gets every other block with an event, and: a block with a delay-free path into a data port of a Switch / Multiport Switch (Simulink runs it only when selected and warns later or not at all), a block in a model with subsystem levels, a vector signal on a block other than a Gain, a port that is not fixed-point or boolean, builtin-integer-only ports on a block other than a Sum or Shift Arithmetic; an Interpolation Using Prelookup (wrap), Shift Arithmetic and MinMax (saturation) always, as Simulink can warn there without an engine event. `summary.simulink_warnings` / `summary.simulink_warnings_unchecked` count them |
 | `schedule` | the execution order |
-| `hw`, `hw_default` | the hardware used (pass it back unchanged); `hw_default: true` when none was given |
+| `hw`, `hw_default` | fixed-point single-rate answers only (a floating-point or full multirate answer leaves them out; in summary mode those carry both as null): the hardware used (pass it back unchanged); `hw_default: true` when none was given |
 | `sample_times` | multirate designs: the period of every block; with an offset it is written as Simulink's `[period offset]` (e.g. `[3/10 1/10]`), and that output also carries `offset` |
 
-With `"detail": "summary"` the answer holds only `summary`, `hw` and `full_result`: a file path (relative to the
+With `"detail": "summary"` the answer includes `summary`, `hw` and `full_result`: a file path (relative to the
 tree directory, named by the request hash, so a retry finds the same file) holding the full result. Use it for long
 runs.
 
@@ -448,7 +460,10 @@ runs.
 
 - An event is a value leaving the type of one of a block's quantisation points (output, accumulator, product,
   cast), then wrapped or saturated as the block's overflow setting says. A Free-Running Counter's designed wrap is
-  not an event.
+  not an event, nor is the wrap-around of a FIR Decimator's internal phase counter. A Bit Reduce (one output bit
+  from the input's bit pattern) has no events.
+- Inside an enabled subsystem with the default (Classic) state control, a block's events count only on the steps
+  its subsystem is enabled (every enclosing enable true), when Simulink runs it.
 - `diagnostics.blocks.<b>`: `wraps`, `saturations`, `divisions_by_zero`, the first step of each (steps from 0),
   `type`, and the output range seen, `min` / `max` (real values) and `stored_min` / `stored_max`.
 - `summary.diagnostics.first_event` is `[step, block, "wrap" | "saturation"]`; events at the same step are ordered
@@ -468,7 +483,32 @@ runs.
 
 ### Python path only
 
-These run on the Python path only: `"engine": "c"` is refused with `UNSUPPORTED_WIDTH` ("Python path only"), and `"auto"` (the default) and `"python"` answer them with the same results. A MATLAB Function whose body the compiler cannot express as engine blocks (engine/fxmlgen.py; straight-line code, if / for and persistent state compile and run on C); Bit Rotate; HDL NCO with dither, a reset port, a phase offset port, the phase output, the phase increment from an input port, or NumQuantizerAccumulatorBits 16 (HDL NCO runs on C with the increment as a dialog property, a quantiser under 16 bits and none of those ports); DSP HDL FIR / FIR Decimator with an explicit output type, a reset port or partly serial; deep HDL RAMs (9 to 16 address bits); Prelookup + Interpolation Using Prelookup (PreLookup / Interpolation_n-D); the CORDIC blocks; Bit Concat over 120 bits and Bit Slice over 128; Extract Bits with a field below bit 0; Multiport Switch with `Specify indices`; Delay with the initial condition from a port; Shift Arithmetic with the shift from a port; Discrete-Time Integrator with Backward Euler / Trapezoidal, a reset or an external initial condition; Switch with boolean data.
+By default a request runs on both backends: the C core (`"engine": "c"`) and the Python path (`"engine": "python"`) give the same answer, and `"engine": "auto"` may use either. The table below lists the designs that run on the Python path only: for them an explicit `"engine": "c"` request is refused with the code, location and message shown, and `"engine": "python"` or `"auto"` answers. A design gets this treatment only when the whole request is in a verified Python domain, with a known output selection, clock, input length and admissible inputs; in every other case (a missing proof, an unsupported input or an ambiguous cause) it runs on both backends. In the text below, a design that keeps **both** is not one of the exceptions in this table: no Python-only cause is promised for it, even where the C core refuses it for another reason.
+
+| Input predicate after typing and lowering | Explicit C refusal and specific cause |
+|---|---|
+| A floating-point signal survives type resolution, the graph passes the recorded floating domain and operational checks below, and the request is outside both double-lookup C programs. | `UNSUPPORTED_WIDTH` at `engine`, “this floating-point design has no C-core form”. |
+| An admitted single-rate fixed-point `LookupND` has three dialog dimensions and reaches the integer emitter with no instruction for its resolved operation. The “Same as output” and internal-rule intermediate settings each pass their own table, breakpoint, type and hardware checks. | `UNSUPPORTED_WIDTH` at the named lookup, “a block type without a C-core form”. |
+| The typed integer plan's first failing test is a cast, aligned operand, intermediate-size or fraction-range guard tagged `width`. Apply the individual emitter inequality. For a cast with input word length W and shift h = input FL − output FL, C requires W + max(0, −h) ≤ 126, output WL ≤ 126 and h ≤ 126. Outport COPY requires input WL + 1 ≤ 126. Lookup accumulators, aligned comparisons, products and the switch control have their own width tests. | `UNSUPPORTED_WIDTH` at the block, “needs > 126-bit intermediates (or fraction lengths beyond the C core's range)”. The selector returns the operator and source inequality or required bit count. |
+| The resolved lowest bit of an admitted `ExtractBits` field is negative, after the signed one-bit widening and the selected range rule. | `UNSUPPORTED_WIDTH` at the block, “an Extract Bits field below bit 0”. |
+| A numeric single-rate 1-D or 2-D dialog lookup uses linear point-slope, has a fixed intermediate and output, and resolves the table element type to double. The integer emitter needs table steps. | `UNSUPPORTED_WIDTH` at the lookup, “a double table type (no integer steps for the C core)”. |
+| A 1-D fixed-point dialog lookup uses linear point-slope, an unsigned resolved intermediate, and at least one negative **stored** table step. The magnitude-slope rule is inactive. On the host it is active for a 32-bit table or an unsigned 8/16-bit table identical to the intermediate type. On ASIC/FPGA it is inactive. Earlier type/width guards must pass. | `UNSUPPORTED_WIDTH` at the lookup, “a falling lookup segment with this unsigned intermediate has no C-core form”. |
+| A 1-D or 2-D fixed lookup gets its table or at least one breakpoint array from a port. Its scalarized port types, sizes, method and target must match `lutport_domain.json`. The public root data must establish each step's table domain and monotone breakpoints. For 1-D linear interpolation the rounded fraction must also be admissible. | `UNSUPPORTED_WIDTH` at the lookup, “a block type without a C-core form”. The typed operation uses port-supplied lookup data. |
+| An admitted Multiport Switch has 1,024 connected data ports, excluding its control port. | `UNSUPPORTED_WIDTH` at the switch, “more inputs than the C core holds”. The C limit is 1,023 data ports. |
+| A Multiport Switch in the recorded `Specify indices` domain has a gap between distinct indices and selects `DiagnosticForDefault=Error`. The public root controls all select named indices. The default-stop semantics prevent the C emitter from filling the gap with a data port. | `UNSUPPORTED_WIDTH` at the switch, “a block type without a C-core form”. |
+| A typed fixed-point operation reaches the emitter's final no-form branch for Exact `Sqrt`, `DeadZone`, `WrapToZero`, `RateLimiter`, or recorded CORDIC `Trigonometry`. Exact sqrt needs nonnegative input words. For sin/cos the supplied angles must be in the recorded quadrant and outside its excluded boundary band. Apply all normal parameter, type, rate and cycle checks first. | `UNSUPPORTED_WIDTH` at the operation, “a block type without a C-core form”. The selector identifies the resolved operation. C has a separate recorded Newton reciprocal-root form. |
+| The design is, character for character, one of the design texts listed in `engine/recorded_restore.json`: the same blocks and parameter values as JSON values (no default filled in, no whitespace, number or type spelling normalised), the same lines in any order, the same hardware settings, input port types and other top-level fields. Input values, input length and step count are free; malformed inputs get the engine's own error. Only fxgraph JSON requests reach the list: `fxsim.sim()` and `fxexport` use the engine's own rules. Any other spelling, or one setting away, keeps its own commitment. | `UNSUPPORTED` at `engine`, “this listed design is answered on its Python path only (no C-core form)”. |
+| A typed fixed multirate request explicitly asks for diagnostics at the blocks' own hits, passes the rate and input-length precheck, and meets the selector's clock-domain checks. | `UNSUPPORTED` at `engine`, “multirate diagnostics are computed on the Python path only”. |
+
+**Reading the predicates.** The selector uses the engine's declaration, library-default, port, scalarization and compile-time type rules. In the fixed path, `fixed_domain` checks data-dependent guards before accepting the first named failing C instruction guard in compiler order. A compound graph has one listed cause and location. A failure at another block or an earlier unlisted cause keeps **both**. The executable predicates include the closure of normalized operations that the selector can check, and the input checks for signed square root, lookup fraction carry, indexed selection, port shifts and CORDIC angles. A signed field, an unsigned table or a large external word alone cannot determine the backend.
+
+**Floating-point boundaries.** Apply the recorded type pass (`fxfloatsim.in_domain` with one synthetic zero per root), resolve scalarized outputs, and prove the requested horizon and clock relations from the input. The selector never simulates the submitted trace. Fixed-to-double accepts signed WL 2–64 or unsigned WL 1–64, FL −512…512, and the recorded conversion mode, target, rounding and saturation. A Constant must actually resolve to double, including recorded scalar and one-dimensional values. A floating integrator requires its recorded method, input type, gain, limits, hardware and single period. An inconsistent explicit fixed step falls back to **both**. An integral fixed-point Abs with the internal output rule can execute in C. Floating diagnostics, cost, unavailable output names and unsupported shapes keep **both**. Unproved data-dependent arithmetic, table readings or clocks also keep **both**.
+
+**Special C programs.** `lookup_plan.has_plan` checks the complete single-rate fixed-root → back-propagated double lookup or Prelookup → Interpolation topology, all ports and options, and the target/type/method/table-length/cast row in `engine/lookup_double_c_domain.json`. It also checks inherited-double table magnitudes where applicable, the breakpoint range and strict ordering after quantization. The ordinary lookup can have a final recorded conversion. The paired Prelookup graph exposes the index, fraction and value on separate Outports. Both programs require standard Outport selection. The direct increment/valid NCO program keys off the full signature in `engine/nco_port_domain.json`, its direct wiring, permissible valid gaps and trace options. Its admitted cases keep **both**, as do integer-lowered NCO graphs and successfully lowered fixed multirate graphs.
+
+**Refusals without a block-specific cause.** Certain bit, HDL RAM/FIR/NCO, CORDIC, PreLookup/Interpolation and interpreted MATLAB Function lowerings clear the C flag without recording a block-specific reason. The public C response then says only “this design runs on the Python path only”. These keep **both**. A Bit Slice of a 127-bit word or a slice entirely above the input can give this response. A 126-bit input can execute in C. Bit Concat at 120 bits can also execute in C. The multirate “lowering or the core does not take it” message conflates static and runtime causes and grants no exception. Recorded Delay/shift ports, fixed Euler or Trapezoidal integrators, boolean switches and gapped non-stopping index sets each have C-capable shapes.
+
+**Checking an exception.** For a listed exception, an explicit `"engine": "c"` request returns an error envelope with exactly the listed `code`, `where` and `message` and no results; an explicit `"engine": "python"` request answers it.
 
 ### High-frequency blocks: runnable examples
 
@@ -494,27 +534,57 @@ Counter). Run a request with fxgraph to inspect its output values and types. The
 ### Block catalogue (`{"catalogue": true}`)
 
 Returns `{"status": "ok", "blocks": {type: {"parameters", "defaults", "required", "must_write", "values"}}}` -- the
-data of [BLOCKS.md](BLOCKS.md). A misspelt block type gives `UNKNOWN_BLOCK_TYPE` with close names and every
-accepted type.
+registered types in [BLOCKS.md](BLOCKS.md). Some supported blocks, including Discrete Filter and Biquad Filter, are handled before registry validation. A misspelt block type gives `UNKNOWN_BLOCK_TYPE` with suggested names.
 
 ## Floating-point signals (double / single)
 
 A design whose signals include `double` or `single` (a floating-point input, a block with `OutDataTypeStr` `double` /
 `single`, a Constant or Data Type Conversion at its library default, back propagation into an untyped Outport) runs on
-the floating-point path -- Python only (`"engine": "c"` is refused with `UNSUPPORTED_WIDTH`), and only for the block
+the floating-point path in auto mode. Forced C supports the recorded single-rate fixed-input Lookup1D and Prelookup/interpolation graphs with an inherited double result in `engine/lookup_double_c_domain.json`. Other floating-point shapes refuse forced C. The path handles the block
 shapes Simulink was recorded on (Constant, Data Type Conversion, Gain, Sum, Product, Abs, Unary Minus, MinMax, Switch,
-1-D / 2-D / n-D Lookup Table, Outport: the input types, output rules, rounding / saturation and hardware of `engine/float_domain.json`). Any other
+1-D / 2-D / n-D Lookup Table, Discrete-Time Integrator, Direct Lookup Table (n-D) with an inherited (double) table,
+Outport: the input types, output rules, rounding / saturation and hardware of `engine/float_domain.json`). Any other
 shape goes to the fixed-point engine, which refuses floating-point signals.
+- The floating-point path records the Outports only and computes no overflow diagnostics and no cost: a request with
+  `"diagnostics": true`, `"cost": true`, `"outputs": "all"` or a non-Outport name in `outputs` is refused
+  (`UNSUPPORTED`, `where` the option).
+- Discrete-Time Integrator on a double / single signal (Forward Euler, Backward Euler, Trapezoidal; LimitOutput on or
+  off): the integration coefficient and the number of output samples through `stop_time` use the same signal period.
+  An inherited root Inport supplies period 1. Finite block periods must agree and be integer multiples of an explicit
+  `hw.FixedStep`. Decimal, exponent and rational spellings of one period are equivalent. When every block inherits or
+  is constant, supply an explicit step. An unresolved automatic step returns `UNSUPPORTED_RATE` at `hw.FixedStep`.
+  A stop time just below a signal hit may fall inside the native solver tolerance. Use the exact hit time when
+  this boundary returns `UNSUPPORTED_RATE` at `stop_time`. On both targets, a double Constant directly driving a Forward Euler integrator with limits off and one untyped
+  Outport supports periods 1, 0.5, 0.25 and 0.1. An isolated single/double Inport → integrator → Outport supports
+  periods 1 and 0.1 on the host and, with Forward Euler and limits off, on ASIC/FPGA. Other recorded host compositions require Forward Euler and period 1, with limits off or with double limits on. Forced C declines floating
+  integrators with `UNSUPPORTED_WIDTH` after clock validation. `gainval` must be positive
+  (0, -0 or a negative value is refused `BAD_PARAM`, as Simulink rejects it); on a single signal an
+  `InitialCondition` or (LimitOutput on) a limit outside the single range stops like Simulink's fxpParameterOverflow
+  (`PORT_TYPE_INVALID`), one that single cannot hold exactly is listed in `parameter_quantization` (type `single`).
+- Direct Lookup Table (n-D) with an inherited table (double): Element 1-D / 2-D / 3-D and Column 2-D (the column, a
+  vector, only straight into untyped Outports -- `y[1]` .. `y[R]`; into any other block it is refused). The table is
+  a bracketed list of numeric literals or `reshape(...)`; text MATLAB cannot evaluate (a doubled comma, reshape sizes
+  without commas) is refused `BAD_PARAM`. A fixed-point Column table reports its vector as `B[1]` .. `B[R]` in
+  `outputs` / `compiled_types` and under `B` in `cost`; a 2-D table's off-grid entries are listed as `Table[r,c]`.
 - Input: `{"type": "double" | "single", "vals": [...]}` or `{"type": ..., "hex": [IEEE bit patterns]}`; fixed-point
   inputs as usual.
+- Fixed to double accepts binary-point signed words of 2–64 bits and unsigned words of 1–64 bits with fraction
+  length −512 through 512. Real World Value rounds the exact scaled integer to binary64, nearest-even. Stored
+  Integer rounds the unscaled integer. Both targets support all seven rounding names and saturation settings.
+  Zero-bias root declarations with a supported power-of-two slope resolve to the same binary point. Other slopes
+  or biases require a different stimulus representation. Multiword inputs above 64 bits can round differently.
+  For these floating-point shapes, forced C returns a located refusal.
 - Result: each floating-point Outport gives `{"type", "vals", "hex"}` -- `vals` is `null` for NaN / Inf, `hex` is the
-  exact IEEE bit pattern (compare on it); `compiled_types` gives every block's type; `metrics.engine` is
-  `python-float`.
-- Rules (from the recordings): IEEE arithmetic; with any double input the block computes in double and rounds once
+  exact IEEE bit pattern (compare on it); `compiled_types` gives every block's type; `metrics.engine` identifies `python-float` or the selected C lookup path.
+- Rules: IEEE arithmetic; with any double input the block computes in double and rounds once
   into a single output, an all-single chain rounds every step; a NaN operand propagates with its sign, an invalid
-  operation gives the negative default NaN, negation leaves a NaN unchanged; float -> fixed point rounds the exact
+  operation gives the host CPU's default NaN (x86-64: negative, arm64: positive, as Simulink on that machine; a NaN
+  constant is negative on every host), negation leaves a NaN unchanged; float -> fixed point rounds the exact
   value by `RndMeth` (`Simplest` toward zero), saturates or wraps, NaN gives 0, +-Inf the type's limit with saturation
-  on and 0 with it off.
+  on and 0 with it off. NaN results of Sum, Product, Gain and Unary Minus are answered; the answer then lists the
+  NaN samples per Outport in `nan_outputs` (compare them by value when checking on another platform). A signalling
+  NaN operand (quiet bit clear) is answered only where recorded (double Unary Minus quietens it; Gain, a two-input
+  Sum adding it, a Product multiplying it or dividing by a nonzero number) and refused elsewhere.
 - Lookup Table on floating-point signals (1-D / 2-D / 3-D): Linear point-slope `(y1 - y0) * f + y0`, Linear
   Lagrange `(1 - f) * y0 + f * y1`, Flat; dimension 1 first; single rounds every operation; Linear extrapolation only
   when input, table and output are all floating point (otherwise refused as Simulink rejects it, `PORT_TYPE_INVALID`);
@@ -537,11 +607,20 @@ shape goes to the fixed-point engine, which refuses floating-point signals.
   dimension; or single input, a `fixdt(1,16,8)` table into `fixdt(1,32,20)` or `fixdt(0,8,4)`, `Floor` / `Nearest` /
   `Convergent`, 3 to 5 breakpoints per dimension, `UseLastTableValue` off, host. Other 3-D tables and other types
   are refused.
-- A fixed-point 3-D n-D Lookup Table outside the recorded type combinations is answered dimension by dimension within
-  the recorded span only: Flat / Nearest, or Linear point-slope with the internal-rule
-  intermediate type and a fixed-point table; Clip; inputs among the recorded types; tables `fixdt(0,16,12)` /
-  `fixdt(1,16,14)` / `fixdt(1,16,8)` (double tables Flat / Nearest only); 2 to 5 points per dimension; host and ASIC as
-  recorded. Mixed input types need `InputSameDT` off, as in Simulink. Anything else is refused.
+- With Linear Lagrange interpolation and Linear extrapolation, an invalid floating-point operation can generate a
+  NaN whose sign varies between platforms. The simulation returns `UNSUPPORTED` with the block and zero-based
+  sample index when this occurs. An infinity that gives an unambiguous infinite result is supported, as is a
+  NaN input propagated through a finite one-dimensional table.
+- The fixed-point 3-D n-D Lookup Table dimensional path supports Flat, Nearest and Linear point-slope, with Clip, 2 to 5 explicit breakpoints per dimension, inherited breakpoint and fraction types, Speed priority, binary search, `DiagnosticForOutOfRangeInput: None` and no feedback loop. The span includes all seven rounding modes. Mixed inputs require `InputSameDT` off. The supported input, table, output and intermediate types depend on the interpolation method.
+  - Linear with the internal-rule intermediate checks the resolved table type, including when it inherits the output. The table must be signed, 6–31 bits on the host or 6–32 on ASIC/FPGA. The width sweep uses half-word fraction length (rounded down), three equal inputs (the table type or `fixdt(1,16,8)`), and an output of the table type or `fixdt(1,32,20)`. Other admitted type pairs follow the recorded combinations.
+- Additional single-rate host 3-D linear point-slope tables with `IntermediateResultsDataTypeStr` set to
+  `Inherit: Same as output` run on Python and auto. The three input types must match. Signed and unsigned inputs
+  at (word, fraction) (8,4), (12,6), (16,0) and (16,8) are verified with a fixed set of resolved table/output pairs. Host sfix10_En8 inputs also support an sfix16_En14
+  table and sfix10_En8 output with 3 or 4 breakpoints per axis, Simplest rounding, saturation off and
+  last-value off. Table and output inheritance are resolved before matching.
+  The verified set covers 2–5 breakpoints per axis, Clip, Speed, inherited breakpoint and fraction types,
+  seven rounding modes and both overflow and last-value settings outside feedback. Existing explicit-intermediate
+  and other recorded domains also remain available. Fixed-point LookupND has no C-core instruction.
 - A 1-D Lookup Table with `OutDataTypeStr` `Inherit: Inherit via back propagation` whose destinations are only
   untyped Outports or Data Type Conversions with an explicit `fixdt` compiles to double, as in Simulink (neither
   passes a type back): the table is stored in its own type (a tie rounded up; `Inherit: Same as output` keeps it
@@ -564,7 +643,7 @@ shape goes to the fixed-point engine, which refuses floating-point signals.
   to the table type the slope term comes from the step's magnitude; otherwise it is cast into the intermediate type
   with the block's overflow mode (wrapped, or 0 with saturation on). Answered for the recorded combinations of
   dimensions, table-to-intermediate relation (same / narrower / wider / signed), intermediate word, hardware and
-  saturation (`engine/lu_domain.json`); everything else is refused.
+  saturation (`engine/lu_domain.json`). The 1-D inherited-fraction rule also handles recorded falling unsigned segments. A table value outside the intermediate range can be admitted when the table word is no wider than the intermediate word. A wider table with such a value is refused by this rule. Unsigned-breakpoint fraction floors have further type and precision restrictions.
 
 ## Multirate designs
 
@@ -579,8 +658,7 @@ the one block it feeds when that block has an explicit `SampleTime`; for an expo
 Transition instead (the export cannot read back several explicit periods in one subsystem). A Rate Transition's
 `InitialCondition` beyond its type is refused when Simulink stops on it (slow-to-fast, beyond the maximum + 1 LSB) and
 answered fast-to-slow, where the value is never output. Give `stop_time`
-instead of `nsteps`; inputs hold one sample per hit of their Inport. Multirate runs use the Python path and offer
-neither diagnostics nor cost.
+instead of `nsteps`; inputs hold one sample per hit of their Inport. Fixed multirate runs can use a single-rate C lowering. Diagnostics run on the Python multirate path at each block’s own hits. Cost is unavailable.
 
 - **Sample times with an offset** (`SampleTime` `[P o]`, 0 <= o < P; otherwise rejected as Simulink rejects it,
   `BAD_PARAM`): on an Inport; and, with `hw.SolverMode` SingleTasking, on the recorded blocks and relations
@@ -606,3 +684,10 @@ neither diagnostics nor cost.
   result is `bounded` with the chain's Sums named in `guarantees.overflow.wraps_intended_in`, and fxcert
   accepts the same proven chains. Range mode refuses every other wrap-around accumulator (see OPTIMIZER.md,
   "Integrator-comb chains" and "Designs fxopt's range mode refuses").
+
+The CLI can report `summary.exportable: false` with an `export_reason`. It also reports this for the supported fixed-input lookup graphs with double outputs; use fxexport to determine whether that graph can be packaged. An absent field means exportability was not assessed. An SLX export requires a verified replay.
+
+A fixed-point or boolean root Inport can declare its Simulink
+`OutDataTypeStr`, for example `fixdt(1,12,4)` or `int16`. Supply the
+sample words and their type in `inputs` as usual. The graph and export
+commands check that each supplied element has the declared type.

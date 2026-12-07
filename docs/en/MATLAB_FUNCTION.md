@@ -1,8 +1,8 @@
 # MATLAB Function blocks
 
-`engine/fxgraph` runs a `MATLABFunction` block whose script stays inside a recorded subset. `engine/fxslx` reads
-such blocks from a saved `.slx`. Every rule below comes from Simulink R2026b recordings; anything outside the subset is refused,
-never guessed.
+`engine/fxgraph` runs a `MATLABFunction` block whose script stays inside a verified subset. `engine/fxslx` reads
+such blocks from a saved `.slx`. The rules below follow recorded Simulink results; a script outside the subset is
+refused rather than guessed. A supported range can include combinations that were not individually tested.
 
 ## The block in a design
 
@@ -22,7 +22,7 @@ never guessed.
   - other fixed-point signals are `fi`;
   - boolean is `logical`.
 
-  There are no double signals: a function whose output is double is refused (`UNSUPPORTED`).
+  A MATLAB Function block has no double signals: a function whose output is double is refused (`UNSUPPORTED`).
 - **Errors:**
   - `UNSUPPORTED_MATLAB`: a construct or rule outside the recorded subset;
   - `BAD_MATLAB`: code that MATLAB itself rejects.
@@ -36,7 +36,7 @@ never guessed.
     answer.
   - `engine/fxexport` writes MATLAB Function blocks as Simulink saves them (the function's script, block fimath,
     TreatAsFi, integer saturation and declared output types) and reads the package back before it is handed out.
-    In our 21-package test set, Simulink matched fxsim bit for bit across 960 steps and reported no warnings.
+    In our tests, Simulink matched fxsim bit for bit and reported no warnings.
 
 ## Language subset
 

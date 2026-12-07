@@ -66,6 +66,7 @@ def lex(text):
 
 class Parser:
     def __init__(self,text):
+        self.deferred=None   # MATLAB mir_paren_index_must_be_last: reported unless a grouping error comes later
         self.tokens=list(lex(text))
         self.i=0
 
@@ -85,18 +86,33 @@ class Parser:
             reject(self.t)
         return self.pop()
 
-    def expr(self,prec=-4,in_grid=False):
+    def expr(self,prec=-4,in_grid=False,signed_power=False):
         s=self.t.s
         if s=="@":
             self.pop()
-            node=("lambda",self.arguments(),self.expr(in_grid=in_grid))
+            line=self.t.line
+            names=self.arguments()
+            dup=next((n for n in names if names.count(n)>1 and n!="~"),None)
+            if dup is not None:   # MATLAB: a parse error, before anything runs
+                raise FxError("NATIVE_REJECTION","anonymous function",f"repeated input argument '{dup}'",
+                              line=line,native_id="MATLAB:mir_error_repeated_input")
+            node=("lambda",names,self.expr(in_grid=in_grid))
         elif s in ("-","+","~") and not (s=="~" and self.tokens[self.i+1].s in (",","]")):
             self.pop()
-            node=("unary",s,self.expr(5,in_grid))
+            node=("unary",s,self.expr(5,in_grid,signed_power or prec > P["^"]))
         elif s=="(":
             self.pop()
             node=self.expr()
             self.pop(")")
+            if node[0] in ("number", "unary"):
+                # remember the parentheses: int64((N)) / int64(-(N)) round the literal to a double first (MATLAB)
+                node=node+("paren",)
+            nxt=self.tokens[self.i]
+            if nxt.s in (".","(","{") and not (in_grid and nxt.gap):
+                # MATLAB: indexing or a field of a parenthesised expression is a parse error ('invalid use of
+                # operator'); its identifier is not supported yet, so refused before anything runs
+                reject(nxt, "Indexing or a field access directly after a parenthesised expression is a MATLAB "
+                            "parse error (invalid use of an operator).")
         elif s in ("[","{"):
             node=self.grid()
         elif s.startswith("'") and len(s)>1:
@@ -114,6 +130,11 @@ class Parser:
                 node=("imag",node)
         else:
             node=("var",self.name())
+        power_count = 0
+        has_signed_rhs = False
+        has_transpose = False
+        deferred = False
+        first_rhs_transposed = False
         while True:
             s=self.t.s
             if in_grid and self.t.gap:
@@ -123,8 +144,19 @@ class Parser:
                     return node
             if s==".":
                 self.pop()
+                if self.t.s == "(":
+                    reject(self.t, "Dynamic field access .(expression) is unsupported in batch scripts. "
+                                   "Use a literal field name when it is known.")
                 node=("field",node,self.name())
             elif s in ("(","{"):
+                if s in ("(", "{") and node[0] == "apply" and node[2] == "(" and self.deferred is None:
+                    # MATLAB (in every context: argument, assignment, nested, bare, for / while / if, anonymous body,
+                    # braces): MATLAB:mir_paren_index_must_be_last. A grouping error such as [1 2 3](k) anywhere in the
+                    # file is reported instead (MATLAB), so this one waits for the end of the parse
+                    self.deferred = FxError("NATIVE_REJECTION", s, "Parenthesis indexing must be last.",
+                                            line=self.t.line, native_id="MATLAB:mir_paren_index_must_be_last")
+                if s == "(" and node[0] == "grid" and not node[2]:
+                    raise FxError("NATIVE_REJECTION", s, "Cannot index an array literal directly.", line=self.t.line, native_id="MATLAB:m_improper_grouping")
                 self.pop()
                 end=")" if s=="(" else "}"
                 args=[]
@@ -140,12 +172,42 @@ class Parser:
                         self.pop()
                 self.pop(end)
                 node=("apply",node,s,args)
-            elif s in ("'",".'"):
+            elif s in ("'",".'") and prec <= P["^"]:
                 op=self.pop()
                 node=("transpose",node,op=="'")
+                has_transpose = True
+                if power_count >= 2 and has_signed_rhs and not deferred:
+                    raise FxError("UNSUPPORTED", "signed power chain with transpose",
+                                  "Parenthesize intermediate powers.", line=self.t.line)
+            elif signed_power and s in ("^", ".^"):
+                return node
             elif s in P and P[s]>=prec:
                 self.pop()
                 rhs=self.expr(P[s]+1,in_grid)
+                if s in ("^", ".^"):
+                    power_count += 1
+                    if power_count == 1:
+                        first_rhs_transposed = self.tokens[self.i - 1].s in ("'", ".'")
+                    has_signed_rhs |= rhs[0] == "unary"
+                    operand = rhs
+                    while operand[0] == "unary":
+                        operand = operand[2]
+                    has_transpose |= operand[0] == "transpose"
+                    if has_signed_rhs and power_count == 2 and has_transpose:
+                        # Only the guarded prefix can prove an error. Retain the
+                        # original refusal if its grouping can affect the ID.
+                        j = self.i
+                        while self.tokens[j].s in ("'", ".'"):
+                            j += 1
+                        final_power = self.tokens[j].s not in ("^", ".^")
+                        node = ("guarded_power", node, s, rhs, first_rhs_transposed, final_power)
+                        deferred = True
+                        continue
+                    if has_signed_rhs and power_count >= 3 and not deferred:
+                        raise FxError("UNSUPPORTED", "signed power chain",
+                                      "Parenthesize intermediate powers.", line=self.t.line)
+                else:
+                    power_count, has_signed_rhs, has_transpose, deferred = 0, False, False, False
                 if s==":":
                     step=("number","1")
                     if self.t.s==":":
@@ -214,7 +276,11 @@ class Parser:
                 other=[]
                 if kind=="if" and self.t.s=="else":
                     self.pop()
-                    self.separator()
+                    # An else clause can start its statement on the same line.
+                    if self.t.s in (";", ",", "\n"):
+                        self.separator()
+                    elif not self.t.gap:
+                        reject(self.t)
                     other=self.block(True)
                 self.pop("end")
                 self.separator()
@@ -255,18 +321,25 @@ class Parser:
                 self.separator()
                 statements.append((t.line,"persistent",names))
                 continue
-            # Support bdclose all, a common command-form close.
-            if t.s in ("cd","addpath") and self.tokens[self.i+1].gap and self.tokens[self.i+1].s not in ("(","=",";","\n",",","<EOF>"):
+            if t.s=="clear" and self.tokens[self.i+1].s=="functions" and self.tokens[self.i+1].gap:
+                self.pop()
+                self.pop()
+                self.separator()
+                statements.append((t.line,"clear_functions"))
+                continue
+            following = self.tokens[self.i+1]
+            format_command = t.s == "format" and IDENT.fullmatch(following.s)
+            if (format_command or t.s in ("cd","addpath","load","save")) and following.gap and following.s not in ("(","=",";","\n",",","<EOF>"):
                 command=self.pop()
-                pieces=[]
+                words=[]
                 while self.t.s not in (";","\n",",","<EOF>"):
-                    if self.t.gap and pieces:
-                        reject(self.t,"Use parentheses for paths containing spaces or multiple arguments")
-                    pieces.append(self.pop())
-                path="".join(pieces)
-                if path.startswith("'") and path.endswith("'"):
-                    path=path[1:-1].replace("''","'")
-                node=("apply",("var",command),"(",[("char",path)])
+                    if self.t.gap or not words:
+                        words.append("")
+                    words[-1]+=self.pop()
+                if command in ("cd","addpath") and len(words)!=1:
+                    reject(t,"Use parentheses for multiple arguments")
+                args=[("char",w[1:-1].replace("''","'") if w.startswith("'") and w.endswith("'") else w) for w in words]
+                node=("apply",("var",command),"(",args)
             elif t.s=="bdclose" and self.tokens[self.i+1].s=="all":
                 self.pop()
                 self.pop()
@@ -293,6 +366,19 @@ class Parser:
         return args
 
     def functions(self):
+        try:
+            result = self._functions()
+        except FxError as e:
+            if self.deferred is not None and e.detail.get("native_id") not in (None, "MATLAB:m_improper_grouping"):
+                # which of two parse errors MATLAB reports is not determined here: refuse
+                raise FxError("UNSUPPORTED", e.where, "Two MATLAB parse errors in this file; which one "
+                              "MATLAB reports is not determined.", line=e.detail.get("line")) from None
+            raise
+        if self.deferred is not None:
+            raise self.deferred
+        return result
+
+    def _functions(self):
         while self.t.s in ("\n",";"):
             self.pop()
         result={}
@@ -327,6 +413,8 @@ class Parser:
             if name in result:
                 reject(self.t,"Duplicate function definition")
             result[name]=((name,args,outputs),body)
+            if script:
+                main.extend(self.block(script=True))
         if self.t.s!="<EOF>":
             reject(self.t)
         if script:

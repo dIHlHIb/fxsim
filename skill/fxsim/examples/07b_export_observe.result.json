@@ -1,23 +1,24 @@
 {
  "command": "cd <fxsim tree root> && python3 -I engine/fxexport < <skill dir>/examples/07b_export_observe.json",
  "exit_code": 0,
- "note": "Output captured from this example. Absolute paths use <fxsim tree root>.",
+ "wall_s": 0.33,
+ "note": "Example output captured from fxsim. Long lists are trimmed to their first items.",
  "stdout": {
   "status": "ok",
   "model": "biquad_x2_opt",
   "files": {
-   "biquad_x2_opt.slx": "20ea365a4b25dfb274f24a2f09ec6c8ea94eb25fdd7a1b2baac8a5d753a3600a",
-   "biquad_x2_opt_io.json": "b6369bdb39651ad9326bbade00ebf84d1ca88c09f15184044e72ffcaa4478b59",
-   "check_biquad_x2_opt.m": "64c30e11a1f164f585141e2e021831987a5b34da25d146ca06e13f60cf0a97cd",
-   "manifest.json": "7dd49c9642f5ba4bcbeb2b7c5de6f08cc28a792af9bf7e94d4adcc72235c9ea5"
+   "biquad_x2_opt.slx": "b097cbbdd129b0db07ab0894fa43ead62218a287f499aa8c2e2d7720a970937d",
+   "biquad_x2_opt_io.json": "b100f7d23a2e40b36c65c743f8bdb5f6ccb00fef950419d6a3f19eb09f823f42",
+   "check_biquad_x2_opt.m": "27ce7c25d97865772f911e35350bb45e3fa005f2b2fdea9fd9fd36b32b9420fd",
+   "manifest.json": "1289d2f1a565e1ef6c6b9c385a8201c822ed154a04353a1c4713523e09c0521e"
   },
   "blocks": 25,
   "multirate": false,
   "hw_profile": "host",
   "outputs": [
    {
-    "port": "Q0_S_obs",
-    "root_block": "Q0_S_obs",
+    "port": "y",
+    "root_block": "y",
     "width": 1,
     "samples": 512,
     "type": "1,18,16",
@@ -25,8 +26,8 @@
     "offset": 0.0
    },
    {
-    "port": "y",
-    "root_block": "y",
+    "port": "Q0_S_obs",
+    "root_block": "Q0_S_obs",
     "width": 1,
     "samples": 512,
     "type": "1,18,16",
@@ -51,10 +52,10 @@
     ]
    },
    "reader_ignored_parameters": {
-    "Q0_S_obs": [
+    "y": [
      "OutDataTypeStr"
     ],
-    "y": [
+    "Q0_S_obs": [
      "OutDataTypeStr"
     ]
    }
@@ -151,7 +152,7 @@
   "check_command": "cd('<fxsim tree root>/runs/export/biquad_x2_opt'); r = check_biquad_x2_opt; fprintf('FXSIM_VERDICT %s\\n', r.verdict)",
   "check_batch_command": "matlab -batch \"cd('<fxsim tree root>/runs/export/biquad_x2_opt'); r = check_biquad_x2_opt; fprintf('FXSIM_VERDICT %s\\n', r.verdict)\"",
   "check_batch_command_here": "matlab -batch \"r = check_biquad_x2_opt; fprintf('FXSIM_VERDICT %s\\n', r.verdict)\"",
-  "verdicts": "PASS: every sample and every compiled type equal; FAIL: a difference (first_diff says where); INCOMPLETE: every compared sample equal but something could not be compared (reason says what) -- only PASS verifies the package. The script prints one JSON line and returns it as r; the commands then print 'FXSIM_VERDICT <verdict>'. Read that line: the process status can be 0 after a failed model check on macOS with MATLAB R2026b",
-  "input_sha256": "da23f4f3c730ee07c1679270a1204f5f3205c611e8084362a9e2d56328f8a0a7"
+  "verdicts": "PASS: every sample and every compiled type equal; FAIL: a difference (first_diff says where); INCOMPLETE: every compared sample equal but something could not be compared (reason says what) -- only PASS verifies the package. The script prints one JSON line and returns it as r; the commands then print 'FXSIM_VERDICT <verdict>'. Read that line: the process status can be 0 after a failed model check (MATLAB on macOS)",
+  "input_sha256": "c578a979d5d03ba00ed211f67bb62422cc42fe210c529a2708ff6b0721b82380"
  }
 }

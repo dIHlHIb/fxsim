@@ -1,5 +1,5 @@
 """Lower supported block configurations. Each block is rewritten
-into engine blocks that every path supports, so the Python path, the C core, fxcodegen and fxverilog all run them:
+into engine blocks that every path supports, so the Python path, the C core and fxcodegen all run them:
 
   untyped (engine/fxhdl.py lower, before types):
     SignalSpecification  identity; a declared type must equal the input's (TYPE_MISMATCH), Dimensions checked by the
@@ -44,7 +44,7 @@ DEFAULTS = {"SignalSpecification": {"Dimensions": "-1", "OutDataTypeStr": "Inher
                                               "includeCurrent": "off", "samptime": "-1"},
             "BusAssignment": {"AssignedSignals": "signal1"}}   # the library defaults
 ALLOWED = {"Reshape.OutputDimensionality": ("1-D array", "Column vector (2-D)", "Row vector (2-D)",
-                                           "Customize"),   # 
+                                           "Customize"),
            "ManualSwitch.sw": ("0", "1"), "Assertion.Enabled": ("on", "off"),
            "Assertion.StopWhenAssertionFail": ("on", "off"),
            "Math.Operator": ("conj", "mod", "square", "magnitude^2", "reciprocal", "rem", "transpose", "hermitian"),
@@ -55,16 +55,16 @@ ALLOWED = {"Reshape.OutputDimensionality": ("1-D array", "Column vector (2-D)", 
 # Additional Math Function operators:
 MATH_IDENTITY = ("conj", "transpose", "hermitian")             # untyped: the input unchanged
 MATH_TYPED = ("mod", "square", "magnitude^2", "reciprocal", "rem")   # typed rewrites (the input types probed)
-# rejected by Simulink R2026b on every recorded fixed-point / integer input (PortValidationInputError); the engine
-# has no double signals, so they are refused on every input
+# rejected by Simulink on every recorded fixed-point / integer input (PortValidationInputError); the engine
+# does not run them on double signals either, so they are refused on every input
 MATH_REJECTED = ("exp", "log", "10^u", "log10", "pow", "hypot")
-# the recorded input types and OutDataTypeStr values of the recordings operators (strict: nothing else is accepted)
-MATH_L18_IN = {"square": ((1, 16, 8), (0, 8, 0)), "magnitude^2": ((1, 16, 8), (0, 8, 0)),
+# the recorded input types and OutDataTypeStr values of these operators (strict: nothing else is accepted)
+MATH_IN_TYPES = {"square": ((1, 16, 8), (0, 8, 0)), "magnitude^2": ((1, 16, 8), (0, 8, 0)),
                "reciprocal": ((1, 16, 8), (0, 8, 0)), "transpose": ((1, 16, 8), (0, 8, 0)),
                "hermitian": ((1, 16, 8),), "rem": ((0, 8, 0),)}
-MATH_L18_OUT = ("Inherit: Same as first input", "fixdt(1,24,12)")
-# recorded Simulink rejections among the recordings operators by input type (Simulink:blocks:PortValidationInputError)
-MATH_L18_REJECTED = {("hermitian", (0, 8, 0)), ("rem", (1, 16, 8))}
+MATH_OUT_TYPES = ("Inherit: Same as first input", "fixdt(1,24,12)")
+# recorded Simulink rejections among these operators by input type (Simulink:blocks:PortValidationInputError)
+MATH_TYPE_REJECTED = {("hermitian", (0, 8, 0)), ("rem", (1, 16, 8))}
 
 
 def math_op(b):
@@ -96,14 +96,12 @@ def dims_of(text, where):
 def params(n, b):
     """Checked parameters (defaults filled) of block n."""
     if b.get("type") == "BitReduce" and "mode" not in b:
-        # the library default is now recorded -- recordings (a freshly placed Bit Reduce:
-        # mode 'AND') and a recording of library blocks; AND itself is recorded
+        # the library default (a freshly placed Bit Reduce) is mode 'AND'
         b = dict(b, mode="AND")
     if b.get("type") == "ManualSwitch" and "sw" not in b:
-        # the library block's table has no position (varsize / SampleTime only) and every
-        # recording sets sw, so a left-out position is not assumed (the export would write the guess)
+        # the library block's table has no position (varsize / SampleTime only), so a left-out position is not assumed (the export would write the guess)
         _refuse("design.blocks.%s.sw" % n, "Manual Switch without sw: give '1' (input 1) or '0' (input 2); the "
-                "library block's position is not recorded", "MISSING_FIELD")
+                "library block's position is not verified against MATLAB", "MISSING_FIELD")
     t = b["type"]
     where = "design.blocks." + n
     p = dict(DEFAULTS[t])
@@ -125,7 +123,7 @@ def params(n, b):
                         "supported; leave it 'auto'" % v)
             continue
         if k not in DEFAULTS[t] and __import__("fxgraph_lib").DESIGN_RANGE_RE.match(k):
-            # recordings (3): OutMin / OutMax of a Signal Specification ... are real parameters
+            # OutMin / OutMax of a Signal Specification ... are real parameters
             if str(v).strip() not in ("[]", ""):
                 _refuse(where + "." + k, "design range %s = %r is not supported: Simulink uses design minimum / "
                         "maximum values to choose types and to check parameters, which this engine does not model; "
@@ -137,23 +135,22 @@ def params(n, b):
     if t == "Math" and math_op(b) == "conj" and p["OutDataTypeStr"] not in (DEFAULTS["Math"]["OutDataTypeStr"],
                                                                           "Inherit: Inherit via internal rule"):
         # (the internal rule is recorded too -- the input's type, values equal)
-        # recordings (README, conj): an explicit fixdt(1,17,8) has no effect (the output keeps the input's type);
-        # class: any other text ('bogus', another inherit rule) was answered the same way
+        # an explicit output type has no effect (the output keeps the input's type),
+        # whatever the text says
         import fxcore
         ot_ = p["OutDataTypeStr"]
         if fxcore.parse_type(ot_) is None:
             G_ = __import__("fxgraph_lib")
             if re.match(r"^\s*(Inherit:|boolean\s*$|double\s*$|single\s*$)", ot_):
                 _refuse(where + ".OutDataTypeStr", "conj with OutDataTypeStr %r: only the library rule, the internal "
-                        "rule and an explicit fixed-point type (none has an effect) are recorded" % ot_)
+                        "rule and an explicit fixed-point type (none has an effect) are supported" % ot_)
             raise G_._type_text_error(where + ".OutDataTypeStr", ot_)
     for k, v in p.items():
         al = ALLOWED.get("%s.%s" % (t, k))
         if al and v not in al:
-            _refuse(where + "." + k, "%s=%r (recorded: %s)" % (k, v, ", ".join(repr(x) for x in al)))
+            _refuse(where + "." + k, "%s=%r (supported: %s)" % (k, v, ", ".join(repr(x) for x in al)))
     if t == "Reshape" and p["OutputDimensionality"] == "Customize":
-        # OutputDimensions [1 1 0] was answered (the scalar path is an identity); Simulink
-        # rejects any dimension that is not a positive integer at set_param (Simulink:Engine:InvSignalDims). The
+        # Simulink rejects any dimension that is not a positive integer at set_param (Simulink:Engine:InvSignalDims). The
         # element count against the input is checked by the vector pass (fxvector) and below for a scalar
         import fxvector
         dims_ = fxvector._ints(p["OutputDimensions"], where + ".OutputDimensions")
@@ -161,8 +158,8 @@ def params(n, b):
             _refuse(where + ".OutputDimensions", "Reshape OutputDimensions %s: Simulink rejects dimensions that are "
                     "not positive integers (Simulink:Engine:InvSignalDims)" % p["OutputDimensions"], "BAD_PARAM")
         if len(dims_) != 2:
-            _refuse(where + ".OutputDimensions", "Reshape Customize with %d dimension(s) %s: only two dimensions were "
-                    "recorded" % (len(dims_), dims_))
+            _refuse(where + ".OutputDimensions", "Reshape Customize with %d dimension(s) %s: only two dimensions are "
+                    "supported" % (len(dims_), dims_))
     if t == "Assertion" and p["AssertionFailFcn"]:
         _refuse(where + ".AssertionFailFcn", "an AssertionFailFcn (MATLAB code run on each failure) cannot run here")
     return p
@@ -190,7 +187,7 @@ def has(spec):
 
 
 def _num(v, where):
-    # through fxnum first (Fraction() read '1_0', other digit scripts and '20/2' as 10)
+    # through fxnum first (Fraction() would accept '1_0', other digit scripts and '20/2')
     import parameter_bounds
     c = parameter_bounds.number(v, where)
     try:
@@ -234,8 +231,8 @@ def lower_untyped(spec, info):
         t = b["type"]
         if t == "Math" and math_op(b) in MATH_REJECTED:
             _refuse("design.blocks.%s.Operator" % n, "Math Function %s takes floating-point inputs only: Simulink "
-                    'R2026b rejects it on fixed-point and integer inputs (Simulink:blocks:PortValidationInputError'
-                    '), and the engine has no double signals' % math_op(b), "PORT_TYPE_INVALID")
+                    "rejects it on fixed-point and integer inputs (Simulink:blocks:PortValidationInputError), and "
+                    "fxsim does not run it on double inputs" % math_op(b), "PORT_TYPE_INVALID")
         if t == "Math" and math_op(b) in MATH_TYPED:
             continue   # mod, square, magnitude^2, reciprocal, rem: typed rewrites
         p = params(n, b)
@@ -253,7 +250,8 @@ def lower_untyped(spec, info):
         del blocks[n]
         removed.add(n)
         if t == "SignalSpecification":
-            # parsed as numbers (the text with its spaces removed read "[11]" as [1 1])
+            # the dimensions are parsed as numbers, not as text with its spaces removed (which would read
+            # "[1 1]" as [11])
             dims = dims_of(p["Dimensions"], where + ".Dimensions")
             if dims is not None and math.prod(dims) != 1:
                 _refuse(where + ".Dimensions", "Dimensions %s on a scalar signal (Simulink: PortDimsMismatch)"
@@ -280,12 +278,11 @@ def lower_untyped(spec, info):
             info.setdefault("conj_real", []).append((n, src[(n, 1)]))
             alias[n] = src[(n, 1)]
         elif t == "Math":   # transpose / hermitian of a scalar: the input unchanged
-            # (RndMeth and saturation do not matter for this identity; replayed equal)
-            if p["OutDataTypeStr"] not in MATH_L18_OUT and math_op(b) != "transpose":
-                # (transpose keeps the input's type whatever OutDataTypeStr says -- internal rule,
-                # fixdt(0,24,27), fixdt(1,8,0) ... all gave the input type, values unchanged; 16 / 16 equal)
-                _refuse(where + ".OutDataTypeStr", "Math Function %s with OutDataTypeStr %r: recorded with %s only "
-                        "(it keeps the input's type)" % (math_op(b), p["OutDataTypeStr"], " / ".join(MATH_L18_OUT)))
+            # (RndMeth and saturation do not matter for this identity)
+            if p["OutDataTypeStr"] not in MATH_OUT_TYPES and math_op(b) != "transpose":
+                # (transpose keeps the input's type whatever OutDataTypeStr says, values unchanged)
+                _refuse(where + ".OutDataTypeStr", "Math Function %s with OutDataTypeStr %r: supported with %s only "
+                        "(it keeps the input's type)" % (math_op(b), p["OutDataTypeStr"], " / ".join(MATH_OUT_TYPES)))
             info.setdefault("math_identity", []).append((n, src[(n, 1)], math_op(b)))
             alias[n] = src[(n, 1)]
         elif t == "Assertion":
@@ -365,7 +362,7 @@ def post_compile(d, info, port_block):
         tb = d.otype.get(port_block(b[0], b[1], "design.blocks." + n))
         if ta != tb:
             _refuse("design.blocks." + n, "Manual Switch inputs of the types %s and %s: the output type rule for "
-                    "different input types is not determined by the recordings"
+                    "different input types is not supported"
                     % (G._tstr(ta) if ta not in (None, G.BOOL) else ta, G._tstr(tb) if tb not in (None, G.BOOL) else tb))
     for n, s in info.get("conj_real", []):
         t = d.otype.get(port_block(s[0], s[1], "design.blocks." + n))
@@ -374,34 +371,34 @@ def post_compile(d, info, port_block):
                     "PortValidationInputError)", "PORT_TYPE_INVALID")
     for n, s, op in info.get("math_identity", []):
         t = d.otype.get(port_block(s[0], s[1], "design.blocks." + n))
-        _math_l18_type(n, op, t)
+        _math_input_type(n, op, t)
 
 
-def _math_l18_type(n, op, t):
-    """The recordings operators take the recorded input types only; the recorded Simulink rejections are
+def _math_input_type(n, op, t):
+    """These Math Function operators take the verified input types only; Simulink's rejections are
     PORT_TYPE_INVALID."""
     import fxgraph_lib as G
     where = "design.blocks." + n
     if t is None:
         _refuse(where, "the input type of Math Function %s is not known" % op)
-    if (op, t) in MATH_L18_REJECTED or (op == "hermitian" and (t == G.BOOL or not t[0])):
-        _refuse(where, "Math Function %s of %s: Simulink R2026b rejects this input type "
+    if (op, t) in MATH_TYPE_REJECTED or (op == "hermitian" and (t == G.BOOL or not t[0])):
+        _refuse(where, "Math Function %s of %s: Simulink rejects this input type "
                 "(Simulink:blocks:PortValidationInputError)"
                 % (op, "boolean" if t == G.BOOL else G._tstr(t)), "PORT_TYPE_INVALID")
     if op == "transpose":
         return   # any fixed-point input and boolean: the input unchanged
     if op in ("square", "magnitude^2", "reciprocal") and t != G.BOOL:
-        return   # any fixed-point input (replayed equal, 0 differences; transpose: sfix16_En1 too)
+        return   # any fixed-point input (transpose: sfix16_En1 too)
     if op == "rem":
-        # Simulink runs rem on the integer classes int8 .. uint32 only (both signs, 15 / 15 equal)
-        # and rejects every other type (fixdt(1,32,-3), sfix16_En1 ...: 13 / 13)
+        # Simulink runs rem on the integer classes int8 .. uint32 only (both signs)
+        # and rejects every other type (fixdt(1,32,-3), sfix16_En1 ...)
         if t == G.BOOL or t[2] != 0 or t[1] not in (8, 16, 32):
             _refuse(where, "Math Function rem of %s: Simulink accepts the integer classes int8 .. uint32 only "
                     "(PortValidationInputError)" % ("boolean" if t == G.BOOL else G._tstr(t)), "PORT_TYPE_INVALID")
         return
-    if t not in MATH_L18_IN[op]:
-        _refuse(where, "Math Function %s of %s: recorded for %s only"
-                % (op, "boolean" if t == G.BOOL else G._tstr(t), ", ".join(G._tstr(x) for x in MATH_L18_IN[op])))
+    if t not in MATH_IN_TYPES[op]:
+        _refuse(where, "Math Function %s of %s: supported for %s only"
+                % (op, "boolean" if t == G.BOOL else G._tstr(t), ", ".join(G._tstr(x) for x in MATH_IN_TYPES[op])))
 
 
 # ---------------------------------------------------------------- typed (fxhdl.typed_rewrite)
@@ -414,8 +411,7 @@ def provisional(spec):
     """Placeholders with the right ports for the typed blocks until compile() knows their input types. Each has the
     output type of the block it stands for (Bias, Increment / Decrement and mod: their input's type; Bit Reduce:
     ufix1), so a loop through one can be typed with the placeholder in place (typed_rewrite's probe) -- a
-    placeholder is never left in a compiled design (a Bias in a loop
-    stayed a Gain 1 of an inherited type and computed 0, 1, 2, 3 for 0, 2, 4, 6)."""
+    placeholder is never left in a compiled design."""
     blocks = dict(spec["blocks"])
     for n in typed_blocks(spec):
         t = blocks[n]["type"]
@@ -428,7 +424,7 @@ def provisional(spec):
             blocks[n] = {"type": "Gain", "Gain": "1", "OutDataTypeStr": "Inherit: Same as input"
                          if od == "Inherit: Same as first input" else od}
         elif t == "BitReduce":   # ufix1, as recorded; a Compare To Constant may only
-            # output boolean / uint8, so it could not stand for it -- every probe through a Bit Reduce loop failed
+            # output boolean / uint8, so it could not stand for it
             blocks[n] = {"type": "DataTypeConversion", "OutDataTypeStr": "fixdt(0,1,0)", "RndMeth": "Floor",
                          "SaturateOnIntegerOverflow": "off"}
         else:
@@ -443,8 +439,7 @@ def _fx(t):
 def _const(nm, v, t):
     """A Constant of type t holding the exact value v. The literal is written as m*2^e (m odd), which MATLAB and the
     engine evaluate exactly as long as m fits a double's 53 bits -- whatever t's word length (Bias /
-    Increment / Decrement on 63 .. 128-bit words, refused before for the word length alone); a value that needs more
-    significant bits is refused."""
+    Increment / Decrement on 63 .. 128-bit words); a value that needs more significant bits is refused."""
     v = Fraction(v)
     if v == 0:
         return {"type": "Constant", "Value": "0", "OutDataTypeStr": _fx(t)}
@@ -464,8 +459,8 @@ def _const(nm, v, t):
 
 def _loop_unanchored(blocks, lines, n):
     """True when block n sits on a feedback loop in which no block has an explicit (non-inherited) output type and
-    which is not the recorded shape: the loop's types then come from the engine's loop seed, not from anything
-    Simulink was seen doing. The recorded shape is accepted (below)."""
+    which is not the recorded shape: the loop's types then come from the engine's loop seed, not from a verified
+    Simulink result. The recorded shape is accepted (below)."""
     fwd, bwd = {}, {}
     for l in lines:
         fwd.setdefault(l["src"], set()).add(l["dst"])
@@ -487,10 +482,10 @@ def _loop_unanchored(blocks, lines, n):
         od = str((blocks.get(y) or {}).get("OutDataTypeStr", "Inherit")).strip()
         if od and not od.startswith("Inherit"):
             return False
-    # the recorded shape (19 / 19 PASS in Simulink, no warnings), wired exactly so:
+    # the verified shape (Simulink, no warnings), wired exactly so:
     # outside -> Sum port 1, Sum -> block port 1, block -> Unit Delay, Unit Delay -> Sum port 2; the Sum "++" of the
     # internal rule or 'Inherit: Same as first input'. Its types and parameters are checked after the probe
-    # (_recorded_loop; recordings: the structure alone let unrecorded types, parameters and wirings through)
+    # (_recorded_loop: the structure alone would let unverified types, parameters and wirings through)
     others = sorted(loop - {n}, key=lambda y: (blocks.get(y) or {}).get("type", ""))
     kinds = [(blocks.get(y) or {}).get("type") for y in others]
     if kinds == ["Sum", "UnitDelay"]:
@@ -519,18 +514,18 @@ def _loop_unanchored(blocks, lines, n):
 
 # the configurations recorded in inheritance-typed loops: (block type, Sum output rule, input type, parameter) --
 # parameter: (Bias value, saturation) for a Bias, the Constant divisor for mod, None otherwise.
-# recordings (19 / 19 PASS) and recordings (25 / 25 PASS), both in Simulink without warnings
+# (all run in Simulink without warnings)
 _IR, _SF = "Inherit: Inherit via internal rule", "Inherit: Same as first input"
 _INT8, _S12E4, _INT16 = (1, 8, 0), (1, 12, 4), (1, 16, 0)
 _LOOP_RECORDED = set()
 for _t in ("Bias", "IncrementRealWorld", "IncrementStoredInteger", "DecrementRealWorld", "DecrementStoredInteger"):
     _pp = (Fraction(1), "off") if _t == "Bias" else None
     for _m in (_IR, _SF):
-        _LOOP_RECORDED.add((_t, _m, _INT8, _pp))                                     # 
-    _LOOP_RECORDED.add((_t, _SF, _S12E4, _pp))                                       # 
+        _LOOP_RECORDED.add((_t, _m, _INT8, _pp))
+    _LOOP_RECORDED.add((_t, _SF, _S12E4, _pp))
 for _m in (_IR, _SF):
-    _LOOP_RECORDED.update({("Math", _m, _INT8, Fraction(5)), ("Math", _m, _INT16, Fraction(5))})   # 
-for _ty in ((0, 8, 0), (0, 16, 0), (1, 16, 0), (1, 16, 8)):                          # 
+    _LOOP_RECORDED.update({("Math", _m, _INT8, Fraction(5)), ("Math", _m, _INT16, Fraction(5))})
+for _ty in ((0, 8, 0), (0, 16, 0), (1, 16, 0), (1, 16, 8)):
     for _m in (_IR, _SF):
         _LOOP_RECORDED.update({("Bias", _m, _ty, (Fraction(1), "off")), ("IncrementStoredInteger", _m, _ty, None)})
 _LOOP_RECORDED.update({("Bias", _SF, (1, 10, 3), (Fraction(1), "off")), ("IncrementStoredInteger", _SF, (1, 10, 3), None)})
@@ -555,7 +550,7 @@ def _recorded_loop(where, t, b, ty, mode, blocks, lines, n):
     if not ok_:
         import fxgraph_lib as G
         _refuse(where, ('%s of %s in a loop typed by inheritance only '
-            '(Sum %s): this configuration was not recorded; '
+            '(Sum %s): this configuration is not supported; '
             'give a block in the loop an explicit output type') % (t, G._tstr(ty), mode))
 
 
@@ -582,7 +577,7 @@ def typed_rewrite(spec, probe, hw=None):
         shape = _loop_unanchored(blocks, lines, n) if t != "Ground" else False
         if shape is True:
             _refuse(where, "%s inside a feedback loop whose types come from inheritance only (no block in the loop "
-                    "has an explicit output type): not recorded; give a block in the loop an "
+                    "has an explicit output type): not supported; give a block in the loop an "
                     "explicit output type" % t)
 
         def w(s_, d_, port=1):
@@ -595,7 +590,7 @@ def typed_rewrite(spec, probe, hw=None):
             ok_ = len(users) == 1 and blocks.get(users[0]["dst"], {}).get("type") == "Sum"
             if not ok_:
                 _refuse(where, "Ground feeding anything but one Sum input: its type comes from back-propagation, "
-                        "recorded only into a Sum")
+                        "supported only into a Sum")
             s_ = users[0]["dst"]
             others = sorted(int(l.get("dport", 1)) for l in lines if l["dst"] == s_ and l["src"] != n)
             if not others:
@@ -605,10 +600,9 @@ def typed_rewrite(spec, probe, hw=None):
             if (len(sins) if not sins.isdigit() else int(sins)) != 2 or \
                     str(sb.get("OutDataTypeStr", "Inherit: Inherit via internal rule")).strip() != \
                     "Inherit: Inherit via internal rule":
-                # recorded: a two-input Sum of inherited output type; its compiled type in a
-                # wider or explicitly typed Sum was not
-                _refuse(where, ('Ground into a Sum other than two-input with an inherited '
-                    'output type (only that configuration was recorded)'))
+                # only a two-input Sum of inherited output type is verified
+                _refuse(where, "Ground into a Sum other than two-input with an inherited output type is not "
+                        "supported")
             up, stack = set(), [l["src"] for l in lines if l["dst"] == s_ and l["src"] != n]
             while stack:
                 y = stack.pop()
@@ -617,7 +611,7 @@ def typed_rewrite(spec, probe, hw=None):
                 up.add(y)
                 stack += [l["src"] for l in lines if l["dst"] == y]
             if s_ in up:
-                _refuse(where, "Ground into a Sum inside a feedback loop (not recorded)")
+                _refuse(where, "Ground into a Sum inside a feedback loop is not supported")
             ts = probe(cur, [(s_, others[0])])
             if not ts or ts[0] is None or ts[0] == G.BOOL:
                 _refuse(where, "the type of the Sum's other input is not known")
@@ -633,7 +627,7 @@ def typed_rewrite(spec, probe, hw=None):
                     _refuse(where, "Math Function mod of %s: only the integer classes int8 .. uint32 are accepted "
                             "(Simulink: PortValidationInputError)" % (tt,), "PORT_TYPE_INVALID")
             if ts[0] != ts[1]:
-                _refuse(where, "Math Function mod of %s and %s (one integer class recorded)"
+                _refuse(where, "Math Function mod of %s and %s (only one integer class on both inputs is supported)"
                         % (G._tstr(ts[0]), G._tstr(ts[1])), "TYPE_MISMATCH")
             probed = [(1, ts[0]), (2, ts[1])]
             if isinstance(shape, str):
@@ -641,7 +635,7 @@ def typed_rewrite(spec, probe, hw=None):
             dsrc = src.get(2)
             db = blocks.get(dsrc[0], {}) if dsrc else {}
             if db.get("type") != "Constant":
-                # a signal divisor, int8 .. int32 / uint8 .. uint16, 12 / 12 equal -- u - floor(u /
+                # a signal divisor, int8 .. int32 / uint8 .. uint16 -- u - floor(u /
                 # v) * v, and mod(u, 0) = u
                 dv = None
             else:
@@ -649,7 +643,7 @@ def typed_rewrite(spec, probe, hw=None):
                 if dv.denominator != 1:
                     _refuse(where, "a non-integer divisor")
             p = params(n, b)
-            # recordings (recordings xmm*): Simulink ignores OutDataTypeStr for mod -- fixdt(1,16,0) or the internal
+            # Simulink ignores OutDataTypeStr for mod -- fixdt(1,16,0) or the internal
             # rule, the output keeps the input's integer class (as rem does); every one of those records equal
             ty = ts[0]
             s, wl = ty[0], ty[1]
@@ -708,8 +702,7 @@ def typed_rewrite(spec, probe, hw=None):
                     _refuse(where, "input %d is not connected" % k, "BAD_CONNECTION")
             ts = probe(cur, [(n, k) for k in range(1, nin + 1)])
             if (not ts or None in ts) and _from_complex(cur, n):
-                # Math square / magnitude^2 of a complex signal reached an internal error (a probe of the
-                # complex signal has no real type); complex Math is not modelled (Simulink accepts it)
+                # complex Math (square / magnitude^2 of a complex signal) is not modelled (Simulink accepts it)
                 _refuse(where, "Math Function %s of a complex signal is not supported (complex signals: Sum, Product, "
                         "Gain, Unit Delay, conj and the Real-Imag blocks)" % op)
             if not ts or None in ts:
@@ -717,40 +710,38 @@ def typed_rewrite(spec, probe, hw=None):
                         "typed by back propagation or an internal rule resolved later, or a loop "
                         "whose types depend on the order of resolution); give the source an explicit output type" % op)
             for tt in ts:
-                _math_l18_type(n, op, tt)
+                _math_input_type(n, op, tt)
             if op == "rem" and ts[1] != ts[0]:
-                _refuse(where, "Math Function rem of %s and %s (recorded with one type on both inputs)"
+                _refuse(where, "Math Function rem of %s and %s (supported only with one type on both inputs)"
                         % (G._tstr(ts[0]), G._tstr(ts[1])))
             probed = [(k + 1, tt) for k, tt in enumerate(ts)]
             if isinstance(shape, str):
                 _recorded_loop(where, t, b, ts[0], shape, blocks, lines, n)
             p = params(n, b)
             rnd, sat = p["RndMeth"], p["SaturateOnIntegerOverflow"]
-            # recordings (recordings xmm*): rem of integers is exact -- RndMeth and saturation do not matter (Simulink
-            # ran Nearest / Round / Simplest and saturation off, equal)
+            # rem of integers is exact -- RndMeth and saturation do not matter
             od = p["OutDataTypeStr"]
             ty = ts[0]
             internal = od == "Inherit: Inherit via internal rule"
-            if od not in MATH_L18_OUT and not internal and G._fixdt(od, where + ".OutDataTypeStr") is None:
-                _refuse(where + ".OutDataTypeStr", "Math Function %s with OutDataTypeStr %r: recorded with %s, an "
-                        "explicit fixdt or the internal rule" % (op, od, " / ".join(MATH_L18_OUT)))
-            # rem keeps the input type whatever OutDataTypeStr says (recorded: fixdt(1,24,12) gave uint8)
+            if od not in MATH_OUT_TYPES and not internal and G._fixdt(od, where + ".OutDataTypeStr") is None:
+                _refuse(where + ".OutDataTypeStr", "Math Function %s with OutDataTypeStr %r: supported: %s, an "
+                        "explicit fixdt or the internal rule" % (op, od, " / ".join(MATH_OUT_TYPES)))
+            # rem keeps the input type whatever OutDataTypeStr says
             out = ty if od == "Inherit: Same as first input" or op == "rem" else None if internal else \
                 G._fixdt(od, where + ".OutDataTypeStr")
             if internal and op == "reciprocal":
                 # reciprocal's internal rule keeps the input's signedness and word length with
-                # fraction length wl - 1 - s - fl (sfix16_En8 -> sfix16_En6, ufix8 -> ufix8_En7, sfix32_En3 ->
-                # sfix32_En27, ufix16_En15 -> uint16, sfix8_En8 -> sfix8_E2, sfix8_E7 -> sfix8_En13)
+                # fraction length wl - 1 - s - fl (for example sfix16_En8 -> sfix16_En6)
                 out = (ty[0], ty[1], ty[1] - 1 - ty[0] - ty[2])
-                # recordings (28 / 28 host odd widths; recordings re-check: sfix12 -> sfix16_En10): on host
+                # on host
                 # hardware the word length rounds up to the next native word (8 / 16 / 32), the fraction length stays
-                # wl - 1 - s - fl of the input's word; ASIC / FPGA (39 / 39), native widths and 33 bits keep the input's
+                # wl - 1 - s - fl of the input's word (sfix12 -> sfix16_En10); ASIC / FPGA, native widths and 33 bits keep the input's
                 words = [w_ for w_ in G.hw_words(hw) if w_ >= ty[1]]
                 if words:
                     out = (ty[0], min(words), out[2])
             if op in ("square", "magnitude^2"):
                 # the exact square, rounded to floor in the output type and saturated (magnitude^2 of a real
-                # signal is its square); recorded 22 / 22 steps
+                # signal is its square)
                 new[n] = {"type": "Product", "Inputs": "**", "OutDataTypeStr": "Inherit: Inherit via internal rule"
                           if out is None else _fx(out), "RndMeth": rnd, "SaturateOnIntegerOverflow": sat}
                 w(src[1], n, 1)
@@ -794,14 +785,12 @@ def typed_rewrite(spec, probe, hw=None):
         else:
             ts = probe(cur, [(n, 1)])
             if not ts or ts[0] is None:
-                # recordings #4: the message named a loop where there was none (a back-propagated DTC or an
-                # internal-rule Sum feeding the block)
                 _refuse(where, "the input type of %s is not known before its rewrite: its source takes its type from "
                         "back propagation or an internal rule resolved later (or a loop whose types depend on the order "
                         "of resolution); give the source an explicit output type" % t)
             ty = ts[0]
             if ty == G.BOOL:
-                _refuse(where, "%s of a boolean input (not recorded)" % t)
+                _refuse(where, "%s of a boolean input is not supported" % t)
             probed = [(1, ty)]
             if isinstance(shape, str):
                 _recorded_loop(where, t, b, ty, shape, blocks, lines, n)
@@ -849,17 +838,14 @@ def typed_rewrite(spec, probe, hw=None):
                 if t == "Bias":
                     bv = _num(p["Bias"], where + ".Bias")
                     q_ = bv / lsb
-                    # a tie rounds up on both sides: the positive half was recorded, the negative
-                    # half too (31 cases, 372 / 372 samples half up) -- no refusal for it any more
+                    # a tie rounds up on both sides (positive and negative halves) -- no refusal for it
                     qi = (q_.numerator * 2 + q_.denominator) // (2 * q_.denominator)   # nearest, half up
-                    # recordings (max + 0.5 / + 1 LSB run in Simulink, 4 cases;
-                    # its 960-case grid: every parameter overflows iff <= min - 1 LSB or > max + 1 LSB)
+                    # max + 0.5 / + 1 LSB run in Simulink; a parameter overflows iff <= min - 1 LSB or > max + 1 LSB
                     # the one parameter-overflow rule (PORT_TYPE_INVALID, simulink_rejects), and only
-                    # under ParameterOverflowMsg 'error' -- with 'warning' / 'none' Simulink saturates (it was
-                    # BAD_PARAM and refused whatever the setting)
+                    # under ParameterOverflowMsg 'error' -- with 'warning' / 'none' Simulink saturates
                     G._param_overflow(bv, ty, where + ".Bias", "Bias %s: Bias" % n,
                                       mode=(hw or {}).get("ParameterOverflowMsg", G.PARAM_OVERFLOW_DEFAULT))
-                    # recordings (24 models): inside the line Simulink runs with the parameter saturated
+                    # inside the line Simulink runs with the parameter saturated
                     # to the input type's limit (runtime parameter = input type, precision-loss warning) -- max +
                     # 0.5 / + 1 LSB gives max, min - 0.5 LSB gives min (also its negative half: both roundings)
                     out_ = qi < lo or qi > hi
@@ -873,7 +859,7 @@ def typed_rewrite(spec, probe, hw=None):
                     sat = p["SaturateOnIntegerOverflow"]
                     sign = "+"
                 elif t in ("IncrementRealWorld", "DecrementRealWorld"):
-                    # show (f13 / w3 / px, 23 single-block designs and 15 Simulink stops):
+                    # Simulink shows:
                     # 1.0 is put in the input type like a Bias -- nearest, half up (LSB 2: one LSB; LSB 4 and more:
                     # 0, the input unchanged), saturated to the type's maximum (no integer bits: 1.0 = max + 1 LSB,
                     # max added / subtracted); 1.0 above max + 1 LSB (negative integer bits) stops Simulink

@@ -2,7 +2,8 @@
 
 Evaluate windows separated by quiet gaps and score each by its largest relative
 error. A coordinate search varies one sample at a time. Re-simulate a violating
-window on its own before returning it. The search is heuristic.
+window on its own before returning it. The search is heuristic, except where the input
+space is small enough to enumerate (exhaustive and exhaustive periodic search).
 """
 import math
 import os
@@ -14,7 +15,7 @@ import fxgopt_lib as GL
 import fxgraph_lib as G
 
 
-DC_STEPS = 4096   # length of the constant-input probes (drift reached 1.46 x tolerance at 3000 steps)
+DC_STEPS = 4096   # length of the constant-input probes
 
 
 def integrating(spec):
@@ -87,10 +88,12 @@ class Evaluator:
         self.d = G.Design(pb.spec, pb.hw)
         self.d.compile(pb.in_types)
         self.judged = list(pb.tols)
+        self.core_ran = False   # whether the last errors() call ran on the C core's candidate mode
 
     def errors(self, seqs):
         """Per input sample, the largest |fixed - ideal| / tolerance over the judged outports."""
         pb, d = self.pb, self.d
+        self.core_ran = False
         ints = dict(seqs)
         if pb.mr_info is not None:
             import fxlower
@@ -100,10 +103,11 @@ class Evaluator:
         if pb.mr_info is None and d.vm_ok and not os.environ.get("FXERRSEARCH_NO_CP"):
             out = self._errors_core(ints, n)
             if out is not None:
+                self.core_ran = True
                 return out
         logs = G.run_fast(d, ints, n, self.judged)[0] if d.vm_ok else d.run(ints, n, self.judged)
-        # ideal reference: the C core's double program (bit-identical to run_double, the regression check;
-        # ~69 % of the search time was the Python double simulation); Python when the core declines
+        # ideal reference: the C core's double program (bit-identical to run_double; faster than the Python double
+        # simulation); Python when the core declines
         ref = G.run_double_core(pb.d0, ints, {x: self.in_types[x][2] for x in pb.d0.inports}, n, self.judged)
         if ref is None:
             ref = pb.d0.run_double({x: [math.ldexp(v, -self.in_types[x][2]) for v in ints[x]] for x in pb.d0.inports},
@@ -114,9 +118,8 @@ class Evaluator:
             fl = d.otype[o][2]
             for t, (a, b) in enumerate(zip(logs[o], ref[o])):
                 k = min(n_in - 1, t * n_in // max(1, n))   # base step -> input sample (multirate)
-                # a non-finite ideal value (x / x at x = 0) was skipped as NaN -- and the search then
-                # promised "exhaustive"; it is an infinite error, so the input becomes a counterexample and the
-                # re-optimisation meets REFERENCE_NOT_FINITE on it
+                # a non-finite ideal value (x / x at x = 0) is an infinite error, so the input becomes a
+                # counterexample and the re-optimisation meets REFERENCE_NOT_FINITE on it
                 if not math.isfinite(b):
                     e = math.inf
                 elif -(1 << 53) < a < (1 << 53):
@@ -190,49 +193,66 @@ class Evaluator:
 CAP_S = 1800.0   # safety stop only; the search itself is a fixed amount of work (deterministic)
 
 
-STATEFUL = ("UnitDelay", "Delay", "DiscreteFir", "DiscreteIntegrator", "CounterLimited", "CounterFreeRunning",
-            "DetectChange", "DetectIncrease", "DetectDecrease", "Memory", "Downsample", "Upsample", "RateTransition",
-            "FIRDecimation", "FIRInterpolation", "CICDecimation", "CICInterpolation")
 EXHAUSTIVE_MAX = 1 << 20
-
-
-def memoryless(spec):
-    return not any(b.get("type") in STATEFUL for b in spec["blocks"].values())
-
-
-COUNTERS = ("CounterLimited", "CounterFreeRunning")
+COUNTERS = ("CounterLimited", "CounterFreeRunning")   # input-free state whose cycle length is known
 EXHAUSTIVE_PERIODIC_MAX = 1 << 23
 
 
-def counter_period(spec):
-    """The design's only state is counters that no input drives (an NCO-like phase): their common period in steps
-    (None otherwise). Their state then runs through the same cycle whatever the input is."""
-    blocks = spec["blocks"]
-    if any(b.get("type") in STATEFUL and b.get("type") not in COUNTERS for b in blocks.values()):
+def state_owners(ev):
+    """The blocks of the compiled plan and of its ideal reference that carry a value from one step to the next, or
+    None when the design's state cannot be shown this way. Unknown counts as stateful: the proof is the C core's
+    candidate mode, which keeps no state but its delay list (it declines every instruction with internal state), so
+    the answer is None for a design that mode does not run as a whole (a multirate lowering, gated slow-domain
+    blocks, a block without a C form). The exhaustive paths also need the run itself on that mode (ev.core_ran)."""
+    d, d0 = ev.d, ev.pb.d0
+    if ev.pb.mr_info is not None or not d.vm_ok or getattr(d, "gated", None) or getattr(d0, "gated", None):
         return None
-    fed = {ln["dst"] for ln in spec["lines"]}
+    try:
+        G.vm_instructions(d)
+        owners = {n for n in d.names if d.vm_dly.get(n)}
+        dslot = {n: i for i, n in enumerate(d0.slots)}
+        for n in d0.order:
+            dly = []
+            G._vm_double_one(d0, n, dslot, [], dly)
+            if dly:
+                owners.add(n)
+    except (G.GraphError, KeyError, ValueError, TypeError, AttributeError):
+        return None
+    return owners
+
+
+def counter_period(ev, owners):
+    """The design's only state is counters that no input drives (an NCO-like phase): their common period in base
+    steps (None otherwise). Single rate only (state_owners), so a counter steps once per base step and its state runs
+    through the same cycle whatever the input is."""
     period = 1
-    for n, b in blocks.items():
-        if b.get("type") in COUNTERS:
-            if n in fed:
+    for n in owners:
+        for d in (ev.d, ev.pb.d0):
+            if n in d.btype and (d.btype[n] not in COUNTERS or d.src.get(n)):
                 return None
-            try:
-                p = int(float(b.get("uplimit", "7"))) + 1 if b["type"] == "CounterLimited" else 1 << int(b.get("NumBits", "16"))
-            except ValueError:
-                return None
-            period = period * p // math.gcd(period, p)
+        p = ev.d.params.get(n) or ev.pb.d0.params.get(n) or {}
+        bt = ev.d.btype.get(n) or ev.pb.d0.btype.get(n)
+        if bt not in COUNTERS:
+            return None
+        try:
+            c = int(float(p.get("uplimit", "7"))) + 1 if bt == "CounterLimited" else 1 << int(p.get("NumBits", "16"))
+        except (TypeError, ValueError):
+            return None
+        period = period * c // math.gcd(period, c)
     return period
 
 
-def exhaustive_periodic(req, sol_blocks, in_types, ranges, period, keep=256):
+def exhaustive_periodic(ev, ranges, period, keep=256):
     """One input, state = input-independent counters of period P: each stored input value held for P steps covers
     every (counter state, input value) pair exactly once -- the exact worst error over the range. The counter-
-    example keeps the worst input values, each held for a full period (so their bad phases are revisited)."""
+    example keeps the worst input values, each held for a full period (so their bad phases are revisited). None when
+    the run did not go through the C core's candidate mode (no state proof)."""
     (x, (lo, hi)), = ranges.items()
-    ev = Evaluator(req, sol_blocks, in_types)
     vals = list(range(lo, hi + 1))
     seq = [v for v in vals for _ in range(period)]
     e = ev.errors({x: seq})
+    if not ev.core_ran:
+        return None
     per_val = [max(e[i * period:(i + 1) * period]) for i in range(len(vals))]
     worst = max(per_val) if per_val else 0.0
     if worst <= 1.0:
@@ -241,14 +261,15 @@ def exhaustive_periodic(req, sol_blocks, in_types, ranges, period, keep=256):
     return worst, {x: [vals[i] for i in sorted(idx) for _ in range(period)]}
 
 
-def exhaustive(req, sol_blocks, in_types, ranges, keep=256):
-    """A memoryless design with one input: every stored input value of the range, once. Returns (worst ratio over
-    the whole range, the `keep` worst values as a counterexample sequence or None if none is over the tolerance).
-    Exact for the range (not a search)."""
+def exhaustive(ev, ranges, keep=256):
+    """A stateless design with one input: every stored input value of the range, once. Returns (worst ratio over
+    the whole range, the `keep` worst values as a counterexample sequence or None if none is over the tolerance), or
+    None when the run did not go through the C core's candidate mode. Exact for the range (not a search)."""
     (x, (lo, hi)), = ranges.items()
-    ev = Evaluator(req, sol_blocks, in_types)
     vals = list(range(lo, hi + 1))
     e = ev.errors({x: vals})
+    if not ev.core_ran:
+        return None
     worst = max(e) if e else 0.0
     if worst <= 1.0:
         return worst, None
@@ -285,20 +306,23 @@ def search(req, sol_blocks, in_types, ranges, seed=0, rounds=16, starts=24, stat
     found, sequence or None if <= 1); stats (dict) receives starts_done and cap_hit (True if the safety stop cut
     the search short, which makes the result load-dependent and is reported)."""
     t_end = time.monotonic() + CAP_S
-    if len(ranges) == 1 and memoryless(req["design"]):
-        (lo, hi), = ranges.values()
-        if hi - lo + 1 <= EXHAUSTIVE_MAX:
-            if stats is not None:
-                stats.update(exhaustive=True, starts_done=0, cap_hit=False)
-            return exhaustive(req, sol_blocks, in_types, ranges)
-    if len(ranges) == 1:
-        per = counter_period(req["design"])
-        (lo, hi), = ranges.values()
-        if per is not None and per * (hi - lo + 1) <= EXHAUSTIVE_PERIODIC_MAX:
-            if stats is not None:
-                stats.update(exhaustive=True, starts_done=0, cap_hit=False)
-            return exhaustive_periodic(req, sol_blocks, in_types, ranges, per)
     ev = Evaluator(req, sol_blocks, in_types)
+    if len(ranges) == 1:
+        # exhaustive only when every (state, input value) pair is covered: no state at all, or input-free counters
+        # held over their whole period; anything else (any state not shown absent) is searched, a sample
+        (lo, hi), = ranges.values()
+        owners = state_owners(ev)
+        found = None
+        if owners is not None and not owners and hi - lo + 1 <= EXHAUSTIVE_MAX:
+            found = exhaustive(ev, ranges)
+        elif owners:
+            per = counter_period(ev, owners)
+            if per is not None and per * (hi - lo + 1) <= EXHAUSTIVE_PERIODIC_MAX:
+                found = exhaustive_periodic(ev, ranges, per)
+        if found is not None:
+            if stats is not None:
+                stats.update(exhaustive=True, starts_done=0, cap_hit=False)
+            return found
     M = memory_estimate(req["design"])
     W = max(4, min(64, M))
     xs = sorted(ranges)
@@ -339,8 +363,7 @@ def search(req, sol_blocks, in_types, ranges, seed=0, rounds=16, starts=24, stat
             if e > dc_best:
                 dc_best, dc_seq = e, seq
     def one_start(s):
-        # recordings (fxopt default mode 0.72 x fxpopt's speed on a 259-block chain; the search was 275 s
-        # of 765): every start has its own generator, so the starts run in parallel and the result does not depend
+        # every start has its own generator, so the starts run in parallel and the result does not depend
         # on the number of processes
         rng_s = random.Random("%d:%d" % (seed, s))
         cur = {x: [rng_s.randint(*ranges[x]) for _ in range(W)] for x in xs}
@@ -360,8 +383,8 @@ def search(req, sol_blocks, in_types, ranges, seed=0, rounds=16, starts=24, stat
                         c = {y: list(cur[y]) for y in xs}
                         c[x][k] = v
                         cands.append(c)
-            if not cands:   # every input range is a single value: no neighbour to try (
-                break       # an all-zero input crashed here with IndexError)
+            if not cands:   # every input range is a single value: no neighbour to try
+                break
             r = score(cands)
             i = max(range(len(r)), key=r.__getitem__)
             if r[i] <= val:
@@ -380,7 +403,7 @@ def search(req, sol_blocks, in_types, ranges, seed=0, rounds=16, starts=24, stat
         return dc_best, dc_seq
     if best_c is None or best <= 1.0:
         if stats is not None and best_c is not None and best >= dc_best:
-            # recordings (the error reporting contract): the worst input found, even within the tolerance, so an agent can
+            # the worst input found, even within the tolerance, so an agent can
             # replay the search's closest call (summary.max_error_over_tolerance comes from it)
             stats["worst_seq"] = {x: [0 if ranges[x][0] <= 0 <= ranges[x][1] else ranges[x][0]] * (M + 4) +
                                   best_c[x] + [best_c[x][-1]] * M for x in xs}

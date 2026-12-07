@@ -6681,6 +6681,26 @@ false,
 [
 "single",
 "",
+"Floor",
+"on",
+"fixdt(1,16,8)",
+"",
+"",
+""
+],
+true,
+[
+"Inherit: auto"
+]
+],
+[
+"Gain",
+[
+"double"
+],
+[
+"single",
+"",
 "Nearest",
 "off",
 "Inherit: Inherit via internal rule",

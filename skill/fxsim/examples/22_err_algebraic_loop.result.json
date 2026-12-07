@@ -1,14 +1,14 @@
 {
  "command": "cd <fxsim tree root> && python3 -I engine/fxgraph < <skill dir>/examples/22_err_algebraic_loop.json",
  "exit_code": 1,
- "wall_s": 0.2,
+ "wall_s": 0.16,
  "note": "Example output captured from fxsim. Long lists are trimmed to their first items.",
  "stdout": {
   "status": "error",
   "code": "ALGEBRAIC_LOOP",
   "where": "design.blocks.A",
   "message": "cycle without a Unit Delay through: A, S",
-  "input_sha256": "1dc5876c0fe73f1840842f3c994a4a1f9caf6a3999ce634076c05ec397f6d9f1",
+  "input_sha256": "d62a10aeb4b7f328741ed3acd30c819dbfcfe554f0b581ff96bd5b3dc2355d0d",
   "refusal_kind": "request",
   "next_step": "a feedback path without delay: put a Unit Delay (or Delay) in the loop"
  }

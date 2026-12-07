@@ -1,10 +1,12 @@
 {
  "blocks": {
   "x": {
-   "type": "Inport"
+   "type": "Inport",
+   "SampleTime": "1"
   },
   "c": {
-   "type": "Inport"
+   "type": "Inport",
+   "SampleTime": "1"
   },
   "M": {
    "type": "Product",

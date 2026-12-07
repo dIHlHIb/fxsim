@@ -17,7 +17,7 @@ class numerictype:
                 "numerictype", "Use binary-point (signed, wordLength, fractionLength).", "BAD_TYPE")
         require(not (s and w == 1), "numerictype", "Signed fi requires at least two bits.",
                 "fixed:numerictype:invalidMinWordLengthCodegen")
-        require(1 <= w <= 64 and -6 <= f <= w + 6, "numerictype", "Outside the recorded data constructor domain.")
+        require(1 <= w <= 64 and -6 <= f <= w + 6, "numerictype", "Outside the supported data constructor domain.")
 
     def record(self):
         return dict(s=int(self.SignednessBool), wl=self.WordLength, fl=self.FractionLength)

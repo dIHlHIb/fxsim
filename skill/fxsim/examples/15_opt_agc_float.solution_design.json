@@ -1,7 +1,8 @@
 {
  "blocks": {
   "x": {
-   "type": "Inport"
+   "type": "Inport",
+   "SampleTime": "1"
   },
   "P": {
    "type": "Product",

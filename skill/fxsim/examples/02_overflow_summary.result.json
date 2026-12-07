@@ -1,7 +1,7 @@
 {
  "command": "cd <fxsim tree root> && python3 -I engine/fxgraph < <skill dir>/examples/02_overflow_summary.json",
  "exit_code": 0,
- "wall_s": 0.3,
+ "wall_s": 0.43,
  "note": "Example output captured from fxsim. Long lists are trimmed to their first items.",
  "stdout": {
   "status": "ok",
@@ -24,7 +24,7 @@
    ],
    "blocks_with_ignored_parameters": [],
    "parameters_quantized": 0,
-   "simulink_warnings": 0,
+   "simulink_warnings": 1,
    "simulink_warnings_unchecked": 0,
    "diagnostics": {
     "blocks_wrapped": [
@@ -45,8 +45,8 @@
    "ProdHWDeviceType": "Intel->x86-64 (Windows64)"
   },
   "hw_default": true,
-  "full_result": "runs/graph_results/04cefe78d00be6866c6069f691d6d22ba318acabbffd6ec4eeee31f2fc3db8f0.json",
+  "full_result": "runs/graph_results/cb1863813945153751be96248e3fa6416302e3cd989ec63fe046eb38c81ea519.json",
   "detail": "summary: outputs, compiled types, schedule, diagnostics and cost per block are in full_result (or ask again without detail)",
-  "input_sha256": "04cefe78d00be6866c6069f691d6d22ba318acabbffd6ec4eeee31f2fc3db8f0"
+  "input_sha256": "cb1863813945153751be96248e3fa6416302e3cd989ec63fe046eb38c81ea519"
  }
 }

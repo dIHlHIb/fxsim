@@ -1,8 +1,8 @@
 {
  "command": "cd <fxsim tree root> && python3 -I engine/fxopt < <skill dir>/examples/09_float_to_fixed.json",
  "exit_code": 0,
- "wall_s": 11.6,
- "note": "Example output captured from fxsim. Long lists are trimmed to their first items. The hardware accuracy field uses the current estimate notice.",
+ "wall_s": 3.17,
+ "note": "Example output captured from fxsim. Long lists are trimmed to their first items.",
  "stdout": {
   "status": "ok",
   "summary": {
@@ -221,7 +221,7 @@
     ],
     "ideal_bounds_used_for_sizing": "impulse-response bound of linear systems (search heuristic, not part of the proof)",
     "proof": {
-     "fingerprint": "1fe60aab16c4d38eff8cb1dc6718ed54728226a516651d8cce90faf54b39083d",
+     "fingerprint": "0c53f9ae4e355cfce61d1f8497ef9ad241067d6b64f430dd88b26b0cc99e7a4b",
      "points_checked": 6,
      "loops": [
       {
@@ -239,7 +239,8 @@
   "solution": {
    "blocks": {
     "x": {
-     "type": "Inport"
+     "type": "Inport",
+     "SampleTime": "1"
     },
     "B": {
      "type": "Gain",
@@ -297,24 +298,24 @@
    "warm_start": null
   },
   "deterministic": true,
-  "input_sha256": "248ec857bb2d67abf259603751b3144ba3afcbd1cd18cd522df98b7f46499df3",
+  "input_sha256": "d00bb6462dde8eb78dfeb55e5ad3846dee416ab32308774d910273ab3bc24b4a",
   "run": {
    "timing_s": {
-    "setup_s": 0.417,
-    "range_proof_s": 0.168,
-    "verify_s": 4.316,
-    "uniform": 0.862,
-    "refine": 0.425,
-    "total_s": 10.6,
-    "total_wall_s": 13.324
+    "setup_s": 0.224,
+    "range_proof_s": 0.044,
+    "verify_s": 0.769,
+    "uniform": 0.352,
+    "refine": 0.096,
+    "total_s": 2.684,
+    "total_wall_s": 2.684
    },
    "workers": 2,
    "processes": 13,
    "busy_at_once": 2,
-   "core_cpu_s": 2.31,
-   "run_dir": "runs/fxopt/248ec857bb2d67ab/20261123T211405Z-248ec857bb2d67ab-53727-22359726",
-   "attempt_id": "20261123T211405Z-248ec857bb2d67ab-53727-22359726",
-   "last_pass_run_dir": "runs/fxopt/248ec857bb2d67ab/20261123T211405Z-248ec857bb2d67ab-53727-22359726",
+   "core_cpu_s": 1.571,
+   "run_dir": "runs/<run dir>",
+   "attempt_id": "<attempt id>",
+   "last_pass_run_dir": "runs/<run dir>",
    "passes": []
   },
   "error_search": {
@@ -348,22 +349,22 @@
   },
   "time": {
    "time_budget_s": 20,
-   "elapsed_s": 11.4,
+   "elapsed_s": 3.0,
    "over_budget_s": 0.0,
    "rule": "time_budget_s bounds the optimisation passes: each re-optimisation gets the rest of the budget but at least as long as the first pass took; the error search rounds are a fixed amount of work (same result on any machine), not cut by the budget, timed here (error_search_s); time_limit_s, when given, caps the request: no error-search round or re-optimisation is started that would end after it (estimated from the previous round), and the stop is reported in error_search.rounds",
    "passes": [
     {
      "pass": "optimisation",
-     "seconds": 10.6,
+     "seconds": 2.7,
      "budget_exhausted": false
     },
     {
      "pass": "error search 1",
-     "seconds": 0.8
+     "seconds": 0.3
     }
    ],
    "any_pass_budget_exhausted": false,
-   "error_search_s": 0.8
+   "error_search_s": 0.3
   },
   "ranges": {
    "source": "envelope of the given inputs",

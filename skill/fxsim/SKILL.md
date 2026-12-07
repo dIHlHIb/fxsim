@@ -7,16 +7,17 @@ description: Build and simulate fixed-point DSP block diagrams with fxsim, inspe
 
 ## Use it like MATLAB
 
-For an existing MATLAB function file, keep its name and call it from its directory with `fxsim-matlab -batch "y=my_filter([0.5;-0.5]); disp(double(y));"`. For a script, use `fxsim-matlab -batch "run('my_script.m')"`. See [MATLAB.md](MATLAB.md) for supported arithmetic and refusals.
+From the repository root, run `export PATH="$PWD/engine:$PATH"` in the current shell. For an existing MATLAB function file, keep its name and call it from its directory with `fxsim-matlab -batch "y=my_filter([0.5;-0.5]); disp(double(y));"`. For a script, use `fxsim-matlab -batch "run('my_script.m')"`. See [MATLAB.md](MATLAB.md) for supported arithmetic and refusals.
 
 ## Python modeling
 
-From the unpacked package root, use Python to build a model and save a real SLX.
+From the repository root, use Python to build a model and save a real SLX.
 ```python
 from fxsim import new_system, add_block, add_line, set_param, get_param, sim, save_system
 from fxsim import fi, fimath, numerictype, fixdt, double, storedInteger
 m = new_system("delay_demo")
-add_block("simulink/Sources/In1", m+"/x", "OutDataTypeStr", str(fixdt(1,8,2)))
+set_param(m, "FixedStep", "1")
+add_block("simulink/Sources/In1", m+"/x", "SampleTime", "1", "OutDataTypeStr", str(fixdt(1,8,2)))
 d = add_block("simulink/Discrete/Unit Delay", m+"/d")
 set_param(d, "InitialCondition", "0")
 add_block("simulink/Sinks/Out1", m+"/y")
@@ -34,7 +35,7 @@ See [PYTHON.md](PYTHON.md) for logged signals, fixed-point arithmetic, and savin
 
 New here? [QUICKSTART.md](QUICKSTART.md) has one runnable request per common block, the full simulate -> optimise -> export -> check chain, and the common refusal codes. The detailed guide is [GUIDE.md](GUIDE.md).
 
-Work from the directory containing `engine/fxgraph`. In a fresh shell call, start from that root again. Write requests there or in a writable subdirectory. The examples use Python's standard library. Relative export paths resolve under the tool tree.
+Work from the directory containing `engine/fxgraph`. In a fresh shell call, start from that root again. Write requests there or in a writable subdirectory. The examples use Python's standard library. Relative export paths resolve against the repository root.
 
 **Three details to get right on the first call.** Key each input by its Inport name. Supply stored integers in `ints` (physical value = `integer * 2**(-fl)`). Build a separate export request with the same design, inputs, horizon and hardware. `diagnostics`, `outputs` and `cost` belong to simulation.
 
@@ -44,7 +45,7 @@ Save this as `mix.json`. Block names are keys, dialog parameters sit beside `typ
 
 ```json
 {"design":{"blocks":{
-  "a":{"type":"Inport"}, "b":{"type":"Inport"},
+  "a":{"type":"Inport","SampleTime":"1"}, "b":{"type":"Inport","SampleTime":"1"},
   "mix":{"type":"Sum","Inputs":"+-","OutDataTypeStr":"fixdt(1,12,4)"},
   "y":{"type":"Outport"}},
   "lines":[{"src":"a","dst":"mix","dport":1},{"src":"b","dst":"mix","dport":2},{"src":"mix","dst":"y"}]},
@@ -53,6 +54,8 @@ Save this as `mix.json`. Block names are keys, dialog parameters sit beside `typ
 ```
 
 `python3 -I engine/fxgraph < mix.json > sim.json`. Check `status`, then `summary.diagnostics` and `outputs.y`. This example returns stored codes `[4,12,-4]` with four fraction bits.
+
+When you already hold several independent requests (a word-length sweep, for example), send them to `engine/fxgraph` as one JSONL batch, one request per line: each gets its own result line in the same order with its `input_sha256`, and the exit status is non-zero if any result is an error.
 
 | Add to `design.blocks` | JSON template | Wiring |
 |---|---|---|
@@ -75,12 +78,12 @@ PY
 python3 -I engine/fxexport < export.json
 ```
 
-On `status: ok`, open `runs/mixdemo/manifest.json`. Each ordered `inputs` row binds a design `port` to its generated From Workspace `variable` at `sample_time`. Match source channels by name and keep each port's width and clock. `outputs` gives each root block and width. The native checker supplies the packaged inputs itself.
+On `status: ok`, open `runs/mixdemo/manifest.json`. Each ordered `inputs` row names a root Inport and its `sample_time`. Match source channels by name and keep each port's width and clock. `outputs` gives each root block and width. The native checker supplies the packaged inputs itself.
 
 On the native host, from the tool root with the export in place, run:
 
 ```sh
-(cd runs/mixdemo && matlab -batch "check_mixdemo;") | python3 -I docs/en/read_verdict.py mixdemo
+(cd runs/mixdemo && matlab -batch "check_mixdemo;") | python3 -I docs/en/read_verdict.py mixdemo --package runs/mixdemo
 ```
 
 Accept exactly one matching `fxexport-check` JSON record with `verdict: "PASS"`. MATLAB can exit 0 after a mismatch. Read `reason` and `first_diff` on FAIL. INCOMPLETE or an unreadable verdict leaves the native check pending. A PASS covers this model and stimulus.

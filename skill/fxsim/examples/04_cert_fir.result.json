@@ -1,7 +1,7 @@
 {
  "command": "cd <fxsim tree root> && python3 -I engine/fxcert < <skill dir>/examples/04_cert_fir.json",
  "exit_code": 0,
- "wall_s": 0.7,
+ "wall_s": 0.22,
  "note": "Example output captured from fxsim. Long lists are trimmed to their first items.",
  "stdout": {
   "status": "ok",
@@ -35,7 +35,7 @@
     "parameters": "constants, gains, coefficients, table values, limits and initial values are quantised to their types once, when the design is compiled (nearest, saturating, as Simulink does); the certificate is about the design so compiled -- a parameter that saturated there is not reported as an overflow",
     "counters": "a counter wraps or resets by definition; not an overflow"
    },
-   "fingerprint": "77b2f0d7e9ec97f5e80f699ba893dd7f9ae418ba731058341f8496695b84aa59",
+   "fingerprint": "4aeca73527ffb6444f8ae9d58f0f04aa0946fab2376789e06126b07374749008",
    "status": "bounded",
    "loops": [],
    "points_checked": 24,
@@ -152,9 +152,9 @@
    "outports_not_judged": {},
    "claim": "every outport within its tolerance on every input set above (bit-exact); nothing is claimed for other sequences"
   },
-  "input_sha256": "357a240b97ae32cf0d9e31560f9c2e9062d2799abe814b723f74c6314ece7863",
+  "input_sha256": "e6c260d9282272142f5bdab9c87aedb4eac90851faee728283c69e2ae14ae7c1",
   "run": {
-   "elapsed_s": 0.516
+   "elapsed_s": 0.073
   }
  }
 }

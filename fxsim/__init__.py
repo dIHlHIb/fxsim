@@ -1,4 +1,4 @@
-"""Familiar Python entry points for the fxsim release worktree."""
+"""Familiar Python entry points for the fxsim directory."""
 from ._backend import FxError
 from ._pyfixed import bitsll, bitsra, divide, dot, double, fi, fimath, fixdt, imag, numerictype, real, storedInteger
 from ._python import add_block, add_line, close_system, design_json, get_param, new_system, save_system, set_param, sim

@@ -1,4 +1,11 @@
-"""Run from a built preview with python3 -I engine/check_flat_save.py."""
+"""Check the two public flat save fixtures locally (the default; --local-only says the same).
+Optional, with a MATLAB installation: build the fixtures with --write-models <folder>, add engine to the MATLAB path
+and call record_flat_timing (engine/record_flat_timing.m) with the absolute fixture directory, then pass the resulting timing JSON via
+--native-timing to compare MATLAB's solver and port timing with a fresh build.
+"""
+import argparse
+import hashlib
+import json
 import os
 import re
 import subprocess
@@ -32,10 +39,16 @@ def check_blocks(path, expected):
     return system
 
 
-def run(directory, program):
+def run(directory, program, expected_error=None):
     env = dict(os.environ, FXSIM_ROOT=str(ROOT), PYTHONDONTWRITEBYTECODE="1")
-    subprocess.run([str(ROOT / "engine/fxsim-matlab"), "-batch", program],
-                   cwd=directory, check=True, env=env)
+    result = subprocess.run([str(ROOT / "engine/fxsim-matlab"), "-batch", program],
+                            cwd=directory, env=env, text=True, capture_output=True)
+    if expected_error is None:
+        if result.returncode:
+            raise RuntimeError(result.stderr or result.stdout)
+    else:
+        errors = [json.loads(line) for line in result.stderr.splitlines() if line.startswith("{")]
+        assert result.returncode and any(e.get("code") == expected_error for e in errors), result.stderr
 
 
 def verify(directory):
@@ -63,10 +76,10 @@ def verify(directory):
     position = tree.find("Block[@Name='d']/P[@Name='Position']")
     assert position is not None and position.text == "[15, 30, 45, 60]"
 
-    # The input series supplies the second model's root type and rate.
-    run(directory, """
+    # Retain the native type failure as a control, then declare the replay type.
+    program = """
         m='params'; new_system(m);
-        set_param(m,'SolverType','Fixed-step','Solver','FixedStepDiscrete','StopTime','2');
+        set_param(m,'SolverType','Fixed-step','Solver','FixedStepDiscrete','FixedStep','1','StopTime','2');
         add_block('simulink/Sources/In1',[m '/x']);
         add_block('simulink/Discrete/Unit Delay',[m '/d'],'SampleTime','1');
         add_block('simulink/Signal Attributes/Data Type Conversion',[m '/c'],'OutDataTypeStr','fixdt(1,8,2)');
@@ -79,10 +92,14 @@ def verify(directory):
         ds=Simulink.SimulationData.Dataset;
         ds=ds.addElement(timeseries(fi([1;2;3],1,8,2),(0:2)'), 'x');
         set_param(m,'LoadExternalInput','on','ExternalInput','ds');
-        save_system(m); close_system(m,0);
-    """)
+        save_system(m);
+    """
+    run(directory, program, expected_error="UNSUPPORTED_STRUCTURE_EXPORT")
+    assert not (directory / "params.slx").exists()
+    typed = "set_param([m '/x'],'OutDataTypeStr','fixdt(1,8,2)');"
+    run(directory, program.replace("save_system(m);", typed + " save_system(m);"))
     check_blocks(directory / "params.slx", {
-        "x": ("Inport", {}), "d": ("UnitDelay", {"SampleTime": "1"}),
+        "x": ("Inport", {"SampleTime": "1", "OutDataTypeStr": dtype}), "d": ("UnitDelay", {"SampleTime": "1"}),
         "c": ("DataTypeConversion", {"OutDataTypeStr": dtype, "RndMeth": "Zero",
                                      "SaturateOnIntegerOverflow": "off"}),
         "g": ("Gain", {"Gain": "1", "OutDataTypeStr": dtype}),
@@ -90,7 +107,33 @@ def verify(directory):
     })
 
 
+def check_native_timing(directory, timing):
+    for model in ("delay_demo", "params"):
+        io = json.loads((directory / (model + "_io.json")).read_text())
+        actual = timing[model]
+        manifest_path = directory / (model + "_manifest.json")
+        manifest = json.loads(manifest_path.read_bytes())
+        assert actual.get("manifest_sha256") == hashlib.sha256(manifest_path.read_bytes()).hexdigest(), model
+        members = {model + ".slx", model + "_io.json", "check_" + model + ".m"}
+        assert manifest["model"] == model and set(manifest["files"]) == members
+        for member in members:
+            assert hashlib.sha256((directory / member).read_bytes()).hexdigest() == manifest["files"][member], member
+        assert actual["slx_sha256"] == hashlib.sha256((directory / (model + ".slx")).read_bytes()).hexdigest()
+        assert actual["tout"] == io["tout"], model
+        assert actual["ports"] == [{"name": row["port"], "time": row["t"]} for row in io["outputs"]], model
+
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--native-timing", type=Path)
+    parser.add_argument("--write-models", type=Path)
+    parser.add_argument("--local-only", action="store_true")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        verify(Path(tmp))
-    print("PASS flat save block parameters")
+        directory = args.write_models or Path(tmp)
+        directory.mkdir(exist_ok=True)
+        verify(directory)
+        if args.native_timing:
+            check_native_timing(directory, json.loads(args.native_timing.read_text()))
+    print("PASS native solver and port timing" if args.native_timing else
+          "PASS local flat save checks (MATLAB timing not checked)")

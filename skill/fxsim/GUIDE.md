@@ -1,13 +1,15 @@
 # fxsim detailed guide
 
 fxsim is a command-line, JSON-in / JSON-out tool set that simulates discrete fixed-step fixed-point block
-diagrams and chooses word lengths. Bit-for-bit comparisons with Simulink R2026b cover the recorded configurations. Some accepted
-combinations fall within a tested parameter range without an individual recording. Export your design
+diagrams and chooses word lengths. Bit-for-bit comparisons with Simulink cover the verified configurations. Some accepted
+combinations fall within a tested parameter range without an individual check. Export your design
 and run its supplied checker in Simulink to verify it with your inputs.
 
 `examples/` next to this file holds every request used here, each with `<name>.result.json` = a wrapper
-`{command, exit_code, wall_s, note, stdout}` whose `stdout` is the tool's JSON output as observed
-in the example runs (long lists trimmed where indicated). Numbers quoted below come
+`{command, exit_code, wall_s, note, stdout}` whose `stdout` is the tool's JSON output as produced
+by the example runs (long lists trimmed where indicated; per-run directory names -- `run_dir`,
+`last_pass_run_dir`, `passes` -- read `runs/<run dir>` and `attempt_id` reads `<attempt id>`; `wall_s` is the
+example's wall-clock time). Numbers quoted below come
 from those files; points taken from the docs without a run are marked *(documented)*. The reference docs are in
 `docs/en/`; section 13 says which doc to open for depth.
 
@@ -17,19 +19,18 @@ from those files; points taken from the docs without a run are marked *(document
 |---|---|
 | Bit-exact simulation for the recorded fixed-point and boolean configurations, single-rate and integer multirate, scalars, vectors, feedback through delays | An unrestricted floating-point simulator. The recorded floating-point shapes are listed in `docs/en/GRAPH.md`. |
 | Overflow / saturation / divide-by-zero counts per block with the first step; compiled type of each block; assumed defaults | A GUI, or a continuous-time / variable-step solver |
-| Word-length optimisation with error tolerance, hardware cost (hwbits, FPGA DSP/LUT, ASIC gates), overflow proof, worst-case error search; lookup-table design (fxapprox) | A code generator. `fxcodegen` / Verilog exist only as internal cross-checks: never deliver their output |
-| Read `.slx`, write types back, export a fresh `.slx` + MATLAB check script | A loader for any Simulink model: unrecorded blocks / options are refused |
+| Word-length optimisation with error tolerance, hardware cost (hwbits, FPGA DSP/LUT, ASIC gates), overflow proof, worst-case error search; lookup-table design (fxapprox) | A code generator. The repository's C / Verilog generators (`fxcodegen`, `fxhdl*`) serve only to cross-check the engine and are not a supported product: do not deliver their output |
+| Read `.slx`, write types back, export a fresh `.slx` + MATLAB check script | A loader for any Simulink model: blocks / options not verified against Simulink are refused |
 
-**Supported domains.** Some configurations are admitted by exact recorded tuples, others by ranges derived from parameter sweeps. A combination inside those ranges may have no individual recording. Read the diagnostic and the block’s documented domain when a request is refused. Never work around a refusal by hand-computing numbers.
+**Supported domains.** Some configurations are admitted by exact recorded tuples, others by ranges derived from parameter sweeps. A combination inside those ranges may not have been checked individually. Read the diagnostic and the block’s documented domain when a request is refused. Never work around a refusal by hand-computing numbers.
 
 ## 2. Ground rules (read before the first call)
 
-- **Locate the tree**: the directory that contains `engine/fxgraph` and `docs/en/AGENT_GUIDE.md`. Call it
-  `$FX`. Nothing to install: Python standard library + a prebuilt C core. Only if you get `CORE_UNAVAILABLE`
-  / `CORE_FAILED`, run `sh engine/build.sh` (system clang) once.
+- **Locate the tree**: the directory that contains `engine/fxgraph` and `docs/en/AGENT_GUIDE.md`. From that directory set
+  `FX="$PWD"`. The tools use Python 3 and its standard library. Build the C cores once with `sh engine/build.sh` (system clang).
 - **Run as** `python3 -I $FX/engine/<tool> < request.json`. Relative paths in a request (fxslx `path` / `out`,
   fxexport `out`, fxopt `log_dir`) are taken from `$FX` whatever the current directory, and paths in results are
-  relative to `$FX`. Absolute paths work.
+  relative to `$FX`. Absolute paths must satisfy the same output-location rules.
 - **stdin only**: fxgraph, fxslx, fxcert, fxexport, fxapprox read the request from stdin; any command-line argument
   gives `BAD_PARAM` (`where: "argv"`, exit 2). fxopt also takes the request path as its one argument.
 - One JSON object per request; fxgraph and fxopt also take JSONL (one request per line -> one result per line,
@@ -37,14 +38,14 @@ from those files; points taken from the docs without a run are marked *(document
 - Exit code 0 = `"status": "ok"`; 1 = `"status": "error"` with `code`, `where`, `message`, `input_sha256`,
   `refusal_kind`, `next_step` (section 6).
 - Use `runs/` for JSON tool outputs. Batch scripts can open files and save flat models outside the package with the caller’s filesystem permissions. Relative binary file names resolve against the working directory.
-- **Same input -> same output** (except timing / `run` fields). Retrying is safe; parallel processes share no state.
+- **Same input -> same output** (except timing / `run` fields). Retrying is safe; parallel processes share no state. Exception: a result marked `deterministic: false` or `budget_exhausted: true` (a run stopped by its time limit or budget) may differ on retry (section on `time_budget_s` below).
 - Unknown request fields and misspelt block parameters are errors, never silently ignored.
 - fxopt starts `workers` evaluation processes (default: all cores). On a shared machine pass `"workers": 2`.
 
 ## 3. The workflow
 
 1. **Design**: write the design JSON (section 4) or read a `.slx` (section 10).
-2. **Simulate** with fxgraph, `"diagnostics": true` -> read `summary` first (section 5).
+2. **Simulate** with fxgraph, adding `"diagnostics": true` on fixed-point designs -> read `summary` first (section 5).
 3. **Fix** what diagnostics show (wraps, saturations, assumed defaults you did not intend). Set every block's
    `RndMeth` / `SaturateOnIntegerOverflow` now: fxopt never changes them.
 4. **Optimise** with fxopt: inputs (+ ranges), error tolerance, optional per-block limits, cost model (section 7).
@@ -54,7 +55,7 @@ from those files; points taken from the docs without a run are marked *(document
 7. **Verify** with fxcert at the user's tolerance - the default loop, not an option (section 8).
 8. **Export** with fxexport -> package with `.slx`, expected I/O and `check_<name>.m` (section 9).
 9. Run the replay in the exported directory. Accept only the printed `fxexport-check` JSON verdict `PASS` for this model.
-   On macOS R2026b Update 1, MATLAB can exit 0 on a mismatch. Use the [native check command](SKILL.md#export-bind-and-check) for automation.
+   On macOS, MATLAB can exit 0 on a mismatch. Use the [native check command](SKILL.md#export-bind-and-check) for automation.
    For a design read from `.slx`, also `write_types` the solution into a copy of the user's model.
 
 ## 4. Writing a design
@@ -62,20 +63,20 @@ from those files; points taken from the docs without a run are marked *(document
 ### 4.1 Shape (example `01_sim_iir.json`: y = x + 0.75*y[n-1])
 ```json
 {"design": {"blocks": {
-   "x": {"type": "Inport"},
+   "x": {"type": "Inport","SampleTime":"1"},
    "S": {"type": "Sum", "Inputs": "++", "OutDataTypeStr": "fixdt(1,20,16)"},
    "D": {"type": "UnitDelay", "InitialCondition": "0"},
    "A": {"type": "Gain", "Gain": "0.75", "ParamDataTypeStr": "fixdt(1,16,14)", "OutDataTypeStr": "fixdt(1,20,16)"},
    "y": {"type": "Outport"}},
   "lines": [{"src": "x", "dst": "S", "dport": 1}, {"src": "A", "dst": "S", "dport": 2},
             {"src": "S", "dst": "D"}, {"src": "D", "dst": "A"}, {"src": "S", "dst": "y"}]},
- "inputs": {"x": {"s": 1, "wl": 16, "fl": 14, "ints": [0, 1627, 3190, "..."]}},
+ "inputs": {"x": {"s": 1, "wl": 16, "fl": 14, "ints": [0, 1627, 3190]}},
  "diagnostics": true}
 ```
 - Block names are the keys; `type` is the Simulink BlockType spelling below; parameters use the Simulink
   dialog names and Simulink-style string values (`"0.75"`, `"[0.02 0.06 0.16]"`, `"fixdt(1,20,16)"`).
-- `sport` / `dport` default to 1. Every input port must be driven exactly once (`BAD_CONNECTION` otherwise).
-  A feedback loop must pass through a UnitDelay / Delay (`ALGEBRAIC_LOOP` otherwise).
+- `sport` / `dport` default to 1. A second driver gives `BAD_CONNECTION`. An undriven required port is refused.
+  Unit Delay, Delay and the supported Forward Euler integrator can break feedback loops.
 - Type strings: `fixdt(s,w,f)` (w 1..4096 in fxgraph; fxopt chooses 2..62), `int8` ... `uint32`
   (DataTypeConversion), `boolean`, `Inherit: Inherit via internal rule`, `Inherit: Same as input`,
   `Inherit: Same as first input`. Explicit types are the safe default; inherited types inside a loop often give
@@ -111,7 +112,7 @@ from those files; points taken from the docs without a run are marked *(document
 | `Lookup1D` | `BreakpointsForDimension1`, `Table`, `BreakpointsForDimension1DataTypeStr`, `TableDataTypeStr`, `OutDataTypeStr`, `InterpMethod` (`"Linear point-slope"`), `ExtrapMethod` (`"Clip"`) | write `ExtrapMethod: "Clip"`: omitted = Linear = refused; breakpoints must fit their type |
 | `DiscreteIntegrator` | `gainval` (power of 2), `OutDataTypeStr` (explicit fixdt accepted) | |
 | `Downsample` | `DownsamplingFactor`, `SampleOffset`, `InitialConditions`, `InputProcessing: "Elements as channels (sample based)"`, `RateOptions: "Allow multirate processing"` | the last two must be written |
-| `DiscreteFilter` / `DiscreteTransferFcn` | `Numerator`, `Denominator` (a0 = 1 or 2), `FilterStructure` (`"Direct form II"` default, `"Direct form I"`, `"Direct form II transposed"`), internal `*DataTypeStr` (explicit or left to the library), `OutDataTypeStr`, `RndMeth`, `SaturateOnIntegerOverflow` | Discrete Filter coefficients are powers of z^-1, Transfer Fcn of z (shorter numerator aligned right); Direct form I / II transposed need a recorded explicit type set (or, on fixdt(1,8,6) / (1,10,8) / (1,12,10) inputs, both products fixdt(1,24,18)); recorded shapes in recordings, rules in GRAPH.md |
+| `DiscreteFilter` / `DiscreteTransferFcn` | `Numerator`, `Denominator` (a0 = 1 or 2), `FilterStructure` (`"Direct form II"` default, `"Direct form I"`, `"Direct form II transposed"`), internal `*DataTypeStr` (explicit or left to the library), `OutDataTypeStr`, `RndMeth`, `SaturateOnIntegerOverflow` | Discrete Filter coefficients are powers of z^-1, Transfer Fcn of z (shorter numerator aligned right); Direct form I / II transposed need a recorded explicit type set (or, on fixdt(1,8,6) / (1,10,8) / (1,12,10) inputs, both products fixdt(1,24,18)); accepted shapes and rules in docs/en/GRAPH.md |
 | `BiquadFilter` | `BiQuadCoeffs` (`"[b0 b1 b2 1 a1 a2; ...]"`), `ScaleValues`, `IIRFiltStruct`, `outputMode: "Binary point scaling"` + `outputWordLength` / `outputFracLength` | all other types stay at the library's (= the input type: narrow; scale the input accordingly) |
 | `ComplexToMagnitudeAngle` / `MagnitudeAngleToComplex` | `ApproximationMethod: "CORDIC"`, `NumberOfIterations` (3 / 6 / 11), `ScaleReciprocalGainFactor` | inputs sfix8_En5 / sfix12_En9 / sfix16_En13 only (recorded); magnitude / re / im (1, w+2, f), angle (1, w, w-3) |
 | `TriggerPort` / `ResetPort` (in `S/Trigger` / `S/Reset`) | `TriggerType` / `ResetTriggerType`: rising, falling, either | an int8 control line into it; inside `S` only Sum / Gain / Unit Delay; triggered outputs are `EnabledOutport` (held); rules in GRAPH.md |
@@ -128,19 +129,20 @@ fixed-point If input): branch with a Switch Case on an integer. Unknown types gi
 misspelt parameters give `BAD_PARAM` naming the parameter.
 
 ### 4.4 Omitted parameters mean the Simulink *library* default
-A JSON design that leaves a parameter out gets the value a fresh block from the R2026b library has.
+A JSON design that leaves a parameter out gets the value a fresh block from the Simulink library has.
 fxgraph and fxexport responses list them in `assumed_defaults` (`{block: {param: value}}`; fxgraph's summary
-names the blocks in `blocks_with_assumed_defaults`; fxopt does not list them). Read them. Surprises seen on
-this tree: `RelationalOperator` `<=`, `DiscreteFir` output = input type, `Lookup1D` `RndMeth: Simplest` and `ExtrapMethod: Linear`, arithmetic
+names the blocks in `blocks_with_assumed_defaults`; fxopt does not list them). Read them. Library defaults that often
+surprise: `RelationalOperator` `<=`, `DiscreteFir` output = input type, `Lookup1D` `RndMeth: Simplest` and `ExtrapMethod: Linear`, arithmetic
 `RndMeth: Floor` + `SaturateOnIntegerOverflow: off`, multirate blocks `InputProcessing` = frame based
 (refused; the message says "write InputProcessing out"). Writing parameters explicitly is cheaper than debugging.
 `summary.parameters_quantized` counts parameters (gains, table values) that do not fit their type exactly
 (`parameter_quantization` gives each one): check it when a coefficient type is narrow.
 
 ### 4.5 Target hardware (`hw`, same field for every tool)
-- Omit it, or `{}`: host `Intel->x86-64 (Windows64)`; the response echoes `hw` and `hw_default: true`.
-- FPGA / ASIC target: `"hw": {"ProdHWDeviceType": "ASIC/FPGA"}`. Inherited types differ (observed: the same
-  inherited Sum is `fixdt(1,32,30)` on host and `fixdt(1,35,32)` on ASIC/FPGA). If the user says FPGA/ASIC,
+- Omit it, or `{}`: host `Intel->x86-64 (Windows64)`; a fixed-point single-rate fxgraph answer echoes `hw` and
+  `hw_default: true` (floating-point and multirate answers do not echo `hw`).
+- FPGA / ASIC target: `"hw": {"ProdHWDeviceType": "ASIC/FPGA"}`. Inherited types differ (an inherited Sum
+  can compile to a different type on ASIC/FPGA than on the host). If the user says FPGA/ASIC,
   pass it to **every** call: fxexport silently exports a host model if you forget it.
 - Anything else (ARM, other int sizes) -> `UNSUPPORTED` at `hw.ProdHWDeviceType` (example 24).
 
@@ -148,17 +150,17 @@ this tree: `RelationalOperator` `<=`, `DiscreteFir` output = input type, `Lookup
 
 Request fields: `design`, `inputs`, optional `hw`, `nsteps`, `outputs` (`"outports"` default, `"all"`, or a list
 of block names to record internal signals), `diagnostics`, `cost`, `detail` (`"summary"` | `"full"`),
-`engine` (`auto` default; `c` / `python`), `stop_time` (multirate only).
+`engine` (`auto` default; `c` / `python`), `stop_time` (multirate or a supported single-rate floating-point run).
 
 **Read in layers.** The first key after `status` is `summary`:
 ```json
 "summary": {"outputs": {"y": {"type": "fixdt(1,16,15)", "steps": 48, "min": -0.9759, "max": 0.9623, "last": 0.3790}},
-            "blocks": 5, "engine": "python", "blocks_with_assumed_defaults": ["A", "S", "y"],
+            "blocks": 5, "engine": "c", "blocks_with_assumed_defaults": ["A", "S", "y"],
             "blocks_with_ignored_parameters": [], "parameters_quantized": 0,
             "diagnostics": {"blocks_wrapped": ["S"], "blocks_saturated": [], "total_wraps": 6,
                             "total_saturations": 0, "blocks_divided_by_zero": [], "first_event": [6, "S", "wrap"]}}
 ```
-(example `02_overflow_summary.json`). With `"detail": "summary"` the response is only `summary`, `hw` and
+(example `02_overflow_summary.json`). With `"detail": "summary"` the response includes `summary`, `hw` and
 `full_result` - a file path (relative to `$FX`, named by the input hash, retry-safe) holding the full result.
 Use summary mode for long runs; open the file only for what you need.
 
@@ -174,7 +176,7 @@ Full result keys: `compiled_types` (every block), `compiled_port_types`, `intern
 - `diagnostics.blocks.<b>`: `wraps`, `saturations`, `divisions_by_zero`, `first_*_step`, `type`, output
   `min` / `max` (real values) and `stored_min` / `stored_max`. Use min/max to size integer bits.
 - Example 02: Sum output `fixdt(1,16,15)` on a signal that peaks at 1.68 -> 6 wraps, first at step 6.
-  With `SaturateOnIntegerOverflow: "on"` the same design reports 22 saturations, first at step 6.
+  With `SaturateOnIntegerOverflow: "on"` the same design reports saturations instead of wraps.
 - Multirate designs *(documented)*: the same fields with times instead of steps (`first_event` = `[time, block, kind]`).
 - Some wraps are the design (an NCO's or CIC's phase / integrator accumulators wrap by construction): read
   which block wrapped before treating it as a fault.
@@ -191,13 +193,14 @@ replaces `nsteps`. Example 11.
 ## 6. Errors and refusals
 
 Every error of every tool: `{"status": "error", "code", "where", "message", "input_sha256", "refusal_kind",
-"next_step"}`, also appended to `runs/*_errors.jsonl`. `where` is a JSON path such as `design.blocks.A.RndMet`
+"next_step"}`. fxopt, fxcert, fxslx and fxapprox also append it to `runs/*_errors.jsonl`; the fxgraph and fxexport
+command lines do not log errors (read them from the result). `where` is a JSON path such as `design.blocks.A.RndMet`
 or `inputs.x.wl`. Act on `refusal_kind`:
 
-- `request` - your request is wrong (or asks for the impossible) at `where`: fix it and retry (ex. 20-22, 26).
+- `request` - your request is wrong (or asks for the impossible) at `where`: fix it and retry (ex. 20, 22, 26).
 - `simulink_rejects` - Simulink would also reject or stop this (ex. 23 `TYPE_MISMATCH`): change the types /
   inputs the message names.
-- `not_supported` - not verified bit-exact, so refused (ex. 24, 25, 27): use the supported form the message
+- `not_supported` - not verified bit-exact, so refused (ex. 21, 24, 25, 27): use the supported form the message
   names; if impossible, report `where` + `message` to the user as a limitation.
 - `defect` - an fxsim bug: use no number from that call; report `input_sha256` + the request. After
   `CORE_FAILED`, retry with `"engine": "python"`.
@@ -232,10 +235,11 @@ first thing to try"); `NO_SOLUTION` also says to keep `ranges_from_inputs`. `TIM
 | `hw` | as in 4.5; pass `"ASIC/FPGA"` for FPGA work. |
 | `input_variants` | default `["negated", "reversed"]`: every given set is also judged negated and time-reversed. `[]` turns it off. |
 | `time_budget_s`, `time_limit_s` | budget for optimisation passes and a whole-request limit checked between stages (section 7.5). |
+| `max_reoptimisations` | 0..4 (default 4): re-optimisations after error-search counterexamples - a count, so the stop does not depend on machine load (section 7.5). |
 | `workers` | concurrent evaluation processes (default all cores). |
 | `error_search` | default on in range mode; `false` skips the worst-case search *(documented)*. |
 
-**Limits** (all *documented* in OPTIMIZER.md, the first two observed): word lengths 2..62 (`[8, 64]` ->
+**Limits** (*documented*): word lengths 2..62 (`[8, 64]` ->
 `BAD_PARAM "2..62"`); fxopt never changes `RndMeth` / `SaturateOnIntegerOverflow` (set them first); on ASIC/FPGA a
 Lookup input may be at most 7 fraction bits finer than its breakpoints; fxopt refuses boolean Inports and any design
 containing an `HDLNCO` (11.1) or a Discrete Filter / Transfer Fcn / Biquad / Zero-Order Hold (`UNSUPPORTED`;
@@ -269,8 +273,8 @@ is the double simulation of the same graph. `baseline.hwbits` is then null with 
    `guarantees.error.status`: `exhaustive` (every stored input of a one-input memoryless design over its range: a
    real bound; example 14), `sampled`, or `violated`. `guarantees.contract` states the exact claim.
 4. **Headroom = `summary.max_error_over_tolerance`**: the larger of the judged sets and the error search's last
-   round (`_from` says which). `binding` is only the judged set with the largest ratio (`source: "error_search"`
-   when a search input exceeds the tolerance). Example 03: `binding` 0.849 on `range: random uniform`, but the
+   round (`_from` says which). `binding` normally identifies the judged set with the largest ratio. A search violation sets
+   `binding.source` to `"error_search"` and moves that set to `binding.judged_sets_binding`. Example 03: `binding` 0.849 on `range: random uniform`, but the
    search on the final plan reached 0.99625 - headroom 0.4 %, not 15 %. `error_by_input_set` gives every set x
    outport with its own tolerance and scale. Each `error_search.rounds[k]` carries `worst_input` (fxgraph inputs
    form, also when within the tolerance): replay the last one with fxcert, or add it to `input_sets`. Above 0.9:
@@ -281,9 +285,9 @@ is the double simulation of the same graph. `baseline.hwbits` is then null with 
 ### 7.3 Counterexample input
 When the error search finds an in-range input over the tolerance and cannot absorb it, the plan is reported
 with `error: "violated"`, `ERROR_BOUND_VIOLATED`, and `guarantees.error.violation.counterexample_input`
-(fxgraph `inputs` format). Example 12 (example 03 with `time_limit_s` 2.5 so no re-optimisation fits):
-hwbits 350, `max_error_over_tolerance` 1.015, 31-sample counterexample. Replaying it through fxcert unchanged
-(example 12b) confirms 0.000988 > 0.000977. To fix: rerun with more time, or add the counterexample to
+(fxgraph `inputs` format). Example 12 (example 03 with `max_reoptimisations` 0, so the counterexample is not absorbed):
+hwbits 350, `guarantees.error.violation.worst_error_over_tolerance` 1.015, 31-sample counterexample. Replaying it through
+fxcert unchanged (example 12b) confirms 0.000991 > 0.000977. To fix: allow re-optimisations (the default), or add the counterexample to
 `input_sets` (accepted as is) - the full example 03 run absorbed it and costs 366.
 
 ### 7.4 Assemble the solution design
@@ -296,7 +300,9 @@ plan does not mention. Simulate the assembled design once with fxgraph (`cost` m
 `time_budget_s` bounds only the optimisation passes; the uniform start, overflow proof/repair,
 independent re-verification and each error-search round always run to completion, so wall time can be
 several times the budget. The engine checks `time_limit_s` (>= budget) between stages. Rounds predicted to overrun are
-not started (`error_search.rounds[-1].stopped` says so) - which can leave `ERROR_BOUND_VIOLATED` (example 12).
+not started (`error_search.rounds[-1].stopped` says so) - which can leave `ERROR_BOUND_VIOLATED`. That stop
+depends on machine speed, so the result then says `deterministic: false`; for a reproducible stop use
+`max_reoptimisations` (a count; example 12) with a generous `time_budget_s`.
 `budget_exhausted: true` or `deterministic: false` indicates a run that may differ on retry. Check feasibility and allow more
 time if needed. Progress of a long run: `runs/fxopt/<sha>/<attempt>/state.json` (`state`,
 `elapsed_s`); the answer is only stdout or `result.json` after `state: "done"` (never `pass_result.json`).
@@ -305,7 +311,7 @@ Wall times of the examples are in their `.result.json` (`wall_s`).
 ### 7.6 Range proofs have limits
 Read `guarantees.overflow.status`; do not predict it from the shape of the design. Linear loops are often
 proved `bounded` (IIR biquads, example 07) but a linear loop can stay `unknown` when the chosen types leave the proof open, and a non-linear loop whose state is held by a
-`Saturation` can be proved `bounded` (seen: a saturated AGC). When the proof fails (AGC loop with
+`Saturation` can be proved `bounded`. When the proof fails (AGC loop with
 Product/Abs, example 15) fxopt falls back to the given sequences (`ranges.source:
 "none (sampled sequences only)"`, `envelope_attempt_failed` says why) and warns `OVERFLOW_NOT_PROVEN` and
 `RANGE_MODE_FAILED`. Then add more `input_sets` (other amplitudes, steps), re-simulate with diagnostics, and say
@@ -357,17 +363,16 @@ so when delivering. For one-input memoryless designs the error search is exhaust
   outputs (`Q0_S_obs`); *(documented)* required when the design has no Outport; multirate takes `stop_time`.
 - Before writing, fxexport reads the model back with its own reader and re-simulates it; any difference ->
   `EXPORT_ROUNDTRIP_MISMATCH` (defect, no package). Success shows `roundtrip.outputs_equal`.
-- Package (example 05, `05_export_fir.package.txt`): `fir8_opt.slx` (From Workspace -> subsystem `DUT` ->
+- Package (example 05, `05_export_fir.package.txt`): `fir8_opt.slx` (named root Inports -> subsystem `DUT` ->
   root Outports, FixedStepDiscrete, stop time = last sample), `fir8_opt_io.json` (inputs and expected outputs
   as bit strings, compiled types, block parameters, settings), `check_fir8_opt.m`, `manifest.json`
   (includes `assumed_defaults` = values written for omitted parameters, `hw_profile`: `host` or `asic`).
-- **Running the check** (MATLAB R2026b with Simulink and the toolboxes the blocks need - Fixed-Point Designer,
+- **Running the check** (MATLAB with Simulink and the toolboxes the blocks need - Fixed-Point Designer,
   DSP HDL Toolbox for HDL FIR/NCO blocks): copy the whole directory if MATLAB runs elsewhere, then run
   `matlab -batch "check_<name>;"` there, or use `check_command` in an open MATLAB session with the current export path.
   Both `check_batch_command` and `check_batch_command_here` can exit 0 on FAIL. A missing, malformed or duplicate
   checker record leaves the export unverified. Read the top-level `verdict` from the single printed JSON record:
-  `PASS` (every sample, compiled type, setting and parameter matched), `INCOMPLETE` (all samples matched but some
-  compiled type could not be read), or `FAIL` with `reason` (`VALUE_MISMATCH`, `COMPILED_TYPE_MISMATCH`,
+  `PASS` (every sample, compiled type, setting and parameter matched), `INCOMPLETE` (a required check could not finish; inspect `reason`), or `FAIL` with `reason` (`VALUE_MISMATCH`, `COMPILED_TYPE_MISMATCH`,
   `PARAM_MISMATCH`, `CONFIG_MISMATCH`, `COMPILE_WARNING`, `IO_INCOMPLETE`, `MATLAB_ERROR`, ...) and `first_diff`.
 - The package verifies the exported model, not a user's own `.slx` with types written back (section 10).
 - `UNSUPPORTED_EXPORT`: the design runs in fxsim but that part cannot be exported yet; keep it verified in fxsim
@@ -378,7 +383,7 @@ Export example 05 to generate an eight-tap FIR model. Examples 06 list that mode
 
 For an existing model, list its subsystems with fxslx and read the relevant scope. Pass the returned design, target hardware and your input sequences to fxopt. Use the selected data types from its solution to write a copy. Inspect the written and skipped parameters, then read and verify the copy with your inputs. Example 07 is a separate, self-contained optimisation of a two-biquad design supplied as JSON. Example 07b exports that design with an observation port.
 
-## 11. Daily task recipes (all run on this tree)
+## 11. Daily task recipes
 | Task | How | Example |
 |---|---|---|
 | FIR / filter chain | `DiscreteFir`, or Gain + Sum + UnitDelay; fxopt with sine inputs + `input_ranges` | 03 |
@@ -421,13 +426,13 @@ For an existing model, list its subsystems with fxslx and read the relevant scop
 - Re-using an export `out` directory (`OUT_EXISTS`) - pick a new one each time.
 - Treating either optimiser limit as an exact wall-clock deadline. A stage already in progress runs to completion.
 - Starting several fxopt runs with default `workers` on a shared machine.
-- Using fxcodegen / Verilog output as a deliverable (out of product scope), or hand-editing numbers after a
+- Using fxcodegen / Verilog output as a deliverable (not a supported product), or hand-editing numbers after a
   refusal instead of changing the design.
 - Assuming the MATLAB check passed because fxexport succeeded: only `verdict: "PASS"` from MATLAB is the
   bit-exact confirmation; until then report "verified in fxsim, Simulink check pending".
 
 ## 13. Where to read more (in `$FX/docs/en/`, English)
-- `README.md` and `AGENT_GUIDE.md` - the overview; README lists every error code by `refusal_kind`.
+- `README.md` and `AGENT_GUIDE.md` - the overview; README groups common error codes by `refusal_kind`.
 - `GRAPH.md` - fxgraph request/response, multirate, diagnostics, cost, layered results; `BLOCKS.md` and
   `HDL_BLOCKS.md` - the supported blocks and their recorded parameters.
 - `OPTIMIZER.md` - fxopt, fxcert and fxapprox: error tolerance, stress scale, input ranges, hardware cost,
@@ -445,7 +450,7 @@ For an existing model, list its subsystems with fxslx and read the relevant scop
 | 04_cert_fir | fxcert | overflow `bounded` + error `sampled` |
 | 05_export_fir (+ `.package.txt`) | fxexport | package contents, manifest, `check_batch_command` |
 | 06_slx_list / 06_slx_read | fxslx | list and read the FIR model generated by example 05 |
-| 07_slx_opt (+ `.solution_design`), 07b_export_observe | fxopt, fxexport | `.slx` design, linear-loop proof, `observe` |
+| 07_slx_opt (+ `.solution_design`), 07b_export_observe | fxopt, fxexport | two-biquad JSON design, linear-loop proof, `observe` |
 | 08_slx_write_types | fxslx | change the FIR output type in a copy of the model generated by example 05 |
 | 09_float_to_fixed (+ `.solution_design`), 09b_export_fpga | fxopt, fxexport | double -> fixed, `fpga_xc7` cost, ASIC/FPGA export |
 | 10_blocks_mix | fxgraph | Saturation, Lookup1D, Product, Switch, RelationalOperator, Abs, DTC, Delay |

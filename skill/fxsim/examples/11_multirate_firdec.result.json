@@ -1,7 +1,7 @@
 {
  "command": "cd <fxsim tree root> && python3 -I engine/fxgraph < <skill dir>/examples/11_multirate_firdec.json",
  "exit_code": 0,
- "wall_s": 0.3,
+ "wall_s": 0.19,
  "note": "Example output captured from fxsim. Long lists are trimmed to their first items.",
  "stdout": {
   "status": "ok",
@@ -12,7 +12,8 @@
      "steps": 16,
      "min": 0.0,
      "max": 0.8928680419921875,
-     "last": 0.8928680419921875
+     "last": 0.8928680419921875,
+     "period": "2"
     }
    },
    "blocks": 3,
@@ -59,7 +60,8 @@
   "parameter_quantization": {},
   "simulink_warnings": {
    "expected": [],
-   "unchecked": []
+   "unchecked": [],
+   "overflow_evaluated": false
   },
   "sample_times": {
    "F": "2",
@@ -100,9 +102,9 @@
    "engine": "c-lowered"
   },
   "timing_ms": {
-   "compile": 50.136,
-   "run": 57.748
+   "compile": 18.796,
+   "run": 7.892
   },
-  "input_sha256": "399b4e7f9a271481bfa872e29526152be013b093b2842d8400145c50d6ea3503"
+  "input_sha256": "987e3add09f59c8480674718069718fc0b3b4e43e47324d4a1ff168ae91bb48b"
  }
 }

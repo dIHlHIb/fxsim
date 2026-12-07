@@ -8,8 +8,8 @@ the untouched workspace with its normal source diagnostics.
 import math
 import operator
 from functools import lru_cache
-from ._marray import Array,scalar
-from ._mhelpers import INT,bounds,clamp_int
+from ._marray import Array,scalar,power
+from ._mhelpers import INT,bounds,clamp_int,wide_literal
 
 
 class Outside(Exception):
@@ -31,6 +31,13 @@ def shift(x,k,kind):
     if int(k)!=k or abs(k)>w: raise Outside()
     if k<0:return x>>-int(k)
     return ((x<<int(k))-lo)%(hi-lo+1)+lo
+
+
+def truth(c):
+    """a lowered if condition: NaN is MATLAB:nologicalnan in the interpreter, so the loop goes back to it"""
+    if c != c:
+        raise Outside()
+    return c
 
 
 def finite(v):
@@ -76,7 +83,7 @@ class Lower:
             return self.slot(e[1]),kind
         if tag=="unary":
             arg,t=self.expr(e[2]);ensure(e[1] in ("-","+"))
-            ensure(t!="logical")
+            ensure(t!="logical" and not (e[1]=="+" and INT.fullmatch(t)))   # unary + on an integer: the interpreter refuses it
             res=f"({e[1]}{arg})"
             return (f"clip({res},{t!r})" if INT.fullmatch(t) else res),t
         if tag=="binary":
@@ -92,6 +99,9 @@ class Lower:
             x,t=self.expr(args[0]);k,u=self.expr(args[1]);ensure(INT.fullmatch(t) and u=="double")
             return f"shift({x},{k},{t!r})",t
         if INT.fullmatch(name) and len(args)==1:
+            exact = wide_literal(name, args[0])
+            if exact is not None:
+                return repr(exact), name
             x,t=self.expr(args[0]);ensure(isinstance(t,str));return f"clip({x},{name!r})",name
         if name=="double" and len(args)==1:
             x,t=self.expr(args[0]);return f"float({x})","double"
@@ -105,7 +115,7 @@ class Lower:
             return f"({x}{sym}{y})","logical"
         if op=="^":
             ensure(a==b=="double")
-            return f"finite({x}**{y})","double"
+            return f"finite(power({x},{y}))","double"
         ensure(op in ("+","-","*",".*") and a!="logical" and b!="logical")
         sym="*" if op==".*" else op
         if a==b=="double":return f"finite({x}{sym}{y})","double"
@@ -133,7 +143,7 @@ class Lower:
             if kind=="if":
                 _,cond,yes,no=items
                 code,t=self.expr(cond);ensure(t in ("logical","double"))
-                self.lines.append(pad+"if "+code+":")
+                self.lines.append(pad+"if "+(f"truth({code})" if t=="double" else code)+":")
                 self.body(yes,indent+1)
                 if no:
                     self.lines.append(pad+"else:")
@@ -164,7 +174,7 @@ class Lower:
         for k in self.changed:
             if self.kinds[k][1]:env[self.slot(k)]=list(env[self.slot(k)])
         code=compiled("\n".join(self.lines))
-        exec(code,{"__builtins__":{},"clip":clamp_int,"off":offset,"shift":shift,"float":float,"finite":finite},env)
+        exec(code,{"__builtins__":{},"clip":clamp_int,"off":offset,"shift":shift,"float":float,"finite":finite,"power":power,"truth":truth},env)
         outputs={}
         for name in self.changed:
             label=self.slot(name)

@@ -1,8 +1,8 @@
 {
  "command": "cd <fxsim tree root> && python3 -I engine/fxgraph < <skill dir>/examples/01_sim_iir.json",
  "exit_code": 0,
- "wall_s": 1.3,
- "note": "Example output captured from fxsim. Long lists are trimmed to their first items. The hardware accuracy field uses the current estimate notice.",
+ "wall_s": 0.44,
+ "note": "Example output captured from fxsim. Long lists are trimmed to their first items.",
  "stdout": {
   "status": "ok",
   "summary": {
@@ -62,7 +62,8 @@
   "parameter_quantization": {},
   "simulink_warnings": {
    "expected": [],
-   "unchecked": []
+   "unchecked": [],
+   "overflow_evaluated": true
   },
   "accumulator_types": {
    "S": "fixdt(1,32,16)"
@@ -100,8 +101,8 @@
   },
   "hw_default": true,
   "timing_ms": {
-   "compile": 392.331,
-   "run": 6.039
+   "compile": 35.161,
+   "run": 4.07
   },
   "cost": {
    "hwbits": 124,
@@ -191,6 +192,6 @@
     }
    }
   },
-  "input_sha256": "24ca2e108b49de8b67b66dfcd1f5ba62eef0d5ebe40a49157261c9f383a16dc7"
+  "input_sha256": "804b3f70aba7f058df32d910c0553da555598db0c60c357df697c323127ac62b"
  }
 }

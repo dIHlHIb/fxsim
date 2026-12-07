@@ -1,0 +1,42 @@
+{
+ "design": {
+  "blocks": {
+   "x": {
+    "type": "Inport"
+   },
+   "B": {
+    "type": "Lookup1D",
+    "BreakpointsForDimension1": "[0 3]",
+    "Table": "[0 1.5]",
+    "InterpMethod": "Linear point-slope",
+    "ExtrapMethod": "Clip",
+    "OutDataTypeStr": "uint8",
+    "TableDataTypeStr": "fixdt(0,8,1)",
+    "RndMeth": "Nearest"
+   },
+   "y": {
+    "type": "Outport"
+   }
+  },
+  "lines": [
+   {
+    "src": "x",
+    "dst": "B"
+   },
+   {
+    "src": "B",
+    "dst": "y"
+   }
+  ]
+ },
+ "inputs": {
+  "x": {
+   "s": 0,
+   "wl": 8,
+   "fl": 0,
+   "ints": [
+    1
+   ]
+  }
+ }
+}

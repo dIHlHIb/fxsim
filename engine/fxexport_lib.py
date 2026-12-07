@@ -1,13 +1,13 @@
 """fxexport: build a new Simulink .slx model from scratch out of an fxgraph design, plus a verification package
 (inputs, fxsim's expected stored integers, a self-contained MATLAB check script).
 
-The .slx layout follows what R2026b itself writes, as observed in the models under recordings (zip of OPC parts:
+The .slx layout follows what Simulink itself writes in saved models (zip of OPC parts:
 JSON model-level parts, one XML part per system, SID#out:k / SID#in:k line endpoints, library blocks as
 Reference blocks with their mask values under InstanceData). See docs/en/EXPORT.md.
 
 Rules (every one of them is a refusal, never a guess):
-  * only block types with a template in TEMPLATES are exported; a template whose Simulink form was never observed
-    in a genuine file is flagged "observed": false in the manifest;
+  * only block types with a template in TEMPLATES are exported; each template carries a flag, and a template
+    flagged False is listed under "unobserved_templates" in the manifest;
   * every parameter the engine uses is written explicitly (the design's value, else the engine's default), so the
     model never falls back on a Simulink default that the engine did not assume;
   * the production hardware must be one Simulink device profile (host x86-64 Windows64, or ASIC/FPGA);
@@ -17,8 +17,10 @@ Rules (every one of them is a refusal, never a guess):
 import hashlib
 import io
 import json
+import math
 import re
 import zipfile
+from copy import deepcopy
 from fractions import Fraction
 from xml.sax.saxutils import escape, quoteattr
 
@@ -38,7 +40,7 @@ class ExportError(G.GraphError):
 
 # ---------------------------------------------------------------- block templates
 # engine type -> (Simulink BlockType, library (SourceBlock, SourceType, LibraryVersion) or None,
-#                 extra fixed parameters written for every instance, observed in a genuine R2026b file?)
+#                 extra fixed parameters written for every instance, flag: form taken from a genuine saved file)
 _LOGIC = "simulink/Logic and Bit\nOperations/"
 TEMPLATES = {
     "Gain": ("Gain", None, {}, True),
@@ -53,15 +55,14 @@ TEMPLATES = {
     "UnitDelay": ("UnitDelay", None, {}, True),
     "Constant": ("Constant", None, {}, True),
     # the enable / reset ports are written as the design gives them (HIDDEN_DEFAULTS: off / None)
-    # (a previous version, recordings: a length / initial condition from an input port is answered -- written as
-    # the design has it; the extra input ports come from the design's lines)
+    # (a length / initial condition from an input port is answered -- written as the design has it; the extra input ports come from the design's lines)
     "Delay": ("Delay", None, {}, True),
     "ShiftArithmetic": ("ArithShift", None, {}, True),   # BitShiftNumberSource as the design has it
     "LogicalOperator": ("Logic", None, {}, True),
     "Switch": ("Switch", None, {}, True),
     "MultiportSwitch": ("MultiPortSwitch", None, {}, True),
-    "DiscreteFir": ("DiscreteFir", None, {"CoefSource": "Dialog parameters"}, True),
-    # (InitialConditionSource is the design's since a previous version answers an external initial condition; the
+    "DiscreteFir": ("DiscreteFir", None, {}, True),
+    # (InitialConditionSource is the design's, since the engine answers an external initial condition; the
     # library value is internal)
     "DiscreteIntegrator": ("DiscreteIntegrator", None, {}, True),
     "Signum": ("Signum", None, {}, True),
@@ -90,11 +91,10 @@ TEMPLATES = {
     "Upsample": ("Reference", ("dspsigops/Upsample", "Upsample", "13.2"),
                  {"FactorSource": "Dialog parameter", "InputProcessing": "Elements as channels (sample based)"}, True),
     "FIRDecimation": ("Reference", ("dspmlti4/FIR\nDecimation", "FIR Decimation", "14.2"),
-                      {"FilterSource": "Dialog parameters", "InputProcessing": "Elements as channels (sample based)",
+                      {"InputProcessing": "Elements as channels (sample based)",
                        "framing": "Allow multirate processing"}, True),
     "FIRInterpolation": ("Reference", ("dspmlti4/FIR\nInterpolation", "FIR Interpolation", "14.2"),
-                         {"FilterSource": "Dialog parameters",
-                          "InputProcessing": "Elements as channels (sample based)",
+                         {"InputProcessing": "Elements as channels (sample based)",
                           "framing": "Allow multirate processing"}, True),
     "CICDecimation": ("Reference", ("dspmlti4/CIC\nDecimation", "CIC Decimation", "14.2"),
                       {"filtFrom": "Dialog parameters"}, True),
@@ -110,29 +110,28 @@ TEMPLATES = {
     "BitSlice": ("Reference", ("hdlsllib/Logic and Bit\nOperations/Bit Slice", "Bit Slice", "13.5"), {}, True),
     "BitConcat": ("Reference", ("hdlsllib/Logic and Bit\nOperations/Bit Concat", "Bit Concat", "13.5"), {}, True),
     "BitShift": ("Reference", ("hdlsllib/Logic and Bit\nOperations/Bit Shift", "Bit Shift", "13.5"), {}, True),
-    # recordings (library paths as recorded, recordings -- the samples of that recording are
-    # not these models, so the written blocks are not yet checked against a Simulink-saved file)
+    # (library paths as recorded; the written blocks are not compared with a Simulink-saved file)
     "BitRotate": ("Reference", ("hdlsllib/Logic and Bit\nOperations/Bit Rotate", "Bit Rotate", "13.5"), {}, True),
     "BitSet": ("Reference", ("simulink/Logic and Bit\nOperations/Bit Set", "Bit Set", "10.1"), {}, True),
     "BitClear": ("Reference", ("simulink/Logic and Bit\nOperations/Bit Clear", "Bit Clear", "10.1"), {}, True),
     # complex converters
     "RealImagToComplex": ("RealImagToComplex", None, {}, True),
     "ComplexToRealImag": ("ComplexToRealImag", None, {}, True),
-    # recordings (the native saved models): CORDIC complex <-> magnitude-angle
+    # CORDIC complex <-> magnitude-angle
     "ComplexToMagnitudeAngle": ("ComplexToMagnitudeAngle", None, {}, True),
     "MagnitudeAngleToComplex": ("MagnitudeAngleToComplex", None, {}, True),
     # virtual buses; element names are written as the names of the input lines
     "BusCreator": ("BusCreator", None, {}, True),
     "BusSelector": ("BusSelector", None, {}, True),
-    "BusAssignment": ("BusAssignment", None, {}, True),
+    "BusAssignment": ("BusAssignment", None, {}, True),   # AssignedSignals by name
     # exported only for runs in which it never fails (export_package)
-    "Assertion": ("Assertion", None, {}, True),   # recordings (AssignedSignals by name)
+    "Assertion": ("Assertion", None, {}, True),
     # enabled subsystems and the masked HDL RAMs (library chosen by RAMType)
     "EnablePort": ("EnablePort", None, {}, True),
-    # recordings (the native saved models): triggered / resettable subsystems
+    # triggered / resettable subsystems
     "TriggerPort": ("TriggerPort", None, {}, True),
     "ResetPort": ("ResetPort", None, {}, True),
-    # recordings (the native saved models): Switch Case action subsystems, Merge, Data Store
+    # Switch Case action subsystems, Merge, Data Store
     "SwitchCase": ("SwitchCase", None, {}, True),
     "ActionPort": ("ActionPort", None, {}, True),
     "Merge": ("Merge", None, {}, True),
@@ -142,16 +141,15 @@ TEMPLATES = {
     # Prelookup (index, fraction) and Interpolation Using Prelookup
     "PreLookup": ("PreLookup", None, {}, True),
     "Interpolation_n-D": ("Interpolation_n-D", None, {}, True),
-    # a previous version: the same two blocks in the engine's spelling (read back in recorded;
-    # fxgraph answers either spelling with the rule set that covers the shape)
+    # the same two blocks in the engine's spelling (fxgraph answers either spelling with the rule set that covers the shape)
     "Prelookup": ("PreLookup", None, {}, True),
     "InterpolationUsingPrelookup": ("Interpolation_n-D", None, {}, True),
-    # recordings (recordings.slx): the For Each block of an atomic subsystem level
+    # the For Each block of an atomic subsystem level
     "ForEach": ("ForEach", None, {}, True),
     "StateControl": ("StateControl", None, {}, True),
     "EnabledOutport": ("Outport", None, {}, True),
     "HDLRAM": ("Reference", None, {}, True),
-    # recorded configurations (recorded samples: block types, library paths, versions)
+    # block types, library paths and versions as saved
     "SignalSpecification": ("SignalSpecification", None, {}, True),
     "Bias": ("Bias", None, {}, True),
     "ManualSwitch": ("ManualSwitch", None, {}, True),
@@ -186,9 +184,7 @@ TEMPLATES = {
     "Concatenate": ("Concatenate", None, {}, True),
     "DirectLookupND": ("LookupNDDirect", None, {}, True),
     "DetectRisePositive": ("Reference", (_LOGIC + "Detect Rise\nPositive", "Detect Rise Positive", "10.1"), {}, True),
-    # the engine's basic partitions recordings (
-    # recorded samples: block types, library paths and versions as
-    # saved)
+    # the engine's basic partitions (block types, library paths and versions as saved)
     "CompareToZero": ("Reference", (_LOGIC + "Compare\nTo Zero", "Compare To Zero", "10.1"), {}, True),
     "DetectRiseNonnegative": ("Reference", (_LOGIC + "Detect Rise\nNonnegative", "Detect Rise Nonnegative", "10.1"), {},
                               True),
@@ -199,9 +195,9 @@ TEMPLATES = {
                                  "simulink/Discontinuities/Wrap To Zero"), {}, True),
     "Sqrt": ("Sqrt", None, {}, True),
     # built-in blocks; only the design's parameters are written
-    # (the library values of the rest are the ones fxiir assumes, recordings)
-    "ZeroOrderHold": ("ZeroOrderHold", None, {}, True),   # recordings (engine/fxzoh.py)
-    "BiquadFilter": ("Reference", ("dsparch4/Biquad Filter", "Biquad Filter", "15.3"), {}, True),   
+    # (the library values of the rest are the ones fxiir assumes)
+    "ZeroOrderHold": ("ZeroOrderHold", None, {}, True),   # engine/fxzoh.py
+    "BiquadFilter": ("Reference", ("dsparch4/Biquad Filter", "Biquad Filter", "15.3"), {}, True),
     "DiscreteFilter": ("DiscreteFilter", None, {}, True),
     "DiscreteTransferFcn": ("DiscreteTransferFcn", None, {}, True),
     "Trigonometry": ("Trigonometry", None, {}, True),
@@ -210,9 +206,9 @@ TEMPLATES = {
     "Repeat": ("Reference", ("dspsigops/Repeat", "Repeat", "13.2"), {}, True),
     # never seen in a genuine file: the library path is the Decimation one's sibling (a wrong path fails to load
     # loudly, it cannot change values)
-    # recordings (x07): without InputProcessing / framing the library's frame-based single-rate defaults apply
-    # and the block outputs frames of R samples; the values below are the ones recordings show the engine's rules
-    # with (and recordings needed for multirate processing)
+    # without InputProcessing / framing the library's frame-based single-rate defaults apply
+    # and the block outputs frames of R samples; the values below are the ones the engine's rules are verified with
+    # (and that multirate processing needs)
     "CICInterpolation": ("Reference", ("dspmlti4/CIC\nInterpolation", "CIC Interpolation", "14.2"),
                          {"filtFrom": "Dialog parameters", "InputProcessing": "Elements as channels (sample based)",
                           "framing": "Allow multirate processing", "OutputFrames": "off"}, True),
@@ -225,9 +221,13 @@ NO_OUTPUT_TYPES = ("Outport", "EnabledOutport", "DataTypeDuplicate", "EnablePort
                    "Assertion", "ForEach", "ActionPort", "DataStoreMemory", "DataStoreWrite", "TriggerPort", "ResetPort")
 # DSP mask types: the legacy Mode / WordLength / FracLength triple is written consistently with the DataTypeStr
 _DSP_TYPED = ("firstCoeff", "prodOutput", "accum", "output")
+# the inheritance modes the engine answers (engine/fxmultirate.py): 'Inherit: <mode>' is the matching DataTypeStr
+_DSP_INHERIT_MODES = {"firstCoeff": ("Same word length as input",),
+                      "prodOutput": ("Same as input", "Inherit via internal rule"),
+                      "accum": ("Same as input", "Same as product output", "Inherit via internal rule"),
+                      "output": ("Same as input", "Same as product output", "Same as accumulator")}
 
-# the System RAMs as saved in recordings (recordings*_system_*.slx); a non-zero initial value was recorded for the
-# Simple Dual Port one (the other two)
+# the System RAMs as Simulink saves them
 _SYSRAM_LIB = {"Simple dual port": ("hdlsllib/HDL RAMs/Simple Dual Port\nRAM System", "hdl.RAM", "13.5"),
                "Dual port": ("hdlsllib/HDL RAMs/Dual Port RAM System", "hdl.RAM", "13.5"),
                "Single port": ("hdlsllib/HDL RAMs/Single Port RAM System", "hdl.RAM", "13.5")}
@@ -245,13 +245,13 @@ _COUNTERS = ("CounterLimited", "CounterFreeRunning")
 
 # parameters the engine reads with a default of its own when a design omits them, which is not (or not known to be)
 # Simulink's default: written explicitly. InputSameDT / AllPortsSameDT: the engine never requires equal input types
-# when they are absent, the saved R2026b files write "off" out (so Simulink's default is "on"); Lookup1D: the
+# when they are absent, saved files write "off" out (so Simulink's default is "on"); Lookup1D: the
 # engine's inherited-type rules read an absent InternalRulePriority as Speed (ref/fxcore.py)
 HIDDEN_DEFAULTS = {"Delay": {"ExternalReset": "None", "ShowEnablePort": "off"},
-                   # recordings-a Zero-Order Hold saved without SampleTime loads 1 (get_param), the library block
+                   # a Zero-Order Hold saved without SampleTime loads 1 (get_param), the library block
                    # is -1 (inherited) -- always written
                    "ZeroOrderHold": {"SampleTime": "-1"},
-                   # recordings (export): a Selector left without Indices / InputPortWidth is the library block's
+                   # a Selector left without Indices / InputPortWidth is the library block's
                    # [1 3] of 3 to the engine; a saved block without them loads the
                    # built-in 1 / -1 -- written, so the model is the design
                    "Selector": {"Indices": "[1 3]", "InputPortWidth": "3"},
@@ -259,9 +259,8 @@ HIDDEN_DEFAULTS = {"Delay": {"ExternalReset": "None", "ShowEnablePort": "off"},
                    "Downsample": {"AllowArbitraryFixedInput": "on"},
                    "Sum": {"InputSameDT": "off"}, "Product": {"InputSameDT": "off"}, "MinMax": {"InputSameDT": "off"},
                    "Switch": {"InputSameDT": "off"}, "MultiportSwitch": {"InputSameDT": "off"},
-                   # recordings (R2026b built-in vs
-                   # library defaults): a block saved without these loads the built-in value, not the library's --
-                   # RelOp RndMeth Nearest (library Simplest, the engine's value: a package differed 4 / 36),
+                   # (built-in vs library defaults) a block saved without these loads the built-in value, not the library's --
+                   # RelOp RndMeth Nearest (library Simplest, the engine's value),
                    # OutDataTypeStr 'Inherit: Logical' (library boolean), Mux Inputs / Demux Outputs 4 (library and
                    # engine 2), Discrete-Time Integrator InitialConditionSetting Output (library Auto)
                    "RelationalOperator": {"InputSameDT": "off", "RndMeth": "Simplest", "OutDataTypeStr": "boolean"},
@@ -276,7 +275,7 @@ HIDDEN_DEFAULTS = {"Delay": {"ExternalReset": "None", "ShowEnablePort": "off"},
 # The exporter maps built-in engine types to library paths. Library-linked blocks use TEMPLATES SourceBlock.
 # The check compares omitted parameters with fresh library defaults and reports blocks without a library path.
 LIBRARY_PATHS = {
-    # recordings (the engine's basic-partition blocks, library paths as recorded)
+    # the engine's basic-partition blocks
     "Sqrt": "simulink/Math\nOperations/Sqrt", "Trigonometry": "simulink/Math\nOperations/Trigonometric\nFunction",
     "DeadZone": "simulink/Discontinuities/Dead Zone", "RateLimiter": "simulink/Discontinuities/Rate Limiter",
     "Abs": "simulink/Math Operations/Abs", "Assertion": "simulink/Model\nVerification/Assertion",
@@ -297,16 +296,15 @@ LIBRARY_PATHS = {
     "ShiftArithmetic": "simulink/Logic and Bit Operations/Shift Arithmetic", "Signum": "simulink/Math Operations/Sign",
     "Sum": "simulink/Math Operations/Sum", "Switch": "simulink/Signal Routing/Switch",
     "UnaryMinus": "simulink/Math Operations/Unary Minus", "UnitDelay": "simulink/Discrete/Unit Delay",
-    # the recorded R2026b dump of library blocks (Mux /
-    # Demux were not compared in Simulink without a path)
+    # library blocks (Mux / Demux are not compared in Simulink without a path)
     "Mux": "simulink/Signal Routing/Mux", "Demux": "simulink/Signal Routing/Demux",
     "ComplexToRealImag": "simulink/Math Operations/Complex to Real-Imag", "Ground": "simulink/Sources/Ground", "Math": "simulink/Math Operations/Math Function", "RealImagToComplex": "simulink/Math Operations/Real-Imag to Complex", "Selector": "simulink/Signal Routing/Selector", "SignalSpecification": "simulink/Signal Attributes/Signal Specification"}
 # parameters the export writes on purpose with a value other than the library block's (listed in the manifest with
 # the reason, not compared): the engine never requires equal input types, the 1-D / 2-D Lookup library block does
-# parameters whose engine default differs from the recorded library value (reported to recorded, which
-# owns the engine tables): a design that leaves one out is not exported -- writing the engine's value would change the
+# parameters whose engine default differs from the recorded library value: a design that leaves one out is not
+# exported -- writing the engine's value would change the
 # request's meaning, and the check script would stop at step 2b
-OMITTED_REFUSED = {}   # (a previous version took the library's Sqrt OutDataTypeStr / SaturateOnIntegerOverflow: none left)
+OMITTED_REFUSED = {}   # (none left)
 LIBRARY_DEVIATIONS = {
     ("Lookup1D", "InputSameDT"): "written 'off' (library 'on'): the engine does not require the inputs to share a "
                                  "type; a 1-D table has one input, so the value cannot change a result",
@@ -346,17 +344,17 @@ def library_layer(orig_blocks, written):
     return checks, devs, unchecked
 
 
-# engine table entries that are not parameters of the Simulink block (no recordings get_param dump of the block has them):
+# engine table entries that are not parameters of the Simulink block (get_param on the block does not list them):
 # never written; a design asking for another value is refused
 NOT_A_PARAMETER = {"CICInterpolation": {"RateOptions": "Allow multirate processing"},
                    # the CIC Decimation mask has no InputProcessing either -- get_param on it
-                   # is Simulink:Commands:ParamUnknown, which stopped w02's check script before any sample
+                   # is Simulink:Commands:ParamUnknown, which would stop the check script before any sample
                    "CICDecimation": {"InputProcessing": "Elements as channels (sample based)"}}
 
 # only layout / presentation parameters are not written (listed in the manifest); every other parameter of the
 # design is written as given -- blockspec.META_ANY is not a safe "no effect" list for export (the engine reads
-# InternalRulePriority, FractionDataTypeStr and TapSumDataTypeStr from it; dropping the first silently changed a
-# lookup table's fraction rule, found by the regression check on recordings)
+# InternalRulePriority, FractionDataTypeStr and TapSumDataTypeStr from it; dropping the first would silently change a
+# lookup table's fraction rule)
 _DROPPED = set(BS.COSMETIC) | {"Port"}
 
 
@@ -379,10 +377,10 @@ _ASIC_HW = {"ProdBitPerPointer": 32, "ProdBitPerPtrDiffT": 32, "ProdBitPerSizeT"
             "TargetLongLongMode": "on", "TargetWordSize": 64}
 
 
-# integer sizes Simulink reports under ASIC/FPGA (recordings show them; the engine uses none of them there)
+# integer sizes Simulink reports under ASIC/FPGA (the engine uses none of them there)
 _ASIC_SIZES = {"ProdBitPerChar": "8", "ProdBitPerShort": "16", "ProdBitPerInt": "32", "ProdBitPerLong": "32",
                "ProdBitPerLongLong": "64", "ProdLongLongMode": "off"}
-# the x86-64 (Windows64) production settings (recordings show them with get_param)
+# the x86-64 (Windows64) production settings (as get_param reports them)
 _HOST_VALUES = {"ProdBitPerChar": "8", "ProdBitPerShort": "16", "ProdBitPerInt": "32", "ProdBitPerLong": "32",
                 "ProdBitPerLongLong": "64", "ProdLongLongMode": "off", "ProdWordSize": "64", "ProdIntDivRoundTo": "Zero",
                 "ProdShiftRightIntArith": "on", "ProdBitPerFloat": "32", "ProdBitPerDouble": "64",
@@ -397,7 +395,7 @@ def hw_profile(hw):
     hw = hw or {}
     if not isinstance(hw, dict):
         raise ExportError("BAD_PARAM", "hw", "hw must be an object")
-    # a previous version: the engine refuses a parameter that overflows its type, as Simulink's default diagnostic does
+    # the engine refuses a parameter that overflows its type, as Simulink's default diagnostic does
     # (ParameterOverflowMsg 'error'); 'warning' / 'none' saturate instead. The saved form of that diagnostic in a
     # model's configuration is not recorded, so only the default is exported -- and the check script verifies it
     pom = str(hw.get("ParameterOverflowMsg", "error")).strip()   # the request's own setting (harnesses may change the process default)
@@ -465,6 +463,13 @@ def _in_type(rec, where):
                           "[0, 1, ...]}")
 
 
+def _dsp_mode_only(b, pre):
+    """FIR Decimation / Interpolation: the design writes <pre>Mode as an inheritance mode and leaves
+    <pre>DataTypeStr out (block_params then writes the string that says the same; _effective compares it so)."""
+    return pre + "Mode" in b and pre + "DataTypeStr" not in b and \
+        str(b[pre + "Mode"]).strip() in _DSP_INHERIT_MODES[pre]
+
+
 def block_params(name, b, et, nconnected=None):
     """(Simulink parameters to write {name: text}, dropped parameter names). Every engine-semantic parameter is
     written: the design's value, else the engine default."""
@@ -480,7 +485,7 @@ def block_params(name, b, et, nconnected=None):
     if et in ("PreLookup", "Interpolation_n-D"):
         # a block saved without IntermediateResultsDataTypeStr / InternalRulePriority loads the
         # built-in 'Inherit: Same as output' / 'Precision', not the library block's internal rule / Speed that the
-        # engine uses (an unsigned falling table gave 12 instead of 11, recordings) -- every value the lowering assumes
+        # engine uses -- every value the lowering assumes
         # (engine/fxprelookup.py) is written, so the model is the design
         import fxprelookup
         for k_, v_ in (fxprelookup.PL_DEFAULTS if et == "PreLookup" else fxprelookup.IP_DEFAULTS).items():
@@ -488,8 +493,8 @@ def block_params(name, b, et, nconnected=None):
                 p[k_] = v_
     if et == "HDLCounter" and "CountFrom" not in b:
         # with CountFromType 'Initial value' the counter's from-value follows CountInit (the engine
-        # reads it so, fxhdl); the library default 0 written next to CountInit 10 counting down to -20 was a value the
-        # read-back refuses (initoutofrange) and that the design never had -- written as CountInit
+        # reads it so, fxhdl), so CountFrom is written as CountInit (the library default 0 could be a value the
+        # read-back refuses as out of range)
         p["CountFrom"] = str(b.get("CountInit", p.get("CountInit", "0")))
     if et == "Prelookup" and str(b.get("FractionDataTypeStr", "Inherit")).strip().startswith("Inherit"):
         # the library's fraction rule follows the hardware (host ufix32_En31, ASIC / FPGA
@@ -507,10 +512,12 @@ def block_params(name, b, et, nconnected=None):
         if k.startswith("_"):
             raise ExportError("UNSUPPORTED_EXPORT", where + "." + k, "internal parameter")
         if k in _DROPPED and not (k == "Priority" and et in ("DataStoreRead", "DataStoreWrite")):
-            # (a Data Store's Priority decides its read / write order, recordings: written)
+            # (a Data Store's Priority decides its read / write order: written)
             dropped.append(k)
             continue
         p[k] = G._param_text(v, where + "." + k)
+    if et == "DiscreteFir":
+        p.setdefault("CoefSource", "Dialog parameters")
     for k, v in tmpl[2].items():
         if p.get(k, v) != v:
             raise ExportError("UNSUPPORTED_EXPORT", where + "." + k, "%s=%r (the export writes %r)" % (k, p[k], v))
@@ -521,18 +528,24 @@ def block_params(name, b, et, nconnected=None):
     if et == "Delay":
         ls_ = str(p.get("DelayLengthSource", "Dialog")).strip() == "Input port"
         is_ = str(p.get("InitialConditionSource", "Dialog")).strip() == "Input port"
-        if ls_ and is_:
-            raise ExportError("UNSUPPORTED_EXPORT", where + ".InitialConditionSource", "a Delay with both its length "
-                              "and its initial condition from ports: the saved port map was not recorded")
+        if ls_ and is_ and (nconnected != 3 or p.get("ShowEnablePort", "off") != "off" or
+                            p.get("ExternalReset", "None") != "None"):
+            raise ExportError("UNSUPPORTED_EXPORT", where + ".InitialConditionSource",
+                              "a Delay with length and initial condition from ports requires exactly the data, "
+                              "length and initial-condition inputs for export")
         if ls_ or is_:
-            p["InputPortMap"] = "u0,p1" if ls_ else "u0,p4"
+            ports = ["u0"]
+            if ls_:
+                ports.append("p1")
+            if is_:
+                ports.append("p4")
+            p["InputPortMap"] = ",".join(ports)
     if et == "ShiftArithmetic" and str(p.get("BitShiftNumberSource", "Dialog")).strip() == "Input port":
         p["InputPortMap"] = "u0,p1"
     if et == "DiscreteIntegrator" and str(p.get("ShowStatePort", "off")).strip() == "on":
-        # the state port (a previous version) answered INTERNAL here -- its saved port layout was not
-        # recorded; refused until a saved model shows it
+        # the state port: its saved port layout is not known -- refused
         raise ExportError("UNSUPPORTED_EXPORT", where + ".ShowStatePort", "a Discrete-Time Integrator with its state "
-                          "port shown: the saved model's port layout was not recorded; record one to export it")
+                          "port shown: the saved model's port layout is not verified, so exporting it is not supported")
     # sample time: explicit everywhere Simulink's omitted value is not "inherited"
     if et == "HDLFIFO" and (p.get("push_msg"), p.get("pop_msg")) not in (("Ignore", "Ignore"), ("Warning", "Warning")):
         raise ExportError("UNSUPPORTED_EXPORT", where + ".push_msg", "an HDL FIFO is exported with push_msg and "
@@ -545,10 +558,8 @@ def block_params(name, b, et, nconnected=None):
         p.pop("tsamp", None)
         if ts in ("1", "-1"):
             p["tsamp"] = "1"
-        elif re.match(r"^[1-9][0-9]*$", ts):
-            # a whole period of its own (a Counter
-            # Limited at tsamp 4 in a multirate model compiles to period 4 and counts once per hit): written as given;
-            # export_package admits it only in a multirate design whose engine period for the block is this one
+        elif re.fullmatch(r"[0-9]+/[1-9][0-9]*|(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?", ts):
+            # export_package verifies the counter's compiled period before building.
             p["tsamp"] = ts
         else:
             raise ExportError("UNSUPPORTED_EXPORT", where + ".tsamp", "counter sample time %r (a whole period only: "
@@ -588,6 +599,13 @@ def block_params(name, b, et, nconnected=None):
                     del p[k]
     if et in ("FIRDecimation", "FIRInterpolation"):
         for pre in _DSP_TYPED:
+            if _dsp_mode_only(b, pre):
+                # a *Mode written without its *DataTypeStr is the type the engine used (an inheritance mode X).
+                # Filling in the library default of the DataTypeStr next to it ('Inherit: Same as input' beside
+                # outputMode 'Same as accumulator') gives a model the engine itself refuses as contradictory -- the
+                # written mode wins: the DataTypeStr is written as 'Inherit: X', the same model as a request that
+                # writes both
+                p[pre + "DataTypeStr"] = "Inherit: " + str(b[pre + "Mode"]).strip()
             ts = p.get(pre + "DataTypeStr")
             t = G.fc._parse_fixdt(ts) if ts else None
             if t is not None:
@@ -595,9 +613,8 @@ def block_params(name, b, et, nconnected=None):
                 p[pre + "WordLength"] = str(t[1])
                 p[pre + "FracLength"] = str(t[2])
             elif ts and str(ts).strip().startswith("Inherit: ") and pre + "Mode" not in b:
-                # 'Inherit: X' written without its *Mode sets the mode X in Simulink and in the engine
-                #; the export wrote the string only, so the saved model kept the mode's library default
-                # (EXPORT_ROUNDTRIP_MISMATCH, or PARAM_MISMATCH for an accumulator 'Same as product output')
+                # 'Inherit: X' written without its *Mode sets the mode X in Simulink and in the engine; the
+                # mode is written too, else the saved model would keep the mode's library default
                 p[pre + "Mode"] = str(ts).strip()[len("Inherit: "):]
     for k, v in NOT_A_PARAMETER.get(et, {}).items():
         if p.pop(k, v) != v:
@@ -606,8 +623,7 @@ def block_params(name, b, et, nconnected=None):
     if et == "MinMax" and "Inputs" not in b and nconnected == 1:
         # the engine reads an absent Inputs with one connected input as a one-input MinMax (the library block's own
         # default, engine/fxvector._one_input); the table default "2" would add an unconnected port. (A Sum with
-        # Inputs left out is the library '|++' since recordings: two ports -- one line is refused by
-        # the engine, never exported; recorded)
+        # Inputs left out is the library '|++': two ports -- one line is refused by the engine, never exported)
         p["Inputs"] = "1"
     if et == "Sum" and "|" in p.get("Inputs", ""):
         p["Inputs"] = p["Inputs"].replace("|", "")
@@ -751,10 +767,19 @@ MULTI_OUTPUT = ("ComplexToRealImag", "ComplexToMagnitudeAngle", "HDLCounter", "H
                 "BusSelector", "MATLABFunction", "ForEach")
 
 
-def build_model(design, hw, model_name, inports, outports, solver, out_periods, dut="DUT", out_types=None):
+
+def _regular_hits(stamps, offset):
+    """Whether a port's engine hit times are evenly spaced and start at its offset (exact rationals)."""
+    ex = [Fraction(t) for t in stamps]
+    if not ex or float(ex[0]) != float(offset):
+        return False
+    return len(ex) < 2 or all(ex[i] == ex[0] + i * (ex[1] - ex[0]) for i in range(len(ex)))
+
+def build_model(design, hw, model_name, inports, outports, solver, out_periods, dut="DUT", out_types=None, exact=False):
     """Build the .slx bytes. inports: [(name, period text, type (s,wl,fl), variable)], outports: [name] in port
     order; solver: {FixedStep, StopTime, SolverMode or None}. Returns (bytes, block_param_checks, plan info)."""
     blocks, lines = design["blocks"], design.get("lines", [])
+    dut = _unique(dut, {row[0] for row in inports} | set(outports))
     seed = hashlib.sha256(_canon({"design": design, "hw": hw, "name": model_name, "solver": solver}).encode()).hexdigest()
     B = _Builder(seed)
     root = _System(None)
@@ -802,7 +827,7 @@ def build_model(design, hw, model_name, inports, outports, solver, out_periods, 
         s.sid_of[local] = B.next_sid()
     # For Each levels: a vector parameter inside is the subsystem's one mask parameter K,
     # iterated element by element (IterateSubsysMaskParameter) -- recorded for a Gain's Gain, the other partitioned
-    # parameters (Unit Delay initial condition, Saturation limits, Constant value) by the probe recordings
+    # parameters (Unit Delay initial condition, Saturation limits, Constant value) too
     fe_levels = {tuple(n.split("/")[:-1]) for n, b in blocks.items() if b.get("type") == "ForEach"}
     fe_mask = {}
     for n, b in blocks.items():
@@ -889,7 +914,7 @@ def build_model(design, hw, model_name, inports, outports, solver, out_periods, 
             sport = enabled[sp]["outs"][src]
             sp, sl = sp[:-1], sp[-1]
         if blocks[dst]["type"] in ("EnablePort", "ActionPort", "TriggerPort", "ResetPort"):
-            # ends at the subsystem block's enable (or action, recordings; trigger / reset) port, one level up
+            # ends at the subsystem block's enable (or action, trigger / reset) port, one level up
             dport = {"EnablePort": "enable", "ActionPort": "ifaction", "TriggerPort": "trigger",
                      "ResetPort": "Reset"}[blocks[dst]["type"]]
             dp, dl = dp[:-1], dp[-1]
@@ -946,11 +971,10 @@ def build_model(design, hw, model_name, inports, outports, solver, out_periods, 
             for kk, vv in prm:
                 if kk != "Port":
                     checks.append((full, kk, vv))
-            extra = [k for k in b if k not in ("type", "SampleTime", "OutDataTypeStr", "PortDimensions")]
+            extra = [k for k in b if k not in ("type", "SampleTime", "OutDataTypeStr", "PortDimensions", "Port")]
             w = _width(b)
             if w > 1 or "PortDimensions" in b:
-                # an explicit PortDimensions 1 is written as given (main, export roundtrip of recordings
-                # G: the library default is -1, inherited, so leaving it out is not the same model)
+                # an explicit PortDimensions 1 is written as given (the library default is -1, inherited, so leaving it out is not the same model)
                 prm.append(("PortDimensions", str(w)))
                 checks.append((full, "PortDimensions", str(w)))
             if extra:
@@ -959,11 +983,14 @@ def build_model(design, hw, model_name, inports, outports, solver, out_periods, 
             continue
         if et == "Outport":
             prm = [("Port", str(out_no[name]))] if out_no[name] != 1 else []
+            if "SampleTime" in b:
+                prm.append(("SampleTime", str(b["SampleTime"])))
+                checks.append((full, "SampleTime", str(b["SampleTime"])))
             ot = (out_types or {}).get(name)
             own = str(b.get("OutDataTypeStr", "")).strip()
             if own and own != "Inherit: auto":
                 # the design's own Outport type is part of the request (it back-propagates into an
-                # inherited source); it was dropped, so every such design failed the roundtrip (34 / 34)
+                # inherited source), so it is kept
                 ot = None
                 prm.append(("OutDataTypeStr", own))
                 checks.append((full, "OutDataTypeStr", own))
@@ -971,28 +998,27 @@ def build_model(design, hw, model_name, inports, outports, solver, out_periods, 
             drv_t = blocks.get(drv[0], {}).get("type") if drv else None
             if drv_t in MULTI_OUTPUT or (drv and nout_of.get(drv[0], 1) > 1):
                 # a multi-output block reads back as one output of a Demux, where a typed Outport is refused
-                #: left at 'Inherit: auto' as before
+                # (left at 'Inherit: auto')
                 ot = None
             if ot and drv and not _on_cycle(drv[0], lines):
-                # recordings (ii): a typed DUT Outport is a constraint Simulink checks against the driver's own rule
+                # a typed DUT Outport is a constraint Simulink checks against the driver's own rule
                 # (a back-propagated Constant into an internal-rule Sum: InvDisagreeInternalRuleDType, though the
                 # untyped design is answered like Simulink's); only a driver on a feedback loop needs the type
                 # (an all-inherited loop compiles as double behind an untyped DUT Outport)
                 ot = None
             if ot and (ot == "boolean" or ot.startswith("fixdt(")):
                 # a feedback loop whose types are all inherited, leaving the DUT through an
-                # Outport at 'Inherit: auto', compiled as double in Simulink (the same blocks at the top level, as
-                # recorded: sfix16_En8); written with its compiled type, the Outport gives Simulink the top-level
-                # typing (the native recordings). The reader carries it back as a constraint (a previous version:
-                # design.port_types, checked after compiling), which the roundtrip then verifies.
+                # Outport at 'Inherit: auto', compiled as double in Simulink (the same blocks at the top level get
+                # fixed-point types); written with its compiled type, the Outport gives Simulink the top-level
+                # typing. The reader carries it back as a constraint (design.port_types, checked after compiling), which the roundtrip then verifies.
                 prm.append(("OutDataTypeStr", ot))
-            extra = [k for k in b if k not in ("type",) and not (k == "OutDataTypeStr" and own and own != "Inherit: auto")]
+            extra = [k for k in b if k not in ("type", "Port", "SampleTime") and not (k == "OutDataTypeStr" and own and own != "Inherit: auto")]
             if extra:
                 dropped[name] = sorted(extra)
             s.blocks.append((sid, _block_xml("Outport", local, sid, prm, k_pos, B.pos(k_pos), nin=1)))
             continue
         if et == "MATLABFunction":
-            # R2026b stores a MATLAB Function as a SubSystem with SFBlockType 'MATLAB Function' whose system holds the Stateflow
+            # Simulink stores a MATLAB Function as a SubSystem with SFBlockType 'MATLAB Function' whose system holds the Stateflow
             # S-Function, and a Stateflow chart with the script (mlfn_parts below)
             xml, ml_ = _mlfn_block(name, local, b, sid, k_pos, B.pos(k_pos), full, len(mlfns) + 1)
             mlfns.append(dict(ml_, parent=path))
@@ -1012,13 +1038,13 @@ def build_model(design, hw, model_name, inports, outports, solver, out_periods, 
             for kk, vv in prm:
                 checks.append((full, kk, vv))
             xml = _block_xml("ForEach", local, sid, prm, k_pos, B.pos(k_pos))
-            # an empty PortCounts element, as R2026b saves the For Each block (recordings.slx)
+            # an empty PortCounts element, as Simulink saves the For Each block
             xml = xml.replace('">\n', '">\n    <PortCounts/>\n', 1)
             s.blocks.append((sid, xml))
             continue
         if et in ("EnablePort", "StateControl", "EnabledOutport", "ActionPort", "TriggerPort", "ResetPort"):
-            # a TriggerPort written with in / out port counts crashed MATLAB at compile (access
-            # violation); the saved models give it an empty <PortCounts/>, the ResetPort none
+            # these are written as the saved models write them: a TriggerPort with an empty <PortCounts/>, a
+            # ResetPort with none (port counts on a TriggerPort stop MATLAB at compile)
             p, dr = block_params(name, b, et, 0)
             prm = sorted(p.items())
             if et == "EnabledOutport":
@@ -1053,7 +1079,7 @@ def build_model(design, hw, model_name, inports, outports, solver, out_periods, 
         if et == "BusCreator":
             p.pop("ElementNames", None)   # not a block parameter: the input lines carry the names
         if et == "HDLRAM" and sysram:
-            # the System RAM as R2026b saves it: its width is the
+            # the System RAM as Simulink saves it: its width is the
             # address signal's
             p = dict(_SYSRAM_FIXED, RAMType=str(b.get("RAMType", "Simple dual port")),
                      WriteOutputValue=str(b.get("WriteOutputValue", "New data")),
@@ -1066,11 +1092,15 @@ def build_model(design, hw, model_name, inports, outports, solver, out_periods, 
             dropped[name] = dr
         prm = sorted(p.items())
         for kk, vv in prm:
-            checks.append((full, kk, vv))
+            # Simulink loads the Column dialog spelling but returns Vector from get_param.
+            # The model carries the requested spelling and the checker expects the readback value.
+            readback = "Vector" if (et == "DirectLookupND" and kk == "InputsSelectThisObjectFromTable"
+                                    and vv.strip() == "Column") else vv
+            checks.append((full, kk, readback))
         if not (et == "HDLRAM" or (path in fe_mask and fe_mask[path][0] == name)):
             written[name] = (full, et, dict(p))
         nin = nin_of.get(name, 0)
-        if et == "DataTypeDuplicate":
+        if et in NO_OUTPUT_TYPES:
             nout = 0
         elif et == "HDLRAM":
             nout = 2 if b.get("RAMType") == "Dual port" else 1
@@ -1100,8 +1130,6 @@ def build_model(design, hw, model_name, inports, outports, solver, out_periods, 
             import fxaction   # one port per case, then the default port
             nout = len(fxaction._cases(p.get("CaseConditions", "{1}"), "design.blocks." + name)) + \
                 (1 if str(p.get("ShowDefaultCase", "on")) == "on" else 0)
-        elif et in ("DataStoreMemory", "DataStoreWrite"):
-            nout = None
         elif et in ("PreLookup", "Prelookup"):
             nout = 2   # index, fraction
         elif et == "Demux":
@@ -1109,8 +1137,7 @@ def build_model(design, hw, model_name, inports, outports, solver, out_periods, 
             if ov.startswith("["):
                 nout = len(ov.strip("[]").replace(",", " ").split())
             else:
-                # recordings: Outputs '2/1' ended in INTERNAL here (float('2/1')); the engine's own integer
-                # reading, and a refusal when it is not one
+                # Outputs such as '2/1': the engine's own integer reading, and a refusal when it is not one
                 import fxnum
                 c_ = fxnum.canonical(ov, "int")
                 if isinstance(c_, fxnum.NumError):
@@ -1169,12 +1196,12 @@ def build_model(design, hw, model_name, inports, outports, solver, out_periods, 
     for k, (n, period, t, var) in enumerate(inports):
         zr += 1
         sid = B.next_sid()
-        nm = _unique("src_" + n.replace("/", "_"), root_names)
-        prm = [("VariableName", var), ("SampleTime", period), ("Interpolate", "off"),
-               ("OutputAfterFinalValue", "Holding final value")]
+        nm = _unique(n, root_names)
+        prm = [("SampleTime", period), ("OutDataTypeStr", _type_str(t)), ("Port", str(k + 1)),
+               ("PortDimensions", str(_width(blocks[n]))), ("Interpolate", "off")]
         for kk, vv in prm:
             checks.append((nm, kk, vv))
-        root.blocks.append((sid, _block_xml("FromWorkspace", nm, sid, prm, zr, B.pos(zr), nout=1)))
+        root.blocks.append((sid, _block_xml("Inport", nm, sid, prm, zr, B.pos(zr), nout=1)))
         root.lines[(sid, 1)] = [(dut_sid, in_no[n])]
     root_out = []
     for k, n in enumerate(outports):
@@ -1229,10 +1256,11 @@ def build_model(design, hw, model_name, inports, outports, solver, out_periods, 
         if lib_ is not None:
             libs.append(("$bdroot/" + dut + "/" + name, lib_[0], str(sid)))
     parts.update(_model_parts(seed, model_name, solver, hw_profile(hw)[1], root_out, libs,
-                              sorted(n for n in parts if n.startswith("simulink/systems/") and n.endswith(".xml"))))
+                              sorted(n for n in parts if n.startswith("simulink/systems/") and n.endswith(".xml")),
+                              root_in=[row[0] for row in inports]))
     if mlfns:
         _mlfn_parts(parts, mlfns)
-    data = _zip(parts)
+    data = _zip(parts, S.EXACT_CLOCK_FORMAT if exact else b"")
     info = {"dropped_parameters": dropped, "unobserved_templates": sorted(unobserved), "root_outports": root_out,
             "dut": dut, "written": written}
     return data, checks, info
@@ -1245,7 +1273,7 @@ _ML_KEYS = ("Script", "EmlDefaultFimath", "InputFimath", "TreatAsFi", "SaturateO
 
 def _mlfn_block(name, local, b, sid, zorder, pos, full, number):
     """(SubSystem block XML, info) of a MATLAB Function block: its inner system (Inports named after the
-    function's arguments, the Stateflow S-Function, its Demux / Terminator, Outports), as R2026b saves it."""
+    function's arguments, the Stateflow S-Function, its Demux / Terminator, Outports), as Simulink saves it."""
     import fxhdl
     extra = sorted(k for k in b if k != "type" and k not in _ML_KEYS and not k.startswith("OutDataTypeStr"))
     if extra:
@@ -1317,10 +1345,9 @@ def _ml_data(ssid, nm, scope, dtype):
 
 
 def _mlfn_parts(parts, mlfns):
-    """The Stateflow machine, one chart per MATLAB Function, their relationships and content types (as R2026b
-    saves them, recorded samples; the reader engine/fxslx_ml.py reads them back)."""
-    # machine / target ids after every chart / instance id (id 1 / 2 failed a Stateflow
-    # assertion at load); R2026b saves e.g. machine 6, target 14
+    """The Stateflow machine, one chart per MATLAB Function, their relationships and content types (as Simulink
+    saves them; the reader engine/fxslx_ml.py reads them back)."""
+    # machine / target ids after every chart / instance id (low ids fail a Stateflow assertion at load)
     mid = 11 + 2 * (len(mlfns) - 1) + 1
     mach = ['<?xml version="1.0" encoding="utf-8"?>\n<Stateflow>\n  <machine id="%d">\n' % mid
             + '    <P Name="sfVersion">82650000</P>\n    <Children>\n      <target id="%d" name="sfun">\n' % (mid + 1)
@@ -1401,11 +1428,12 @@ def _mlfn_parts(parts, mlfns):
     parts["[Content_Types].xml"] = parts["[Content_Types].xml"].replace("</Types>", "".join(ct) + "</Types>")
 
 
-def _zip(parts):
+def _zip(parts, comment=b""):
     buf = io.BytesIO()
     order = ["[Content_Types].xml", "_rels/.rels"] + sorted(n for n in parts if n not in ("[Content_Types].xml",
                                                                                           "_rels/.rels"))
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.comment = comment
         for n in order:
             zi = zipfile.ZipInfo(n, date_time=(2026, 1, 1, 0, 0, 0))
             zi.compress_type = zipfile.ZIP_DEFLATED
@@ -1417,7 +1445,7 @@ def _json(o):
     return json.dumps(o, indent=2, ensure_ascii=False)
 
 
-def _model_parts(seed, name, solver, hwcc, root_out, libs, system_parts):
+def _model_parts(seed, name, solver, hwcc, root_out, libs, system_parts, root_in=()):
     P = {}
     ct = ['<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n'
           '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n'
@@ -1484,8 +1512,8 @@ def _model_parts(seed, name, solver, hwcc, root_out, libs, system_parts):
         '<MathWorks_version_info>\n  <version>26.2.0.3433840</version>\n'
         '  <release>%s</release>\n  <description>Update 1</description>\n  <date>Oct 16 2026</date>\n'
         '  <checksum>4265391219</checksum>\n</MathWorks_version_info>\n' % (RELEASE, RELEASE))
-    # This ReleaseInfo format preserves the saved solver, step and stop time on R2026b Update 1.
-    # The XML comment is significant to that reader.
+    # Without the comment line Simulink rejects this part ("ReleaseInfo is invalid") and drops the saved solver, step
+    # and stop time: the part must be byte-identical to what Simulink writes.
     P["simulink/bddefaults.json"] = _json({"_mw_element_name": "BlockDiagramDefaults"})
     P["simulink/blockDiagram.json"] = _json({"BlockDiagram": {
         "EngineSettings": {"IsSoftwareComponent": False},
@@ -1496,7 +1524,7 @@ def _model_parts(seed, name, solver, hwcc, root_out, libs, system_parts):
         "System": {"Ref": "system_root"}}})
     P["simulink/configSetInfo.json"] = _json({"ConfigSetInfo": [{"Active": True, "ConfigSetName": "Configuration",
                                                                  "PartName": "/simulink/configSet0.json"}]})
-    gi = {}
+    gi = {"RootInports": [{"Name": n} for n in root_in]} if root_in else {}
     if libs:
         gi["ExternalFileReferences"] = [{"Path": p, "Reference": r, "SID": sid, "Type": "LIBRARY_BLOCK"}
                                         for p, r, sid in libs]
@@ -1519,13 +1547,11 @@ def _model_parts(seed, name, solver, hwcc, root_out, libs, system_parts):
              ("Simulink.DataIOCC", {"SaveFormat": "Dataset", "SaveOutput": "on", "SaveTime": "on",
                                     "Version": CC_VERSION}),
              ("Simulink.OptimizationCC", {"Version": CC_VERSION}),
-             # every exported model had ParameterOverflowMsg / ParameterDowncastMsg 'none', so
-             # a parameter outside its type saturated silently in Simulink; they are Simulink's defaults ('error') now,
-             # as the engine assumes (a previous version). Precision loss stays 'none': it only reports (a default 'warning'
-             # would fail the check's no-warning rule on any inexact parameter) and changes no value
-             ("Simulink.DebuggingCC", {"IntegerOverflowMsg": "none", "IntegerSaturationMsg": "none",
-                                       "ParameterDowncastMsg": "error", "ParameterOverflowMsg": "error",
-                                       "ParameterPrecisionLossMsg": "none", "Version": CC_VERSION}),
+             # ParameterOverflowMsg / ParameterDowncastMsg are Simulink's defaults ('error'), as the engine assumes
+             # (with 'none' a parameter outside its type would saturate silently). Precision loss stays 'none': it only
+             # reports and changes no value (a default 'warning' would fail the check's no-warning rule on any inexact
+             # parameter)
+             ("Simulink.DebuggingCC", dict(EXPORT_DIAGNOSTICS, Version=CC_VERSION)),
              ("Simulink.HardwareCC", hw),
              ("Simulink.ModelReferenceCC", {"Version": CC_VERSION})]
     P["simulink/configSet0.json"] = _json({
@@ -1586,19 +1612,22 @@ def _counter_stated_period(b):
     return ts if ts == "-1" or re.match(r"^[1-9][0-9]*$", ts) else None
 
 
-def _sample_time_text(st):
+def _sample_time_text(st, *, exact=False, where="SampleTime"):
     """Inport SampleTime as written by the design ('1', '2', '[2, 1]', '1/4'): (Simulink text, period, offset)."""
     v = str(st).strip()
     off = Fraction(0)
     if v.startswith("["):
         parts = v.strip("[]").replace(",", " ").split()
-        if len(parts) != 2:
-            raise ExportError("UNSUPPORTED_EXPORT", "SampleTime", "sample time %r" % st)
-        per, off = Fraction(parts[0]), Fraction(parts[1])
+        if exact and len(parts) == 1:
+            per = Fraction(parts[0])
+        elif len(parts) == 2:
+            per, off = Fraction(parts[0]), Fraction(parts[1])
+        else:
+            raise ExportError("UNSUPPORTED_EXPORT", where, "sample time %r" % st)
     else:
         per = Fraction(v)
     if per <= 0:
-        raise ExportError("UNSUPPORTED_EXPORT", "SampleTime", "inherited / non-positive design input period %r" % st)
+        raise ExportError("UNSUPPORTED_EXPORT", where, "inherited / non-positive design input period %r" % st)
     txt = _period_text(per) if off == 0 else "[%s %s]" % (_period_text(per), _period_text(off))
     return txt, per, off
 
@@ -1608,18 +1637,9 @@ def model_name_ok(name):
 
 
 def plan_ports(design, inputs):
-    """Design Inports (in port order) and Outports (in port order). Port order: the design's Port parameter when
-    given, else the block name."""
-    blocks = design["blocks"]
-
-    def key(n):
-        p = blocks[n].get("Port")
-        try:
-            return (0, int(str(p)), n) if p is not None else (1, 0, n)
-        except ValueError:
-            return (1, 0, n)
-    ins = sorted((n for n, b in blocks.items() if b.get("type") == "Inport"), key=key)
-    outs = sorted((n for n, b in blocks.items() if b.get("type") == "Outport"), key=key)
+    """Order the external interface by explicit number and declaration order."""
+    ins = G.ordered_ports(design["blocks"], "Inport")
+    outs = G.ordered_ports(design["blocks"], "Outport")
     if not outs:
         raise ExportError("UNSUPPORTED_EXPORT", "design", "a design without Outport has nothing to verify (name "
                           "internal blocks in \"observe\" to bring them out as outputs)")
@@ -1650,35 +1670,6 @@ r.types_unchecked = {};
 r.warnings_allowed = {};
 vars = {};
 try
-    %% Verify the model and I/O file digests against this manifest.
-    [why, dd] = package_digest(pkgdir, mdl);
-    if ~isempty(why)
-        r.reason = why; r.first_diff = dd;
-        if strcmp(why, 'PACKAGE_DIGEST_UNCHECKED'), r.verdict = 'INCOMPLETE'; end
-        emit(r); return
-    end
-    r.package_digest_checked = true;
-    io = jsondecode(fileread(fullfile(pkgdir, [mdl '_io.json'])));
-    why = io_incomplete(io);   %% the expectation itself must be complete before anything can PASS
-    if ~isempty(why)
-        r.reason = 'IO_INCOMPLETE'; r.first_diff = struct('message', why);
-        emit(r); return
-    end
-    %% Check each decimal integer against its stored bit pattern and declared type.
-    why = io_inconsistent(io);
-    if ~isempty(why)
-        r.reason = 'IO_INCONSISTENT'; r.first_diff = struct('message', why);
-        emit(r); return
-    end
-    mfile = fullfile(pkgdir, [mdl '.slx']);
-    [ok, sha] = sha256_of(mfile);
-    if ok
-        r.model_sha256_checked = true;
-        if ~strcmpi(sha, io.model_sha256)
-            r.reason = 'MODEL_SHA256_MISMATCH'; r.first_diff = struct('expected', io.model_sha256, 'actual', sha);
-            emit(r); return
-        end
-    end
     if bdIsLoaded(mdl), close_system(mdl, 0); end
     %% Compile in a fresh temporary build folder so warnings are visible on every run.
     fgc = Simulink.fileGenControl('getConfig');
@@ -1689,6 +1680,47 @@ try
     cg = onCleanup(@() restore_filegen(fgc, fgc_default, gen, mdl)); %%#ok<NASGU>
     %% Unload cached MEX files before compiling. This clears all MEX files in the session.
     clear mex
+    %% The integrity checks run after this session setup and before the model is loaded or simulated, so a
+    %% failed check leaves the session as a completed run does.
+    %% Verify the model and I/O file digests against this manifest.
+    [why, dd, hslx] = package_digest(pkgdir, mdl);
+    if ~isempty(why)
+        r.reason = why; r.first_diff = dd;
+        if strcmp(why, 'PACKAGE_DIGEST_UNCHECKED'), r.verdict = 'INCOMPLETE'; end
+        early_exit(r, mdl); return
+    end
+    mf = jsondecode(fileread(fullfile(pkgdir, 'manifest.json')));
+    if ~isfield(mf, 'request_sha256') || ~isequal(mf.request_sha256, '%(request_sha256)s')
+        r.reason = 'PACKAGE_DIGEST_MISMATCH'; r.first_diff = struct('field', 'request_sha256');
+        early_exit(r, mdl); return
+    end
+    if ~isfield(mf, 'design_sha256') || ~isequal(mf.design_sha256, '%(design_sha256)s')
+        r.reason = 'PACKAGE_DIGEST_MISMATCH'; r.first_diff = struct('field', 'design_sha256');
+        early_exit(r, mdl); return
+    end
+    r.package_digest_checked = true;
+    io = jsondecode(fileread(fullfile(pkgdir, [mdl '_io.json'])));
+    why = io_incomplete(io);   %% the expectation itself must be complete before anything can PASS
+    if ~isempty(why)
+        r.reason = 'IO_INCOMPLETE'; r.first_diff = struct('message', why);
+        early_exit(r, mdl); return
+    end
+    %% Check each decimal integer against its stored bit pattern and declared type.
+    why = io_inconsistent(io);
+    if ~isempty(why)
+        r.reason = 'IO_INCONSISTENT'; r.first_diff = struct('message', why);
+        early_exit(r, mdl); return
+    end
+    mfile = fullfile(pkgdir, [mdl '.slx']);
+    %% Each file is hashed once: the model's hash from the digest check is reused.
+    ok = ~isempty(hslx); sha = hslx;
+    if ok
+        r.model_sha256_checked = true;
+        if ~strcmpi(sha, io.model_sha256)
+            r.reason = 'MODEL_SHA256_MISMATCH'; r.first_diff = struct('expected', io.model_sha256, 'actual', sha);
+            early_exit(r, mdl); return
+        end
+    end
     lastwarn('', '');
     load_system(mfile);
     cl = onCleanup(@() cleanup(mdl));
@@ -1713,18 +1745,56 @@ try
         r.first_diff = struct('message', 'blocks in the model that are not in the exported design', 'blocks', {extra});
         emit(r); return
     end
-    %% Verify one root From Workspace block per input and check its variable name.
-    fw = find_system(mdl, 'SearchDepth', 1, 'BlockType', 'FromWorkspace');
-    fwv = cellfun(@(b) get_param(b, 'VariableName'), fw, 'UniformOutput', false);
-    nrin = numel(find_system(mdl, 'SearchDepth', 1, 'BlockType', 'Inport'));
-    want = cell(1, numel(io.inputs));
-    for k = 1:numel(io.inputs), u = item(io.inputs, k); want{k} = u.variable; end
-    if nrin ~= 0 || numel(fw) ~= numel(io.inputs) || ~isempty(setxor(fwv(:)', want))
-        r.reason = 'IO_INCOMPLETE';
-        r.first_diff = struct('message', 'the root From Workspace blocks differ from the expected inputs', ...
-            'expected', {want}, 'actual', {fwv(:)'}, 'root_inports', nrin);
-        emit(r); return
+    ports = find_system(mdl, 'SearchDepth', 1, 'BlockType', 'Inport');
+    if numel(ports) ~= numel(io.inputs)
+        r.reason = 'ROOT_INPUT_COUNT'; emit(r); return
     end
+    for k = 1:numel(io.inputs)
+        u = item(io.inputs,k); path = [mdl '/' u.port];
+        if ~any(strcmp(ports,path)) || str2double(get_param(path,'Port')) ~= k
+            r.reason = 'ROOT_INPUT_ORDER'; emit(r); return
+        end
+    end
+    if ~strcmp(mf.model,mdl) || ~strcmp(mf.format,'fxexport-manifest/1') || numel(mf.outputs) ~= io.root_outputs
+        r.reason = 'MANIFEST_OUTPUT_MISMATCH'; emit(r); return
+    end
+    for j = 1:io.root_outputs
+        summary = item(mf.outputs,j); types = {};
+        for k = 1:numel(io.outputs)
+            o = item(io.outputs,k);
+            if o.index ~= j, continue; end
+            types{end+1} = o.type;
+            if ~isfield(summary,'width') || ~isequal(summary.width,o.width)
+                r.reason = 'MANIFEST_OUTPUT_MISMATCH';
+                r.first_diff = struct('port',o.port,'field','width','io_width',o.width);
+                emit(r); return
+            end
+            if ~strcmp(o.port,summary.port) || ~strcmp(o.root_block,summary.root_block) || ...
+                    summary.samples ~= numel(o.t) || ~isequal(o.period,summary.period) || ~isequal(o.offset,summary.offset)
+                r.reason = 'MANIFEST_OUTPUT_MISMATCH'; emit(r); return
+            end
+            inner = [mdl '/' io.dut '/' o.port]; outer = [mdl '/' o.root_block];
+            if getSimulinkBlockHandle(inner) < 0 || ~strcmp(get_param(inner,'BlockType'),'Outport') || ...
+                    str2double(get_param(inner,'Port')) ~= j
+                r.reason = 'OUTPUT_ORDER_MISMATCH'; emit(r); return
+            end
+            grid = strtrim(get_param(outer,'SampleTime'));
+            %(read_grid)s
+            if isscalar(grid), grid(2) = 0; end
+            if ~isequal(size(grid(:)),[2 1]) || ~all(isfinite(grid)) || ...
+                    ~all(abs(grid(:) - [o.period;o.offset]) <= 4*eps(abs(grid(:))))
+                r.reason = 'SAMPLE_TIME_MISMATCH'; emit(r); return
+            end
+        end
+        t = unique(types); if numel(t) == 1, typ = t{1}; else, typ = 'mixed'; end
+        if ~strcmp(typ,summary.type)
+            r.reason = 'MANIFEST_OUTPUT_MISMATCH'; emit(r); return
+        end
+    end
+    %% Bind this native receipt to the package checked, including the public output summary.
+    [ok,h] = sha256_of(fullfile(pkgdir,'manifest.json'));
+    if ~ok, r.reason = 'PACKAGE_DIGEST_UNCHECKED'; r.verdict = 'INCOMPLETE'; emit(r); return; end
+    r.manifest_sha256 = h;
     %% 1. model settings
     cfg = io.config; f = fieldnames(cfg);
     for k = 1:numel(f)
@@ -1782,11 +1852,14 @@ try
         v = reshape(v, numel(u.t), u.width); %% a vector input: one column per element
         tsl{k} = timeseries(v, double(u.t(:)));
     end
+    in = Simulink.SimulationInput(mdl);
+    stimulus = Simulink.SimulationData.Dataset;
     for k = 1:numel(io.inputs)
         u = item(io.inputs, k);
-        assignin('base', u.variable, tsl{k}); vars{end + 1} = u.variable; %%#ok<AGROW>
+        stimulus = stimulus.addElement(tsl{k}, u.port);
     end
-    cv = onCleanup(@() clear_vars(vars));
+    if ~isempty(tsl), in = in.setExternalInput(stimulus); end
+    in = in.setModelParameter('ReturnWorkspaceOutputs','on');
     %% 4. compiled types of every design block
     ct = io.compiled_types;
     pt = io.port_types;
@@ -1871,7 +1944,7 @@ try
             if iscell(cts), cts = cts{1}; end
             %% The sampling grid must capture every change in the compiled signal.
             o_off = 0; if isfield(o, 'offset'), o_off = double(o.offset); end
-            if ~period_covered(double(cts), double(o.period), o_off)
+            if ~%(output_grid_check)s
                 r.reason = 'SAMPLE_TIME_MISMATCH';
                 r.first_diff = struct('port', o.port, 'expected_period', o.period, 'compiled_period', mat2str(double(cts)));
                 feval(mdl, [], [], [], 'term'); compiled = false;
@@ -1929,7 +2002,7 @@ try
     end
     %% 5. simulate and compare every root output
     lastwarn('', '');
-    so = sim(mdl, 'ReturnWorkspaceOutputs', 'on');
+    so = sim(in);
     [wmsg, wid] = lastwarn;
     if ~isempty(wmsg) && allowed_warning(wa, mdl, wid, wmsg)
         %% an allowed run-time warning is reported like a compile-time one
@@ -1987,7 +2060,14 @@ try
             emit(r); return
         end
         if pc == 1, d = real(d); elseif pc == 2, d = imag(d); end
-        if strcmp(o.type, 'boolean')
+        if strcmp(o.type, 'double')
+            if ~isa(d, 'double')
+                r.reason = 'OUTPUT_TYPE_MISMATCH';
+                r.first_diff = struct('port', o.port, 'expected', 'double', 'actual', class(d));
+                emit(r); return
+            end
+            got = cellstr(num2hex(d(:))); want = cellstr(o.hex);
+        elseif strcmp(o.type, 'boolean')
             if ~islogical(d)
                 r.reason = 'OUTPUT_TYPE_MISMATCH';
                 r.first_diff = struct('port', o.port, 'expected', 'boolean', 'actual', class(d));
@@ -2014,7 +2094,7 @@ try
         want = want(:); got = got(:); wt = double(o.t(:));
         n = min(numel(want), numel(got));
         kd = find(~strcmp(want(1:n), got(1:n)), 1);
-        kt = find(abs(wt(1:min(n, numel(tt))) - tt(1:min(n, numel(tt)))) > 1e-9 * max(1, abs(wt(1:min(n, numel(tt))))), 1);
+        kt = find(abs(wt(1:min(n, numel(tt))) - tt(1:min(n, numel(tt)))) > 8 * eps(abs(wt(1:min(n, numel(tt))))), 1);
         if ~isempty(kt) && (isempty(kd) || kt <= kd)
             r.reason = 'SAMPLE_TIME_MISMATCH';
             r.first_diff = struct('port', o.port, 'element', o.element, 'sample', kt - 1, 'expected_t', wt(kt), ...
@@ -2023,6 +2103,11 @@ try
         end
         if ~isempty(kd)
             r.reason = 'VALUE_MISMATCH';
+            if strcmp(o.type, 'double')
+                r.first_diff = struct('port', o.port, 'element', o.element, 'sample', kd - 1, ...
+                    't', wt(kd), 'expected_bits', want{kd}, 'actual_bits', got{kd});
+                emit(r); return
+            end
             r.first_diff = struct('port', o.port, 'element', o.element, 'part', o.part, 'sample', kd - 1, 't', wt(kd), ...
                 'expected', item(o.ints, kd), ...
                 'expected_bits', want{kd}, 'actual', bits_to_dec(got{kd}, strcmp(o.type(1), '1')), 'actual_bits', got{kd});
@@ -2110,6 +2195,12 @@ for k = 1:numel(io.outputs)
     cx(o.index) = (pc > 0);
     seen(o.index) = seen(o.index) + 1;
     keys(k) = o.index * 1e6 + o.element * 4 + pc;
+    if strcmp(o.type, 'double')
+        if ~isfield(o, 'hex') || isempty(o.hex) || numel(cellstr(o.hex)) ~= numel(o.t)
+            why = ['missing binary64 words or times on ' o.port]; return
+        end
+        continue
+    end
     nb = numel(cellstr(o.bins));
     if nb < 1 || nb ~= numel(o.t) || nb ~= numel(o.ints)
         why = sprintf('output %%s element %%d: %%d samples, %%d times, %%d integers', o.port, o.element, nb, ...
@@ -2143,11 +2234,11 @@ if ~isempty(setxor(union(typed, ex), db)) || ~isempty(intersect(typed, ex))
 end
 end
 
-function [why, d] = package_digest(pkgdir, mdl)
+function [why, d, hslx] = package_digest(pkgdir, mdl)
 %% '' when manifest.json gives exactly one sha256 for the model file and one for the io file (in its "files" object)
 %% and each file hashes to it; 'PACKAGE_DIGEST_MISMATCH' (a file or digest missing, or a different hash) or
 %% 'PACKAGE_DIGEST_UNCHECKED' (a file that could not be hashed) with the details in d
-why = ''; d = [];
+why = ''; d = []; hslx = '';
 mf = fullfile(pkgdir, 'manifest.json');
 if ~isfile(mf)
     why = 'PACKAGE_DIGEST_MISMATCH'; d = struct('file', 'manifest.json', 'message', 'no manifest.json'); return
@@ -2174,6 +2265,7 @@ for k = 1:numel(fl)
     if ~strcmp(h, tok{1}{1})
         why = 'PACKAGE_DIGEST_MISMATCH'; d = struct('file', fl{k}, 'expected', tok{1}{1}, 'actual', h); return
     end
+    if k == 1, hslx = h; end
 end
 end
 
@@ -2195,6 +2287,13 @@ for k = 1:numel(io.inputs)
 end
 for k = 1:numel(io.outputs)
     o = item(io.outputs, k);
+    if strcmp(o.type, 'double')
+        words = cellstr(o.hex);
+        if any(cellfun(@isempty, regexp(words, '^[0-9a-f]{16}$', 'once')))
+            why = ['invalid binary64 word on ' o.port]; return
+        end
+        continue
+    end
     if strcmp(o.type, 'boolean')
         s = -1; wl = 1;
     else
@@ -2343,15 +2442,15 @@ end
 end
 
 function h = sha256_plain(m)
-K = uint32(hex2dec({'428a2f98' '71374491' 'b5c0fbcf' 'e9b5dba5' '3956c25b' '59f111f1' '923f82a4' 'ab1c5ed5' ...
-    'd807aa98' '12835b01' '243185be' '550c7dc3' '72be5d74' '80deb1fe' '9bdc06a7' 'c19bf174' ...
-    'e49b69c1' 'efbe4786' '0fc19dc6' '240ca1cc' '2de92c6f' '4a7484aa' '5cb0a9dc' '76f988da' ...
-    '983e5152' 'a831c66d' 'b00327c8' 'bf597fc7' 'c6e00bf3' 'd5a79147' '06ca6351' '14292967' ...
-    '27b70a85' '2e1b2138' '4d2c6dfc' '53380d13' '650a7354' '766a0abb' '81c2c92e' '92722c85' ...
-    'a2bfe8a1' 'a81a664b' 'c24b8b70' 'c76c51a3' 'd192e819' 'd6990624' 'f40e3585' '106aa070' ...
-    '19a4c116' '1e376c08' '2748774c' '34b0bcb5' '391c0cb3' '4ed8aa4a' '5b9cca4f' '682e6ff3' ...
-    '748f82ee' '78a5636f' '84c87814' '8cc70208' '90befffa' 'a4506ceb' 'bef9a3f7' 'c67178f2'}))';
-H = uint32(hex2dec({'6a09e667' 'bb67ae85' '3c6ef372' 'a54ff53a' '510e527f' '9b05688c' '1f83d9ab' '5be0cd19'}))';
+K = uint32([1116352408 1899447441 3049323471 3921009573 961987163 1508970993 2453635748 2870763221 ...
+    3624381080 310598401 607225278 1426881987 1925078388 2162078206 2614888103 3248222580 ...
+    3835390401 4022224774 264347078 604807628 770255983 1249150122 1555081692 1996064986 ...
+    2554220882 2821834349 2952996808 3210313671 3336571891 3584528711 113926993 338241895 ...
+    666307205 773529912 1294757372 1396182291 1695183700 1986661051 2177026350 2456956037 ...
+    2730485921 2820302411 3259730800 3345764771 3516065817 3600352804 4094571909 275423344 ...
+    430227734 506948616 659060556 883997877 958139571 1322822218 1537002063 1747873779 ...
+    1955562222 2024104815 2227730452 2361852424 2428436474 2756734187 3204031479 3329325298]);
+H = uint32([1779033703 3144134277 1013904242 2773480762 1359893119 2600822924 528734635 1541459225]);
 m = reshape(uint8(m), 1, []);
 n = numel(m);
 lb = zeros(1, 8, 'uint8'); nb = n * 8;
@@ -2404,7 +2503,7 @@ rt = find_system(mdl, 'SearchDepth', 1, 'LookUnderMasks', 'all', 'IncludeComment
 for k = 1:numel(rt)
     b = rt{k};
     if strcmp(b, mdl) || strcmp(b, top), continue, end
-    if ~any(strcmp(get_param(b, 'BlockType'), {'FromWorkspace', 'Outport'})) || ~strcmp(get_param(b, 'Commented'), 'off')
+    if ~any(strcmp(get_param(b, 'BlockType'), {'Inport', 'Outport'})) || ~strcmp(get_param(b, 'Commented'), 'off')
         extra{end + 1} = b; %%#ok<AGROW>
     end
 end
@@ -2503,14 +2602,33 @@ function clear_vars(vars)
 for k = 1:numel(vars), evalin('base', ['clear ' vars{k}]); end
 end
 
+function early_exit(r, mdl)
+%% An early FAIL leaves the session as a normal run does: this model closed if loaded.
+try, if bdIsLoaded(mdl), close_system(mdl, 0); end, catch, end
+emit(r);
+end
+
 function emit(r)
 fprintf('%%s\n', jsonencode(r));
 end
 """
 
 
-def matlab_script(model):
-    return MATLAB_TEMPLATE % {"fn": "check_" + model, "model": model, "fmt": FORMAT_IO}
+def matlab_script(model, request_sha256, design_sha256, exact=False):
+    read_grid = "grid = sscanf(strrep(strrep(strrep(grid,'[',''),']',''),',',' '),'%f');"
+    grid = "period_covered(double(cts), double(o.period), o_off)"
+    if exact:
+        read_grid = r"""tokens = regexp(regexprep(grid, '[\[\],]', ' '), '\S+', 'match');
+            grid = nan(numel(tokens),1);
+            for g = 1:numel(tokens)
+                pair = strsplit(tokens{g}, '/');
+                if numel(pair) == 1, grid(g) = str2double(pair{1}); end
+                if numel(pair) == 2, grid(g) = str2double(pair{1}) / str2double(pair{2}); end
+            end"""
+        grid = ("(numel(cts) == 2 && all(isfinite(cts(:))) && "
+                "all(abs(double(cts(:)) - [double(o.period);o_off]) <= 4*eps(abs([double(o.period);o_off]))))")
+    return MATLAB_TEMPLATE % {"output_grid_check": grid, "read_grid": read_grid, "fn": "check_" + model, "model": model, "fmt": FORMAT_IO,
+                              "request_sha256": request_sha256, "design_sha256": design_sha256}
 
 
 # ================================================================ export = engine run + model + roundtrip
@@ -2558,7 +2676,7 @@ def output_summary(io_obj, outs):
     """The one per-port output summary of a package (manifest.json outputs[] and the fxexport result's outputs[]):
     per root output port its name, root Outport block, width, sample count, compiled type and the clock the check
     expects it on -- period and offset in model-time units, taken from the io file's own entries for that port (one
-    entry per element, all on the same clock), so the manifest, the CLI result and <model>_io.json agree."""
+    entry per real element or per real/imaginary part of a complex element, all on the same clock)."""
     rows = []
     for n in outs:
         es = [o for o in io_obj["outputs"] if o["port"] == n]
@@ -2566,8 +2684,8 @@ def output_summary(io_obj, outs):
         if len(clocks) != 1:
             raise ExportError("INTERNAL", "design.blocks." + n, "output elements on different clocks %s" % sorted(clocks))
         types = {o["type"] for o in es}
-        rows.append({"port": n, "root_block": es[0]["root_block"], "width": len(es),   # entries: a complex port counts its two parts
-                     "samples": len(es[0]["bins"]),
+        rows.append({"port": n, "root_block": es[0]["root_block"], "width": es[0]["width"],
+                     "samples": len(es[0]["t"]),
                      "type": types.pop() if len(types) == 1 else "mixed",
                      "period": es[0]["period"], "offset": es[0]["offset"]})
     return rows
@@ -2575,7 +2693,7 @@ def output_summary(io_obj, outs):
 
 def io_incomplete(io):
     """Python mirror of the check script's io_incomplete: '' when the expectation is complete, else
-    the reason. Used on every package before it is returned, and by the negative-package tests."""
+    the reason. Used on every package before it is returned."""
     need = ("model_sha256", "config", "block_params", "inputs", "outputs", "compiled_types", "root_outputs",
             "design_blocks", "type_exempt", "port_types")
     for k in need:
@@ -2598,6 +2716,12 @@ def io_incomplete(io):
             return "an output element is listed twice"
         keys.add((o["index"], o["element"], part))
         seen[o["index"]] = seen.get(o["index"], 0) + 1
+        if o["type"] == "double":
+            words = o.get("hex", [])
+            if (not words or len(words) != len(o["t"]) or
+                    any(not isinstance(v, str) or not re.fullmatch("[0-9a-f]{16}", v) for v in words)):
+                return "invalid binary64 output " + o["port"]
+            continue
         nb = len(o["bins"])
         if nb < 1 or nb != len(o["t"]) or nb != len(o["ints"]):
             return "output %s element %s: %d samples, %d times, %d integers" % (o["port"], o["element"], nb,
@@ -2623,7 +2747,7 @@ def io_incomplete(io):
 def _engine_semantics_open(design, inputs):
     """Configurations whose engine semantics are not recorded (matrix Gain): exporting them would hand
     Simulink a model that disagrees with the expected values, and the roundtrip cannot see it (the read-back uses the
-    same semantics). The engine refuses them too since a previous version; kept here as a second guard."""
+    same semantics). The engine refuses them too; kept here as a second guard."""
     periods = set()   # anything that can give an inherited period other than 1
     for n, b in design.get("blocks", {}).items():
         if not isinstance(b, dict):
@@ -2657,24 +2781,22 @@ def _engine_semantics_open(design, inputs):
         if not isinstance(b, dict):
             continue
         t = b.get("type")
-        # recordings (Discrete-Time Integrator period): fixed in the engine (K*T;
-        # other periods UNSUPPORTED_RATE on every path), so the export follows the engine again
-        # a previous version answers explicit DTI output types, so a DTI with a period of its own now reaches the export;
+        # Discrete-Time Integrator period: the engine uses K*T (other periods UNSUPPORTED_RATE on every path)
+        # and answers explicit DTI output types, so a DTI with a period of its own reaches the export;
         # the exported single-rate model would carry it and the project's reader refuses that (multi-rate model):
         # refused here, the engine's answer is not exportable as a single-rate model
         if t == "DiscreteIntegrator" and str(b.get("SampleTime", "-1")).strip() not in ("-1", "1", "[1 0]", "[1,0]"):
             raise ExportError("UNSUPPORTED_EXPORT", "design.blocks.%s.SampleTime" % n, "a Discrete-Time Integrator "
                               "with its own period %s: not exported (give SampleTime -1 to inherit the input's rate)"
                               % b.get("SampleTime"))
-        # For an explicit-output matrix Gain, round each product into the output type.
         if str(b.get("DiagnosticForOutOfRangeInput", "None")).strip() == "Warning" and t in (
                 "LookupND", "Lookup1D", "Lookup2D", "PreLookup", "Interpolation_n-D", "Prelookup",
-                "InterpolationUsingPrelookup"):   # (the Direct Lookup Table exports with it: recordings)
-            # Simulink warns when an input leaves the breakpoints; the warning is not recorded, so the
+                "InterpolationUsingPrelookup"):   # (the Direct Lookup Table exports with it)
+            # Simulink warns when an input leaves the breakpoints; the warning is not predicted, so the
             # package check cannot allow it and prints FAIL (SIM_WARNING)
             raise ExportError("UNSUPPORTED_EXPORT", "design.blocks.%s.DiagnosticForOutOfRangeInput" % n, "a lookup "
                               "with DiagnosticForOutOfRangeInput 'Warning' is not exported (Simulink warns for an "
-                              "input outside the breakpoints; that warning is not recorded); use 'None'")
+                              "input outside the breakpoints, and the package check does not allow that warning); use 'None'")
 
 
 def _resolve_ram_widths(design, hw, inputs):
@@ -2694,8 +2816,7 @@ def _resolve_ram_widths(design, hw, inputs):
     except (G.GraphError, ExportError, KeyError, TypeError):
         return design, resolved   # the engine reports it when the design is run
     # only the RAMs written in the masked form take the resolved width; a RAM that needs the System form
-    # (Old data, a non-zero initial value) keeps 'Inherit: from address' (it was resolved along with the others and
-    # then refused, with advice the design already followed)
+    # (Old data, a non-zero initial value) keeps 'Inherit: from address'
     blocks = dict(out["blocks"])
     for n, b in design["blocks"].items():
         if isinstance(b, dict) and b.get("type") == "HDLRAM" and n not in auto and n in blocks:
@@ -2711,8 +2832,8 @@ DEMUX_NONUNIFORM = "Simulink:blocks:MuxNonuniformDistribution"
 
 
 def _demux_uneven(design, res):
-    """a Demux whose output count does not divide its input width (the recorded 4 into 3,
-    recordings) is answered like Simulink, which warns while compiling (id from recordings); allowed for it."""
+    """a Demux whose output count does not divide its input width (e.g. 4 into 3) is answered like Simulink, which
+    warns while compiling; allowed for it."""
     import fxvector as V
     out = []
     for n, b in design["blocks"].items():
@@ -2739,9 +2860,8 @@ SWITCH_IGNORES_THRESHOLD = "Simulink:blocks:SwitchIgnoringThreshold"
 
 
 def _switch_bool_control(design, res):
-    """recordings: a Switch whose control (port 2) is boolean ignores its criterion and threshold -- input 1 when the
-    control is true, input 3 when false -- and Simulink warns so while compiling (recorded identifier, 9 / 9 packages
-    equal in value). The engine answers the same values; the package allows that warning for these blocks only."""
+    """A Switch whose control (port 2) is boolean ignores its criterion and threshold -- input 1 when the
+    control is true, input 3 when false -- and Simulink warns so while compiling. The engine answers the same values; the package allows that warning for these blocks only."""
     ct = res.get("compiled_types") or {}
     out = []
     for n, b in design["blocks"].items():
@@ -2757,10 +2877,55 @@ def _switch_bool_control(design, res):
 
 MPS_OUT_OF_RANGE = "Simulink:blocks:MPSwitchControlInputOORIndexValue"
 
+# the diagnostics every exported model is saved with (configSet0). With IntegerOverflowMsg / IntegerSaturationMsg
+# 'none' Simulink gives no run-time overflow warning (checked on wrapping and saturating designs).
+EXPORT_DIAGNOSTICS = {"IntegerOverflowMsg": "none", "IntegerSaturationMsg": "none", "ParameterDowncastMsg": "error",
+                      "ParameterOverflowMsg": "error", "ParameterPrecisionLossMsg": "none"}
+OVERFLOW_WARNINGS = {"SimulinkFixedPoint:util:Overflowoccurred": "IntegerOverflowMsg",
+                     "Simulink:DataType:WarningOverFlowDetected": "IntegerOverflowMsg",
+                     "SimulinkFixedPoint:util:Saturationoccurred": "IntegerSaturationMsg"}
+
+
+def _overflow_warnings(fx, res, run):
+    """The run-time overflow warnings Simulink gives on this design under its default diagnostics, from the engine's
+    own overflow events (fxgraph with diagnostics: simulink_warnings.expected, see fxgraph OVF_EXACT): added to res so
+    that the package allows each for its block -- what a check that runs the model with the default diagnostics
+    meets on the predicted blocks. The exported model itself is saved with EXPORT_DIAGNOSTICS, where Simulink does
+    not give them (so a block the engine leaves unchecked does not fail the package's own check either).
+    Were a model exported with one of these diagnostics on, a design whose warning is not predicted (the engine has
+    no overflow diagnostics for it, or lists the block as unchecked) could not be checked and is refused."""
+    live = sorted(set(k for k in OVERFLOW_WARNINGS.values() if EXPORT_DIAGNOSTICS.get(k, "warning") != "none"))
+    try:
+        rd = run(dict(fx, diagnostics=True))
+    except G.GraphError as e:
+        if live:
+            raise ExportError("UNSUPPORTED_EXPORT", "design", "the exported model warns of overflows (%s) and the "
+                              "engine has no overflow diagnostics for this design (%s: %s), so the warnings the "
+                              "check must allow cannot be predicted" % (", ".join(live), e.code, e.message[:200]))
+        return
+    sw = rd.get("simulink_warnings") or {}
+    if sw.get("overflow_evaluated") is not True or rd.get("outputs") != res.get("outputs"):
+        if live:
+            raise ExportError("UNSUPPORTED_EXPORT", "design", "the exported model warns of overflows (%s) and the "
+                              "engine did not evaluate the overflow warnings of this design" % ", ".join(live))
+        return
+    if live:
+        for u in sw.get("unchecked") or []:
+            if "whether Simulink warns is not evaluated" in str(u.get("why")):
+                raise ExportError("UNSUPPORTED_EXPORT", "design.blocks.%s" % u.get("block"), "the exported model "
+                                  "warns of overflows (%s) and this block's warning is not predicted: %s"
+                                  % (", ".join(live), str(u.get("why"))[:300]))
+    mine = res.setdefault("simulink_warnings", {})
+    have = set((e.get("block"), e.get("id")) for e in mine.get("expected") or [])
+    mine["expected"] = sorted(list(mine.get("expected") or []) +
+                              [e for e in sw.get("expected") or [] if e.get("id") in OVERFLOW_WARNINGS and
+                               (e.get("block"), e.get("id")) not in have],
+                              key=lambda e: (str(e.get("block")), str(e.get("id"))))
+
 
 def _engine_expected_warnings(design, res):
-    """a previous version: fxgraph's simulink_warnings.expected lists the warnings Simulink gives
-    on this design in the recorded shapes (SwitchIgnoringThreshold, MPSwitchDeadPorts,
+    """fxgraph's simulink_warnings.expected lists the warnings Simulink gives
+    on this design in the verified shapes (SwitchIgnoringThreshold, MPSwitchDeadPorts,
     MPSwitchControlInputOORIndexValue); the package allows each for its blocks. Unchecked shapes are not allowed: a
     warning there still fails the check (SIM_WARNING)."""
     by = {}
@@ -2777,7 +2942,7 @@ FIFO_WARNINGS = ("hdlsllib:hdlsllib:FIFOPushFull", "hdlsllib:hdlsllib:FIFOPopEmp
 def _fifo_warnings(design, res):
     """an HDL FIFO with push_msg / pop_msg 'Warning' (the library default) warns at a push
     into a full FIFO and a pop from an empty one -- hdlsllib:hdlsllib:FIFOPushFull / FIFOPopEmpty, whose message names
-    no block ('attempt to add to a full FIFO'), each with Simulink:blocks:AssertionAssert from the FIFO's own
+    no block, each with Simulink:blocks:AssertionAssert from the FIFO's own
     Diagnostics/Assertion block (named in its message). The values are the same as with Ignore. Allowed
     for these blocks only: the two FIFO ids by id, the assertion by the block path."""
     out = []
@@ -2792,9 +2957,95 @@ def _fifo_warnings(design, res):
         [{"id": "Simulink:blocks:AssertionAssert", "blocks": sorted(out)}]
 
 
+def _direct_index_warnings(design, res, inputs, fx, run_fxgraph):
+    """Predict a Direct Lookup Table's clamp warnings (Warning diagnostic, an out-of-range index) from the checked
+    input trace, for on-grid and off-grid tables alike (Simulink warns for both)."""
+    import fxfloatsim as FS
+    import parameter_bounds
+
+    # Inspect the exact graph sources, before changing the saved model. Computed
+    # indices can prove the absence of a warning for this finite stimulus.
+    taps = sorted({ln["src"] for ln in design.get("lines", [])
+                   if design["blocks"][ln["dst"]].get("type") == "DirectLookupND"
+                   and design["blocks"][ln["dst"]].get("DiagnosticForOutOfRangeInput", "Warning") == "Warning"
+                   and design["blocks"][ln["src"]].get("type") != "Inport"
+                   and int(ln.get("sport", 1)) == 1})
+    computed = {}
+    if taps:
+        instrumented, names = _observe(design, taps)
+        try:
+            probed = run_fxgraph(dict(fx, design=instrumented))
+        except G.GraphError:
+            probed = {}
+        outs = probed.get("outputs", {})
+        same = all(outs.get(k) == v for k, v in res["outputs"].items())
+        same &= all(probed.get("compiled_types", {}).get(k) == t for k, t in res["compiled_types"].items())
+        if same:
+            computed = {src: outs.get(name, {}) for name, src in names.items()}
+    blocks = design["blocks"]
+    warned = []
+    for name, b in blocks.items():
+        if b.get("type") != "DirectLookupND" or b.get("DiagnosticForOutOfRangeInput", "Warning").strip() != "Warning":
+            continue
+        where = "design.blocks." + name
+        nd = parameter_bounds.pint(b["NumberOfTableDimensions"], where + ".NumberOfTableDimensions")
+        if nd == 3:
+            shape, _ = FS.dlut_table(b["Table"], nd)  # same reshape parser as the lowering
+        else:
+            # fxgraph already validated the rows. Counting their tokens preserves fixed-point
+            # entries such as 2^-1 that the floating-point literal evaluator would reject.
+            table = b["Table"].strip()
+            widths = [len(row) for row in FS.dlut_rows(table)]
+            shape = [sum(widths)] if nd == 1 else [len(widths), widths[0]]
+        sizes = [shape[1]] if b.get("InputsSelectThisObjectFromTable", "Element").strip() == "Column" else shape
+        lines = [ln for ln in design.get("lines", []) if ln["dst"] == name]
+        nsteps = res["metrics"].get("nsteps")
+        outside = False
+        for ln in lines:
+            src = ln["src"]
+            data = (inputs or {}).get(src, {})
+            words = data.get("ints") if isinstance(data, dict) else None
+            size = sizes[int(ln.get("dport", 1)) - 1]
+            if nsteps is None:
+                # A free-running unsigned counter spans its word range; a limited
+                # counter resets after its declared upper bound at any sample rate.
+                kind = res["compiled_types"].get(src, "")
+                index_type = G.fc._parse_fixdt(kind) if kind.startswith("fixdt(") else None
+                if (int(ln.get("sport", 1)) == 1 and index_type
+                        and index_type[0] == 0 and index_type[2] == 0):
+                    counter = blocks[src]
+                    if counter["type"] == "CounterFreeRunning" and 0 < index_type[1] < size.bit_length():
+                        continue
+                    if counter["type"] == "CounterLimited":
+                        limit = str(counter.get("uplimit", "")).strip()
+                        if limit.isascii() and limit.isdecimal() and int(limit) < size:
+                            continue
+                raise ExportError("UNSUPPORTED_EXPORT", where + ".DiagnosticForOutOfRangeInput",
+                                  "this exporter predicts Direct Lookup clamp warnings only for single-rate simulations "
+                                  "or an unsigned integer counter whose full range fits the table axis")
+            if blocks[src]["type"] != "Inport":
+                observation = computed.get(src, {}) if int(ln.get("sport", 1)) == 1 else {}
+                samples = observation.get("ints")
+                if (observation.get("fl") == 0 and isinstance(samples, list)
+                        and len(samples) == res["metrics"]["nsteps"]
+                        and all(type(x) is int and 0 <= x < size for x in samples)):
+                    continue
+            if (blocks[src]["type"] != "Inport" or not isinstance(words, list)
+                    or len(words) != nsteps or any(type(x) is not int for x in words)):
+                raise ExportError("UNSUPPORTED_EXPORT", "design.blocks.%s.DiagnosticForOutOfRangeInput" % name,
+                                  "predicting clamp warnings for this Direct Lookup requires each index to come "
+                                  "directly from a root Inport with one integer stored word per tick")
+            outside |= any(word < 0 or word >= size for word in words)
+        if outside:
+            warned.append(name)
+    return [{"id": "Simulink:blocks:" + identifier, "blocks": sorted(warned)}
+            for identifier in ("DirectLookupNdBlockIndexOutOfRangeWarnMsg",
+                               "DirectLookupNdBlockNumOfIndexOutOfRangeWarnMsg")] if warned else []
+
+
 def _mps_default_warning(design, res):
     """a Multiport Switch with DiagnosticForDefault 'Warning' takes its default port on an out-of-range
-    control, and Simulink warns at run time (6 packages FAILed SIM_WARNING, values equal). The id is the one Simulink
+    control, and Simulink warns at run time (values equal). The id is the one Simulink
     gives with 'Error'; allowed for these blocks only (a wrong id
     still FAILs: values are compared either way)."""
     out = []
@@ -2810,7 +3061,7 @@ DS_PRIORITY = "Simulink:Engine:UnableToHonorPriorityInTask0"
 
 
 def _ds_priority_warning(design, res):
-    """recordings: a Data Store whose write has the lower Priority although a data path
+    """A Data Store whose write has the lower Priority although a data path
     leads from its read to its write -- Simulink follows the data path and warns UnableToHonorPriorityInTask0 while
     compiling (the engine follows the data path too, fxaction). Allowed for those read / write blocks."""
     import fxaction
@@ -2834,9 +3085,8 @@ def _ds_priority_warning(design, res):
 
 def _ml_const_fold_overflow(design, res):
     """a MATLAB Function with fi(c, s, wl, fl) of a literal c outside its type (fi(-3, 1, 12, 10)) is
-    folded to the saturated value -- recorded (fi(10, 1, 8, 4) = 127 every
-    step) -- but Simulink warns while compiling (id from native verification packages; with some fimath settings it does not
-    warn), and the check failed on it (3 packages). Allowed for these blocks only; values are compared either
+    folded to the saturated value, but Simulink warns while compiling (with some fimath settings it does not
+    warn), and the check would fail on it. Allowed for these blocks only; values are compared either
     way. The warning names the function by its block name ('function "MF"')."""
     import math
     import fxmlfn as P
@@ -2875,8 +3125,8 @@ def _ml_const_fold_overflow(design, res):
 
 def _ml_cast_of_constant(ast, P):
     """cast(c, 'like', x) of a compile-time double c is folded by the block fimath, and
-    Simulink warns ConstantFoldingOverFlow while compiling when c does not fit x's type (12 / 78 records: 1.5 into
-    sfix16_En15, -0.3 / -1 into ufix8_En7). x's type is known only after compiling, so the warning is allowed for
+    Simulink warns ConstantFoldingOverFlow while compiling when c does not fit x's type (for example 1.5 into
+    sfix16_En15). x's type is known only after compiling, so the warning is allowed for
     every such cast whose c is built from literals (+ - * / ^, unary minus) or is a variable assigned only such an
     expression; values are compared either way."""
     lit_ops = {"num", "neg", "+", "-", "*", "/", "^"}
@@ -2905,14 +3155,38 @@ def _ml_cast_of_constant(ast, P):
 def _one_bit_signed_extract(design, res):
     """an Extract Bits taking a one-bit field of a signed input is answered like Simulink (values and
     types), but Simulink warns while compiling it (SimulinkFixedPoint:util:sfix_dtpropBitLess, from the block's
-    internal DTProp1: the field widened to two bits; id from recordings) and the check fails on any
+    internal DTProp1: the field widened to two bits) and the check fails on any
     warning. Returns the warnings the package allows: that id, for these blocks only."""
     out = []
     ct = res.get("compiled_types") or {}
     for n, b in design["blocks"].items():
         if not isinstance(b, dict) or b.get("type") != "ExtractBits":
             continue
-        src = next((ln["src"] for ln in design.get("lines", []) if ln["dst"] == n), None)
+        line = next((ln for ln in design.get("lines", []) if ln["dst"] == n), None)
+        src = line["src"] if line else None
+        # A signed one-bit field compiles to two bits. Check the requested field
+        # as well: a genuine two-bit vector compiles without this diagnostic.
+        if ct.get(n + "[1]", "").startswith("fixdt(1,2,") and src:
+            port = int(line.get("sport", 1))
+            if port == 1:
+                source_type = ct.get(src + "[1]", ct.get(src))
+            else:
+                source_type = (res.get("compiled_port_types", {}).get(src) or {}).get(str(port))
+            source = G.fc._parse_fixdt(source_type or "")
+            params = dict(BS.DEFAULTS["ExtractBits"], **b)
+            if source is None and params["bitsToExtract"] in ("Upper half", "Lower half"):
+                raise ExportError("UNSUPPORTED_EXPORT", "design.blocks." + n,
+                                  "the vector Extract Bits input width is unknown; its one-bit widening "
+                                  "diagnostic cannot be checked")
+            if params["bitsToExtract"].startswith("Range ") and params["bitsToExtract"] != "Range of bits":
+                params["numBits"] = G.fxnum.canonical(str(params["numBits"]), "int")
+            # Decoding without signed widening gives the requested field width.
+            # Only the half modes need the source width to determine the field width.
+            _, requested = G.fc._extract_field(params, 0, source[1] if source else 0)
+            if requested == 1:
+                raise ExportError("UNSUPPORTED_EXPORT", "design.blocks." + n,
+                                  "vector Extract Bits widens a signed one-bit field to two bits; "
+                                  "Simulink issues %s when compiling the model" % SFIX_BITLESS)
         st = G.fc._parse_fixdt(ct.get(src, "")) if src and ct.get(src, "").startswith("fixdt(") else None
         if not st or st[0] != 1:
             continue
@@ -2954,7 +3228,7 @@ def _on_cycle(start, lines):
 
 def _needs_sysram(b):
     """Only the System RAM has a non-zero initial value and, for the Dual Port RAM, WriteOutputValue 'Old data'
-    (the masked Dual Port RAM's write port gives the new data; recordings)."""
+    (the masked Dual Port RAM's write port gives the new data)."""
     return _norm(b.get("RAMInitialValue", "0")) != _norm("0") or (
         str(b.get("RAMType")) == "Dual port" and str(b.get("WriteOutputValue", "New data")) == "Old data")
 
@@ -2968,9 +3242,8 @@ def _sysram_for_init(design, hw, inputs):
             and _needs_sysram(b)]
     if not init:
         return design, {}
-    # a non-zero initial value was recorded for the Simple Dual Port RAM; the Dual Port and
-    # Single Port System RAMs are written from their recorded templates the same way and checked in native testing
-    #, as the engine accepts them under the same rule
+    # a non-zero initial value: the Simple Dual Port, Dual Port and Single Port System RAMs are written from their
+    # templates the same way, as the engine accepts them under the same rule
     explicit = [n for n in init if str(design["blocks"][n].get("AddressBits", "")).strip() != "Inherit: from address"]
     if not explicit:
         return design, {}
@@ -2994,17 +3267,101 @@ def _sysram_for_init(design, hw, inputs):
                    for n in explicit}
 
 
-def export_package(req, run_fxgraph, read_slx, list_slx):
+def _check_recorded_delay_export(design, name, inputs, hw_kind, solver_mode, step):
+    """A Delay with three external inputs (data, length, initial condition): exported only in the verified
+    type / limit / hardware combinations."""
+    blocks = design["blocks"]
+    lines = design.get("lines", [])
+    ports = {int(edge.get("dport", 1)): edge["src"] for edge in lines if edge["dst"] == name}
+    destinations = [edge["dst"] for edge in lines if edge["src"] == name]
+    where = "design.blocks." + name + ".InitialConditionSource"
+    if (len(blocks) != 5 or len(lines) != 4 or any("/" in n for n in blocks)
+            or set(ports) != {1, 2, 3} or len(set(ports.values())) != 3
+            or len(destinations) != 1 or blocks[destinations[0]]["type"] != "Outport"
+            or any(blocks[src]["type"] != "Inport" or src not in inputs or _width(blocks[src]) != 1
+                   or str(blocks[src].get("SampleTime", "1")).strip() != "1" for src in ports.values())):
+        raise ExportError("UNSUPPORTED_EXPORT", where, "three-port Delay export requires three distinct scalar "
+                          "unit-rate Inports wired to data, length and initial condition, and one root Outport")
+    block = blocks[name]
+    defaults = {"DelayLength": "2", "DiagnosticForDelayLength": "None", "PreventDirectFeedthrough": "off",
+                "ShowEnablePort": "off", "ExternalReset": "None", "SampleTime": "-1"}
+    if (any(str(block.get(k, v)).strip() != v for k, v in defaults.items())
+            or str(block.get("InitialCondition", "0")).strip() not in ("0", "0.0")
+            or solver_mode != "SingleTasking" or str(step).strip() not in ("1", "1.0")):
+        raise ExportError("UNSUPPORTED_EXPORT", where, "three-port Delay export requires the default settings "
+                          "for state, diagnostics and port switches, with a unit-step single-tasking solver")
+    data, length, initial = [_in_type(inputs[ports[i]], "inputs." + ports[i]) for i in (1, 2, 3)]
+    limit = str(block.get("DelayLengthUpperLimit", "100")).strip()
+    # these types and limits are verified on both targets (the graph already refuses an upper limit outside the
+    # length type); further combinations are listed per target in the delay-port domain table.
+    keypath = (data == initial and data in ((1, 16, 8), (1, 12, 4), (0, 8, 4))
+               and length in ((0, 8, 0), (0, 16, 0), (1, 8, 0), (0, 4, 0))
+               and limit in ("3", "4", "8", "16", "32") and not (length == (0, 4, 0) and int(limit) > 15))
+    key = json.dumps([data, length, initial, limit, hw_kind == "asic", False])
+    if not keypath and key not in G._delayport_domain():
+        raise ExportError("UNSUPPORTED_EXPORT", where, "three-port Delay export is not verified for this data type, "
+                          "length type, initial-condition type, limit and hardware combination")
+
+
+def _exact_time(value, where):
+    """Keep a short decimal if it is exact, otherwise write an exact integer quotient."""
+    decimal = _period_text(value)
+    if Fraction(decimal) == value:
+        return decimal
+    if max(abs(value.numerator), value.denominator) > 2**53:
+        raise ExportError("UNSUPPORTED_EXPORT", where,
+                          "This clock cannot be written as a quotient of exactly representable integers.")
+    return str(value)
+
+
+def _authored_grid(value, in_plan):
+    """Reuse an input's exact authored quotient for an integer-related clock in the SLX.
+    Its binary64 value must equal the clock used to simulate the read-back model."""
+    for _, _, _, _, nominal, _ in in_plan:
+        scale = value / Fraction(float(nominal))
+        if scale.denominator != 1 and scale.numerator != 1:
+            continue
+        candidate = nominal * scale
+        if (max(abs(candidate.numerator), candidate.denominator) <= 2**53 and
+                float(candidate.numerator) / float(candidate.denominator) == float(value)):
+            return candidate
+    return value
+
+
+def export_package(req, run_fxgraph, read_slx, list_slx, *, flat_port_clock=False):
+    # Keep every successful earlier package, including its generated checker, byte-stable.
+    try:
+        return _export_package(req, run_fxgraph, read_slx, list_slx, flat_port_clock=flat_port_clock)
+    except G.GraphError as err:
+        design = req.get("design")
+        blocks = design.get("blocks") if isinstance(design, dict) else None
+        if not isinstance(blocks, dict) or not any(isinstance(b, dict) and b.get("type") in G.MR_BLOCKS
+                                                   for b in blocks.values()):
+            raise
+        typed = any(isinstance(b, dict) and b.get("type") == "Inport" and "OutDataTypeStr" in b
+                    and err.where == "design.blocks." + n + ".OutDataTypeStr" for n, b in blocks.items())
+        clock = err.code == "UNSUPPORTED_EXPORT" and (err.where == "SampleTime" or err.where.endswith(".SampleTime"))
+        replay = err.code == "EXPORT_ROUNDTRIP_MISMATCH" and (err.where == "roundtrip.simulate" or
+                                                               err.where.startswith("roundtrip.outputs."))
+        counter = err.code == "UNSUPPORTED_EXPORT" and any(
+            isinstance(b, dict) and b.get("type") in _COUNTERS and err.where == "design.blocks." + n
+            for n, b in blocks.items())
+        if not (typed or clock or replay or counter):
+            raise
+    return _export_package(req, run_fxgraph, read_slx, list_slx, exact=True, flat_port_clock=flat_port_clock)
+
+
+def _export_package(req, run_fxgraph, read_slx, list_slx, exact=False, *, flat_port_clock=False):
     """Validate, simulate, build, self-check. run_fxgraph(request) -> fxgraph response dict (raises on error);
     read_slx(bytes, scope) -> (design, info); list_slx(bytes) -> list response. Returns (files {name: bytes},
     summary dict). Nothing is returned unless the roundtrip agrees."""
-    allowed = {"design", "inputs", "hw", "nsteps", "stop_time", "name", "out", "observe"}
+    allowed = {"design", "inputs", "hw", "nsteps", "stop_time", "name", "out", "observe", "fixed_step"}
     for ln_ in ((req.get("design") or {}).get("lines") or []) if isinstance(req.get("design"), dict) else []:
         for k_ in ("sport", "dport"):
             if isinstance(ln_, dict) and k_ in ln_ and not str(ln_[k_]).strip().lstrip("-").isdigit():
                 # a named port (the integrator's 'state') answered INTERNAL here
                 raise ExportError("UNSUPPORTED_EXPORT", "design.lines", "a line on the named port %s %r: the saved "
-                                  "model's port layout for it was not recorded; record one to export it"
+                                  "model's port layout for it is not verified, so exporting it is not supported"
                                   % (k_, ln_[k_]))
     extra = sorted(set(req) - allowed)
     if extra:
@@ -3014,8 +3371,8 @@ def export_package(req, run_fxgraph, read_slx, list_slx):
             raise ExportError("MISSING_FIELD", k, "%s is required" % k)
     name = req["name"]
     if isinstance(req.get("inputs"), dict):
-        # (the native minimal example: fxgraph also takes {"type": {"s", "wl", "fl"}, "ints"} --
-        # docs/en/AGENT_GUIDE.md -- and the export refused a request fxgraph had answered; the same form here, flattened)
+        # (fxgraph also takes {"type": {"s", "wl", "fl"}, "ints"} -- docs/en/AGENT_GUIDE.md; the same form here,
+        # flattened)
         flat_ = {}
         for k_, v_ in req["inputs"].items():
             if isinstance(v_, dict) and isinstance(v_.get("type"), dict):
@@ -3027,11 +3384,22 @@ def export_package(req, run_fxgraph, read_slx, list_slx):
     design = req["design"]
     if not isinstance(design, dict) or not isinstance(design.get("blocks"), dict):
         raise ExportError("MISSING_FIELD", "design.blocks", "design {blocks, lines} is required")
+    request_design = design
+    # Validation normalizes block parameters in place. Preserve the caller's design across both export attempts.
+    design = deepcopy(request_design)
     G.check_user_design(design)
-    request_design = design   # the request as given (its hash, its explicit parameters)
-    # a the extended blocks's left-out parameters are the library block's defaults -- written out, so the
-    # package states the values the engine simulated (it wrote the engine's table value: DitherSource 'None')
+    explicit_blocks = design["blocks"]
+    # Typed multirate inputs use the exact solver-clock writer.
+    if not exact and any(b.get("type") in G.MR_BLOCKS for b in explicit_blocks.values()):
+        first = next((n for n,b in explicit_blocks.items()
+                      if b.get("type") == "Inport" and "OutDataTypeStr" in b), None)
+        if first is not None:
+            raise ExportError("UNSUPPORTED_EXPORT", "design.blocks." + first + ".OutDataTypeStr",
+                              "Use the exact-clock export for declared multirate inputs.")
+    design = G.bind_root_input_types(design, req.get("inputs"), exporting=True)
     import fxhdl
+    # left-out parameters of these blocks are the library block's defaults; written out, so the package states the
+    # values the engine simulated
     design = fxhdl.with_library_defaults(design)
     original = design
     design, observed = _observe(design, req.get("observe", []))
@@ -3052,15 +3420,51 @@ def export_package(req, run_fxgraph, read_slx, list_slx):
         # observed run must give the same answer on every original output
         r0 = run_fxgraph(dict(fx, design=original))
     res = run_fxgraph(fx)
+    _overflow_warnings(fx, res, run_fxgraph)
+    for block_name, block in design["blocks"].items():
+        if (block.get("type") == "Delay" and str(block.get("DelayLengthSource", "")).strip() == "Input port"
+                and str(block.get("InitialConditionSource", "")).strip() == "Input port"):
+            _check_recorded_delay_export(design, block_name, req.get("inputs") or {}, hw_kind,
+                                         str(hw.get("SolverMode", "SingleTasking")).strip(), req.get("fixed_step", 1))
     if observed:
         for k, v in (r0.get("outputs") or {}).items():
             if res["outputs"].get(k) != v:
                 raise ExportError("INTERNAL", "observe", "output %s differs once %s are observed" % (k, sorted(observed)))
         if r0.get("assertion_failures") != res.get("assertion_failures"):
             raise ExportError("INTERNAL", "observe", "the assertion results differ once blocks are observed")
+    mode_ = str(hw.get("SolverMode", "SingleTasking")).strip()
+    auto_upsample = (mode_ == "Auto" and "sample_times" in res
+                     and len(set(res["sample_times"].values()) - {"constant"}) > 1
+                     and any(b["type"] == "Upsample" for b in design["blocks"].values())
+                     and all("/" not in n and b["type"] in ("Inport", "Outport", "Upsample", "Downsample", "DiscreteFir")
+                             for n, b in design["blocks"].items())
+                     and set(res["outputs"]) == {n for n, b in design["blocks"].items() if b["type"] == "Outport"})
+    if auto_upsample:
+        exact = True
+    if mode_ != "SingleTasking" and not auto_upsample:
+        # Outside the recorded Auto chains, preserve the existing SingleTasking export.
+        # A design the engine answers differently under the request's SolverMode (Auto: an Upsample's output is one
+        # slow period late, as in Simulink) cannot be shown by that model. Refused here, before anything is built
+        # (not as a round-trip mismatch: fxgraph's answer is right); a design whose answer is the same in both modes
+        # is exported as before
+        try:
+            rs_ = run_fxgraph(dict(fx, hw=dict(hw, SolverMode="SingleTasking")))
+        except G.GraphError as e:
+            raise ExportError("UNSUPPORTED_EXPORT", "hw.SolverMode", "SolverMode %r: the exported model runs in "
+                              "SingleTasking mode, where this design is refused (%s: %s); fxgraph's answer under %r "
+                              "stands, but no package can check it" % (mode_, e.code, e.message[:200], mode_))
+        diff_ = sorted(k for k in set(res.get("outputs") or {}) | set(rs_.get("outputs") or {})
+                       if (res.get("outputs") or {}).get(k) != (rs_.get("outputs") or {}).get(k))
+        if diff_ or any(rs_.get(k) != res.get(k) for k in ("compiled_types", "compiled_port_types")):
+            raise ExportError("UNSUPPORTED_EXPORT", "hw.SolverMode", "SolverMode %r: the exported model runs in "
+                              "SingleTasking mode, where this design gives different %s (under Auto Simulink runs "
+                              "a multirate model multitasking, e.g. an Upsample's output one slow period later); "
+                              "fxgraph's answer under %r stands, but no package can check it -- export the design "
+                              "with hw.SolverMode 'SingleTasking' to check that mode"
+                              % (mode_, "samples on %s" % ", ".join(diff_[:4]) if diff_ else "compiled types", mode_))
     allowed_warnings = _one_bit_signed_extract(design, res) + _switch_bool_control(design, res) + \
         _demux_uneven(design, res) + _mps_default_warning(design, res) + _ml_const_fold_overflow(design, res) + _ds_priority_warning(design, res) + \
-        _fifo_warnings(design, res)
+        _fifo_warnings(design, res) + _direct_index_warnings(design, res, req.get("inputs"), fx, run_fxgraph)
     for w_ in _engine_expected_warnings(design, res):   # merged into an entry of the same id (no duplicates)
         same = [a for a in allowed_warnings if a.get("id") == w_["id"] and set(a) == {"id", "blocks"}]
         if same:
@@ -3076,14 +3480,33 @@ def export_package(req, run_fxgraph, read_slx, list_slx):
                           % ", ".join(map(str, res["assertion_failures"][failing[0]][:5])))
     if (res.get("metrics") or {}).get("engine") == "python-float" or \
             any(isinstance(v, dict) and v.get("type") in ("double", "single") for v in (res.get("outputs") or {}).values()):
-        # a previous version: fxgraph answers floating-point designs (engine/fxfloatsim.py); the package format and the
-        # check script carry fixed-point / boolean signals only, so such a design is not exported (it said "no samples")
-        raise ExportError("UNSUPPORTED_EXPORT", "design", "a floating-point (double / single) design: fxgraph answers "
-                          "it, but export packages carry fixed-point and boolean signals only; export of "
-                          "floating-point designs is not supported yet")
+        # Admit only the fixed-input lookup topologies checked by the recorded C planner.
+        # Keep the original simulation as the source of expected values.
+        if (observed or any("/" in n for n in design["blocks"]) or str(req.get("fixed_step", 1)) != "1" or
+                not any(b["type"] in ("Lookup1D", "Lookup2D", "InterpolationUsingPrelookup") for b in design["blocks"].values())):
+            import fxfloatsim as FS
+            for block, params in design["blocks"].items():
+                if FS.dlut_double(params):
+                    raise ExportError("UNSUPPORTED_EXPORT", "design.blocks." + block + ".TableDataTypeStr",
+                                      "the inherited Direct Lookup table has type double. The verified Direct "
+                                      "Lookup export path requires a fixed-point table type")
+            raise ExportError("UNSUPPORTED_EXPORT", "design", "no verified export for this floating-point design")
+        try:
+            lookup = run_fxgraph(dict(fx, engine="c"))
+        except G.GraphError as err:
+            raise ExportError("UNSUPPORTED_EXPORT", "design", "no verified lookup export: " + err.message) from err
+        if (lookup["metrics"]["engine"] != "c" or lookup["compiled_types"] != res["compiled_types"]
+                or lookup["outputs"] != res["outputs"]):
+            raise ExportError("UNSUPPORTED_EXPORT", "design", "the lookup reference and the C path disagree on this design")
+        # Simulink's one-input block inherits InputSameDT=on from the library.
+        # The generic model writer otherwise substitutes off and the reader rejects it.
+        design = dict(design, blocks={
+            n: dict(b, InputSameDT=b.get("InputSameDT", "on")) if b["type"] == "Lookup1D" else b
+            for n, b in design["blocks"].items()
+        })
     # a package must expect at least one sample on every output (stop_time 0 with an input period 2
     # and offset 1 gave an empty expectation)
-    empty = sorted(k for k, v in (res.get("outputs") or {}).items() if not (v.get("ints") or v.get("bool")))
+    empty = sorted(k for k, v in (res.get("outputs") or {}).items() if not (v.get("ints") or v.get("bool") or v.get("hex")))
     if not res.get("outputs") or empty:
         raise ExportError("UNSUPPORTED_EXPORT", "outputs", "the simulation gives no samples on %s (check nsteps / "
                           "stop_time against the input periods); a package with an empty expectation proves nothing"
@@ -3125,7 +3548,13 @@ def export_package(req, run_fxgraph, read_slx, list_slx):
     in_keys = {}
     for k, n in enumerate(ins):
         st = design["blocks"][n].get("SampleTime", "1")
-        txt, per, off = _sample_time_text(st)
+        loc = "design.blocks." + n + ".SampleTime"
+        txt, per, off = _sample_time_text(st, exact=exact, where=loc if exact else "SampleTime")
+        if multirate and not exact and "/" in str(st) and not off and Fraction(txt) != per:
+            raise ExportError("UNSUPPORTED_EXPORT", loc,
+                              "Preserve the authored input clock quotient in the verified multirate model.")
+        if exact:
+            txt = _exact_time(per, loc) if off == 0 else "[%s %s]" % (_exact_time(per, loc), _exact_time(off, loc))
         w = _width(design["blocks"][n])
         if w == 1 and n not in inputs and "%s[1]" % n in inputs and "PortDimensions" not in design["blocks"][n]:
             # a design read from a model whose vector input comes from a From Workspace has an Inport
@@ -3146,15 +3575,30 @@ def export_package(req, run_fxgraph, read_slx, list_slx):
         in_keys[n] = keys
     if multirate:
         stop = Fraction(res["metrics"]["stop_time"])
-        solver = {"FixedStep": "auto", "StopTime": _period_text(stop), "SolverMode": "SingleTasking"}
+        clocks = [Fraction(v) for spec in res["sample_times"].values() if spec != "constant"
+                  for v in spec.strip("[]").split() if Fraction(v) > 0]
+        scale = math.lcm(*(v.denominator for v in clocks))
+        base = Fraction(math.gcd(*(int(v * scale) for v in clocks)), scale)
+        solver = {"FixedStep": _period_text(base), "StopTime": _period_text(stop),
+                  "SolverMode": "Auto" if auto_upsample else "SingleTasking"}
         for n, b in design["blocks"].items():
             got = res.get("sample_times", {}).get(n)
             if b.get("type") in _COUNTERS:
                 # a counter is written with tsamp = its own stated period (block_params): exported when the engine
                 # runs it at exactly that period -- a stated whole period P (no offset) at P, or 1 / -1 at 1. Anything
-                # else (a period the engine derived that the block does not state, e.g. -1 inheriting a slower /
-                # faster rate; an offset; a non-whole period) is not what the written model would run
+                # else must match an explicit clock which the lossless reader can replay.
                 st = _counter_stated_period(b)
+                if exact and st is None:
+                    try:
+                        period = Fraction(_counter_ts(b))
+                    except (ValueError, ZeroDivisionError):
+                        period = None
+                    if period is not None and period > 0 and got == str(period):
+                        text = _counter_ts(b)
+                        if "/" in text and any(abs(int(v)) > 2**53 for v in text.split("/")):
+                            raise ExportError("UNSUPPORTED_EXPORT", "design.blocks." + n + ".tsamp",
+                                              "The counter clock quotient exceeds exact integer precision.")
+                        continue
                 if st is None or got != (st if st != "-1" else "1"):
                     raise ExportError("UNSUPPORTED_EXPORT", "design.blocks." + n, "counter running at period %s in a "
                                       "multirate design with its sample time %r (exported only at its own stated "
@@ -3169,12 +3613,16 @@ def export_package(req, run_fxgraph, read_slx, list_slx):
                 raise ExportError("UNSUPPORTED_EXPORT", "design.blocks." + n, "an Outport with a constant sample "
                                   "time (no periodic samples to compare)")
             # an output on an offset grid (an input [2 1] into an accumulator) gets the offset too --
-            # the first engine sample's time modulo the period (the root Outport wrote '2' and the check found its
-            # samples at 0, 2, ... instead of 1, 3, ...)
+            # the first engine sample's time modulo the period
             ts0 = res["outputs"][elems[n][0]].get("t") or ["0"]
             o_off = Fraction(str(ts0[0])) % Fraction(p)
-            out_periods.append(_period_text(Fraction(p)) if o_off == 0 else
-                               "[%s %s]" % (_period_text(Fraction(p)), _period_text(o_off)))
+            if exact:
+                loc = "design.blocks." + n + ".SampleTime"
+                text = _exact_time(_authored_grid(Fraction(p), in_plan), loc)
+                out_periods.append(text if o_off == 0 else "[%s %s]" % (text, _exact_time(o_off, loc)))
+            else:
+                out_periods.append(_period_text(Fraction(p)) if o_off == 0 else
+                                   "[%s %s]" % (_period_text(Fraction(p)), _period_text(o_off)))
     else:
         nsteps = res["metrics"]["nsteps"]
         pers = {p for (_, _, _, _, p, _) in in_plan} or {Fraction(1)}
@@ -3192,7 +3640,7 @@ def export_package(req, run_fxgraph, read_slx, list_slx):
         if P != 1 and (any(b.get("type") in _COUNTERS for b in design["blocks"].values()) or
                        any(b.get("type") == "HDLCounter" and Fraction(str(b.get("CountSampTime", "1")).strip()) != P
                            for b in design["blocks"].values())):
-            # (an HDL Counter whose CountSampTime is the inputs' period: recordings, below)
+            # (an HDL Counter whose CountSampTime is the inputs' period: below)
             raise ExportError("UNSUPPORTED_EXPORT", "design", "counters with a base step other than 1")
         hst = {str(b.get("CountSampTime", "1")).strip() for b in design["blocks"].values() if b.get("type") == "HDLCounter"}
         if hst - {"1"}:
@@ -3214,29 +3662,59 @@ def export_package(req, run_fxgraph, read_slx, list_slx):
             P = Fraction(hst.pop())
         solver = {"FixedStep": _period_text(P), "StopTime": _period_text((nsteps - 1) * P), "SolverMode": "SingleTasking"}
         out_periods = [_period_text(P)] * len(outs)
+    if "fixed_step" in req:
+        try:
+            requested = G.fixed_step({"FixedStep": req["fixed_step"]})
+        except G.GraphError as e:
+            raise ExportError(e.code, "fixed_step", e.message) from None
+        compiled = base if multirate else Fraction(float(P))
+        if requested is None or requested <= 0 or (compiled / requested).denominator != 1:
+            raise ExportError("BAD_PARAM","fixed_step","The step must divide the compiled clock.")
+        solver["FixedStep"] = _period_text(requested)
+    if exact:
+        if not multirate:
+            raise ExportError("UNSUPPORTED_EXPORT", "design", "An explicit multirate clock could not be established.")
+        step = requested if "fixed_step" in req else base
+        ticks = round(stop / step)
+        if stop != ticks * step and stop != Fraction(float(ticks * step)):
+            raise ExportError("UNSUPPORTED_EXPORT", "stop_time", "The requested stop time is between fixed solver ticks.")
+        grid = _authored_grid(step, in_plan)
+        nominal_stop = ticks * grid
+        solver["StopTime"] = _exact_time(nominal_stop if float(nominal_stop) == float(stop) else stop, "stop_time")
+        solver["FixedStep"] = _exact_time(grid, "fixed_step")
     data, checks, info = build_model(design, hw, name, [(n, t, ty, v) for (n, t, ty, v, _, _) in in_plan], outs,
-                                     solver, out_periods, out_types=(None if multirate or V.has_vectors(design) else res.get("compiled_types")))
+                                     solver, out_periods, exact=exact, out_types=(None if multirate or V.has_vectors(design) else res.get("compiled_types")))
     # 2. roundtrip through the project's own reader + engine
-    rt = roundtrip(data, design, hw, req, res, in_plan, info["dut"], run_fxgraph, read_slx, list_slx)
+    rt = roundtrip(data, design, hw, req, res, in_plan, info["dut"], run_fxgraph, read_slx, list_slx, exact=exact,
+                   solver_mode=solver["SolverMode"])
     # 3. the package
     sha = hashlib.sha256(data).hexdigest()
     io_obj = {"format": FORMAT_IO, "model": name, "model_sha256": sha, "dut": info["dut"],
               "config": dict({"SolverName": "FixedStepDiscrete", "FixedStep": solver["FixedStep"],
-                              "StopTime": solver["StopTime"], "SolverMode": solver["SolverMode"]}, **hw_checks),
+                              "StopTime": solver["StopTime"],
+                              "SolverMode": "MultiTasking" if auto_upsample else solver["SolverMode"]}, **hw_checks),
               "inputs": [], "outputs": [], "compiled_types": [], "block_params": []}
     for (n, txt, ty, var, per, off) in in_plan:
         # element-major for a vector input: all samples of element 1, then element 2, ... (the script reshapes n x w)
         cols = [inputs[kk]["ints"] for kk in in_keys[n]]
         stamps = _input_stamps(per, off, len(cols[0]))
+        last_hit = off + (len(cols[0]) - 1) * per
+        horizon = stop if multirate else (nsteps - 1) * P
+        if len(stamps) > 1 and stamps[-1] < float(last_hit) <= float(horizon):
+            # With interpolation off a root Inport returns zero beyond the Dataset.
+            # The early transition needs a second copy after the final input hit,
+            # strictly before the next one. This adds no hit to the model's clock.
+            stamps.append(float(last_hit + per / 2))
+            cols = [col + [col[-1]] for col in cols]
         ints = [x for c in cols for x in c]
         if ty == G.BOOL:   # a boolean Inport: 0 / 1 per sample
             if any(x not in (0, 1) for x in ints):
                 raise ExportError("BAD_INPUT", "inputs." + n, "a boolean input takes 0 or 1")
-            e = {"port": n, "variable": var, "sample_time": txt, "type": "boolean", "width": len(cols),
+            e = {"port": n, "sample_time": txt, "type": "boolean", "width": len(cols),
                  "t": stamps,
                  "bins": [str(x) for x in ints], "ints": [str(x) for x in ints], "nums": list(ints)}
         else:
-            e = {"port": n, "variable": var, "sample_time": txt, "s": ty[0], "wl": ty[1], "fl": ty[2],
+            e = {"port": n, "sample_time": txt, "s": ty[0], "wl": ty[1], "fl": ty[2],
                  "width": len(cols),
                  "t": stamps,
                  "bins": [_bins(x, ty[0], ty[1]) for x in ints],
@@ -3248,23 +3726,46 @@ def export_package(req, run_fxgraph, read_slx, list_slx):
             o = res["outputs"][key]
             part = key[-2:] if n in cplx else ""
             j = 0 if n in cplx else j
-            if o["type"] == "boolean":
+            if o["type"] == "double":
+                vals = o["hex"]
+                tkey = "double"
+                payload = {"hex": vals}
+            elif o["type"] == "boolean":
                 vals, tkey, bins = o["bool"], "boolean", [str(int(x)) for x in o["bool"]]
             else:
                 vals, tkey = o["ints"], "%d,%d,%d" % (o["s"], o["wl"], o["fl"])
                 bins = [_bins(x, o["s"], o["wl"]) for x in vals]
-            ts = [float(Fraction(t)) for t in o["t"]] if "t" in o else [float(i * Fraction(solver["FixedStep"]))
-                                                                         for i in range(len(vals))]
+            if tkey != "double":
+                payload = {"bins": bins, "ints": [str(int(x)) for x in vals]}
+            clock_fields = str(out_periods[k]).strip("[]").split()
+            period = Fraction(clock_fields[0])
+            offset = Fraction(clock_fields[1]) if len(clock_fields) > 1 else Fraction(0)
+            if flat_port_clock:
+                # Flat save_system logs each port hit as offset + i * period in binary64.
+                # First require the graph's exact schedule, including its offset and every hit.
+                if "t" in o and (len(o["t"]) != len(vals) or
+                                 any(float(Fraction(t)) != float(offset) + i * float(period)
+                                     for i, t in enumerate(o["t"]))):
+                    raise ExportError("UNSUPPORTED_EXPORT", "outputs." + n, "Saved port has an irregular time grid.")
+                ts = [float(offset) + i * float(period) for i in range(len(vals))]
+            elif "t" in o and not _regular_hits(o["t"], offset):
+                ts = [float(Fraction(t)) for t in o["t"]]
+            else:
+                # Simulink logs the k-th hit of a port with period h and offset o at fl(fl(o) + fl(k * fl(h))):
+                # h and o of the port's own sample time, never base-solver ticks (bit-exact on
+                # yout, logsout and To Workspace).
+                h, o0 = float(period), float(offset)
+                ts = [o0 + i * h for i in range(len(vals))]
             io_obj["outputs"].append({"port": n, "index": k + 1, "element": j + 1,
                                       "width": 1 if n in cplx else len(elems[n]), "part": part,
                                       "root_block": info["root_outports"][k], "type": tkey,
-                                      "t": ts, "bins": bins, "ints": [str(int(x)) for x in vals],
+                                      "t": ts, **payload,
                                       # the period the signal reaching the root Outport must compile
-                                      # to (the root Outport's own SampleTime resampled a faster signal unnoticed)
-                                      "period": float(Fraction(str(out_periods[k]).strip("[]").split()[0])),
+                                      # to (so a root Outport's own SampleTime cannot resample a faster signal)
+                                      "period": float(period),
                                       # the offset of an output on an offset grid ([0.3 0.1]), which
-                                      # the compiled sample time carries too (the check compared it with 0)
-                                      "offset": float(Fraction((str(out_periods[k]).strip("[]").split() + ["0"])[1]))})
+                                      # the compiled sample time carries too
+                                      "offset": float(offset)})
     io_obj["root_outputs"] = len(outs)
     types, mixed = {}, set()
     for b, t in sorted(res["compiled_types"].items()):
@@ -3276,7 +3777,7 @@ def export_package(req, run_fxgraph, read_slx, list_slx):
         if base.endswith((".re", ".im")) and design["blocks"].get(base[:-3], {}).get("type") == "Outport":
             continue   # the parts of a complex Outport: an Outport has no compiled output type
         if design["blocks"].get(base, {}).get("type") in ("Outport", "EnabledOutport"):
-            continue   # an Outport block has no output port, so no compiled output type (recordings re-run)
+            continue   # an Outport block has no output port, so no compiled output type
         tt = G.fc._parse_fixdt(t) if t != "boolean" else G.BOOL
         key = "boolean" if t == "boolean" else ("%d,%d,%d" % tt if tt else "other:" + t)
         if base in types and types[base] != key:
@@ -3297,6 +3798,15 @@ def export_package(req, run_fxgraph, read_slx, list_slx):
             tt = (G.fc._parse_fixdt(t) if t != "boolean" else G.BOOL) if t else None
             key = "unknown" if t is None else ("boolean" if t == "boolean" else ("%d,%d,%d" % tt if tt else "other:" + t))
             io_obj["port_types"].append({"block": info["dut"] + "/" + b, "port": int(k), "type": key})
+    if res["metrics"].get("engine") == "python-float":
+        # The validated topology exposes the fraction on a scalar root Outport.
+        for line in design["lines"]:
+            src, dst = line["src"], line["dst"]
+            if (design["blocks"][src]["type"] == "Prelookup" and int(line.get("sport", 1)) == 2
+                    and design["blocks"][dst]["type"] == "Outport"):
+                o = res["outputs"][dst]
+                io_obj["port_types"].append({"block": info["dut"] + "/" + src, "port": 2,
+                                             "type": "%d,%d,%d" % (o["s"], o["wl"], o["fl"])})
     # the type list must account for every exported design block -- typed, or exempt with a reason
     # the check script verifies ('no output port': the Simulink block has none; anything else leaves it INCOMPLETE)
     written = sorted(b for b, x in design["blocks"].items() if not any(ch in b for ch in G.RESERVED_CHARS)
@@ -3305,7 +3815,7 @@ def export_package(req, run_fxgraph, read_slx, list_slx):
     io_obj["design_blocks"] = [info["dut"] + "/" + b for b in written]
     io_obj["type_exempt"] = [{"block": info["dut"] + "/" + b,
                               # a block carrying a bus of mixed element types outputs a virtual
-                              # bus -- 'bus signal', verified by CompiledBusType (was 'mixed bus': never verified)
+                              # bus -- 'bus signal', verified by CompiledBusType
                               "reason": "bus signal" if b in mixed else (
                                   "no output port" if design["blocks"][b].get("type") in NO_OUTPUT_TYPES
                                   else "action signal" if design["blocks"][b].get("type") == "SwitchCase"
@@ -3327,29 +3837,33 @@ def export_package(req, run_fxgraph, read_slx, list_slx):
     if not io_obj["outputs"] or not io_obj["compiled_types"]:
         raise ExportError("UNSUPPORTED_EXPORT", "design", "nothing to compare (no outputs or no typed block)")
     io_obj["block_params"] = [{"block": b, "param": p, "value": v} for b, p, v in checks]
-    lib_checks, lib_devs, lib_unchecked = library_layer(request_design["blocks"], info.get("written", {}))
+    lib_checks, lib_devs, lib_unchecked = library_layer(explicit_blocks, info.get("written", {}))
     io_obj["library_defaults"] = lib_checks
     io_obj["expected_note"] = ("outputs: fxsim stored integers (bins = two's complement bit patterns, ints = exact "
                                "decimal); inputs: the same as fed to fxsim; compiled types as s,wl,fl")
+    if any(o["type"] == "double" for o in io_obj["outputs"]):
+        io_obj["expected_note"] += "; double outputs: exact binary64 words in hex"
     why = io_incomplete(io_obj)
     if why:
         raise ExportError("INTERNAL", "design", "the package expectation is incomplete: " + why)
     io_bytes = (json.dumps(io_obj, separators=(",", ":")) + "\n").encode()
-    mfile = matlab_script(name).encode()
+    request_sha256 = hashlib.sha256(_canon(request_design).encode()).hexdigest()
+    design_sha256 = hashlib.sha256(_canon(design).encode()).hexdigest()
+    mfile = matlab_script(name, request_sha256, design_sha256, exact=exact).encode()
     files = {name + ".slx": data, name + "_io.json": io_bytes, "check_%s.m" % name: mfile}
     manifest = {"format": "fxexport-manifest/1", "model": name, "release": RELEASE, "dut": info["dut"],
                 "files": {f: hashlib.sha256(b).hexdigest() for f, b in sorted(files.items())},
-                "design_sha256": hashlib.sha256(_canon(design).encode()).hexdigest(),
+                "design_sha256": design_sha256,
                 # the request's design exactly as given (design_sha256 is the design after the
                 # export wrote the library defaults out and added observation blocks)
-                "request_sha256": hashlib.sha256(_canon(request_design).encode()).hexdigest(),
+                "request_sha256": request_sha256,
                 "library_defaults_checked_in_simulink": len(lib_checks),
                 "library_deviations": lib_devs, "library_defaults_unchecked": lib_unchecked,
                 "hw_profile": hw_kind, "multirate": multirate, "solver": solver,
-                "inputs": [{"port": n, "variable": v, "sample_time": t} for (n, t, _, v, _, _) in in_plan],
+                "inputs": [{"port": n, "sample_time": t} for (n, t, _, v, _, _) in in_plan],
                 "outputs": output_summary(io_obj, outs),
                 "dropped_parameters": info["dropped_parameters"],
-                # the error reporting contract: the parameters the design left out and the values the engine assumed for them
+                # the parameters the design left out and the values the engine assumed for them
                 # (fxgraph assumed_defaults) -- the export writes exactly these values into the model
                 "assumed_defaults": {k: v for k, v in res.get("assumed_defaults", {}).items()
                                      if not any(ch in k for ch in G.RESERVED_CHARS)},   # the user's blocks only
@@ -3398,6 +3912,10 @@ def _effective(name, b, nconnected=None):
         p["FractionDataTypeStr"] = _norm("Inherit: Inherit via internal rule")   # (as written, block_params)
     if et == "HDLCounter" and "CountFrom" not in b:
         p["CountFrom"] = _norm(str(b.get("CountInit", p.get("CountInit", "0"))))   # (as written, block_params)
+    if et in ("FIRDecimation", "FIRInterpolation"):
+        for pre in _DSP_TYPED:
+            if _dsp_mode_only(b, pre):   # (as written, block_params)
+                p[pre + "DataTypeStr"] = _norm("Inherit: " + str(b[pre + "Mode"]).strip())
     if et == "MinMax" and "Inputs" not in b and nconnected == 1:
         p["Inputs"] = _norm("1")   # engine/fxvector._one_input (a Sum: the library '|++', see above)
     for k, v in b.items():
@@ -3443,7 +3961,7 @@ def _same_arith(x, y):
         lit = fxnum._literal_arith(str(u))
         su = str(u).strip()
         if lit is None and su.startswith("[") and su.endswith("]") and su.count("[") == 1:
-            # main fxslx_lib (export roundtrip of recordings): a matrix whose elements are
+            # (as fxslx_lib reads it) a matrix whose elements are
             # each literal arithmetic ('[1/3 0.1;-0.7 2/3]') is read back as each element's double
             lit = fxnum._elementwise_arith(su[1:-1])
         if lit is not None and _norm(lit) == _norm(v):
@@ -3488,31 +4006,41 @@ def _carried(el):
     return keys | set(BS.META_VALUES)
 
 
-def roundtrip(data, design, hw, req, res, in_plan, dut, run_fxgraph, read_slx, list_slx):
+def roundtrip(data, design, hw, req, res, in_plan, dut, run_fxgraph, read_slx, list_slx, exact=False,
+              solver_mode="SingleTasking"):
     """Read the exported model back with the project's reader and compare structure, every parameter, the input
     periods, compiled types and every output sample with the engine's answer on the original design."""
     try:
         back, info = read_slx(data, dut)
-        _, _, elements = S._read_model(S.Model(data), dut)
+        saved_model = S.Model(data)
+        _, _, elements = S._read_model(saved_model, dut)
     except G.GraphError as e:
+        if exact and e.where.startswith("design.blocks."):
+            raise ExportError("UNSUPPORTED_EXPORT", e.where, e.message) from None
         explicit = sorted(n for n, b in design["blocks"].items() if isinstance(b, dict)
                           and b.get("type") != "Inport" and str(b.get("SampleTime", "-1")).strip() not in ("-1", ""))
+        if isinstance(e, S.OffBaseSampleTime) and any(
+                b.get("type") in G.MR_BLOCKS for b in design["blocks"].values() if isinstance(b, dict)):
+            for n in explicit:
+                if e.where != "slx:%s/%s.SampleTime" % (dut, n):
+                    continue
+                clock = S._ST.fullmatch(S._time_text(str(design["blocks"][n]["SampleTime"])).strip())
+                if clock and clock[1] == e.period:
+                    raise ExportError("UNSUPPORTED_EXPORT", "design.blocks." + n + ".SampleTime",
+                                      "The SLX reader cannot verify this explicit multirate clock. "
+                                      "The block's explicit clock is outside the supported read-back domain.") from None
+        for n in explicit:
+            if e.where == "slx:%s/%s.SampleTime" % (dut, n) and e.code == "UNSUPPORTED_PARAM":
+                raise ExportError("UNSUPPORTED_EXPORT", "design.blocks." + n + ".SampleTime",
+                                  "Standalone DUT reader: " + e.message) from None
         if "several sample times" in e.message and explicit:
             # explicit sample times on blocks of a slower domain (a Gain '[4 0]' and a Unit Delay '4'
             # after a Downsample) -- the engine answers like Simulink, but the reader the round trip rests on takes
             # one sample time per scope: a refusal of the export, not a defect of the package
             # a Rate Transition with an inherited output period takes it from such a block -- then the
-            # period belongs on the Rate Transition (OutPortSampleTime) instead (same result, recordings rt*)
-            rts = sorted(n for n, b in design["blocks"].items() if isinstance(b, dict) and b.get("type") ==
-                         "RateTransition" and (str(b.get("OutPortSampleTimeOpt", "Specify")) == "Inherit" or
-                                               str(b.get("OutPortSampleTime", "-1")).strip() in ("-1", "")))
-            raise ExportError("UNSUPPORTED_EXPORT", "design.blocks." + explicit[0], "explicit SampleTime on %s in a "
-                              "multirate design: the export's round trip reads one sample time per subsystem; leave "
-                              "the SampleTime of these blocks inherited (-1) -- they take the rate of their inputs%s"
-                              % (", ".join(explicit[:5]),
-                                 "; Rate Transition %s inherits its output period from them: write that period as "
-                                 "its OutPortSampleTime instead (the same model in Simulink)" % ", ".join(rts)
-                                 if rts else ""))
+            # period belongs on the Rate Transition (OutPortSampleTime) instead (same result)
+            raise ExportError("UNSUPPORTED_EXPORT", "design.blocks." + explicit[0] + ".SampleTime",
+                              "The SLX reader found multiple explicit clocks in this scope: " + e.message)
         raise ExportError("EXPORT_ROUNDTRIP_MISMATCH", "roundtrip.read", "the project's reader refuses the exported "
                           "model (%s at %s: %s)" % (e.code, e.where, e.message[:200]))
     ob, bb = design["blocks"], back["blocks"]
@@ -3564,36 +4092,78 @@ def roundtrip(data, design, hw, req, res, in_plan, dut, run_fxgraph, read_slx, l
         a, b = set(lset(design.get("lines", []))), set(lset(back.get("lines", [])))
         raise ExportError("EXPORT_ROUNDTRIP_MISMATCH", "roundtrip.lines", "lines differ: only in design %s, only in "
                           "export %s" % (sorted(a - b)[:4], sorted(b - a)[:4]))
-    if (info.get("hw") or {}) != {"ProdHWDeviceType": hw_profile(hw)[1]["ProdHWDeviceType"]} and \
+    read_hw = dict(info.get("hw") or {})
+    read_mode = read_hw.pop("SolverMode", "SingleTasking")
+    if read_mode != solver_mode:
+        raise ExportError("EXPORT_ROUNDTRIP_MISMATCH", "roundtrip.SolverMode", "Saved tasking mode differs.")
+    if read_hw != {"ProdHWDeviceType": hw_profile(hw)[1]["ProdHWDeviceType"]} and \
             not (hw_profile(hw)[0] == "asic" and info.get("hw", {}).get("ProdHWDeviceType") == "ASIC/FPGA"):
         raise ExportError("EXPORT_ROUNDTRIP_MISMATCH", "roundtrip.hw", "hardware read back as %s" % info.get("hw"))
-    # input periods: written on the From Workspace sources at the model's top level
-    top = {e["name"]: e for e in list_slx(data)["top_level"]}
-    for (n, txt, ty, var, per, off) in in_plan:
-        src = [e for e in top.values() if e["type"] == "FromWorkspace" and e["params"].get("VariableName") == var]
-        if len(src) != 1 or src[0]["params"].get("SampleTime") != txt:
-            raise ExportError("EXPORT_ROUNDTRIP_MISMATCH", "roundtrip.inputs." + n, "source of input %s not found "
-                              "with sample time %s" % (n, txt))
-        back["blocks"][n] = dict(back["blocks"][n])
-        if "SampleTime" in design["blocks"][n]:
-            back["blocks"][n]["SampleTime"] = design["blocks"][n]["SampleTime"]
-    # the reader drops a block's SampleTime equal to the model's step, and in
-    # a multirate design with an Inport that written period is what seeds a loop no input reaches (the HDL-counter-style
-    # Unit Delay loop) -- the design's explicit periods are put back on the blocks read back, as for the inputs above
-    for n, b_ in design["blocks"].items():
-        if isinstance(b_, dict) and "SampleTime" in b_ and n in back["blocks"] and \
-                "SampleTime" not in back["blocks"][n] and b_.get("type") not in ("Inport", "Outport"):
-            back["blocks"][n] = dict(back["blocks"][n], SampleTime=b_["SampleTime"])
+    root = S._Sys(saved_model, *saved_model.root, [])
+    dut_sid = root.byname[dut]
+    for port_index, (n, txt, ty, var, per, off) in enumerate(in_plan, 1):
+        sid = root.byname.get(n)
+        if sid is None or root.btype(sid) != "Inport" or root.port_no(sid) != port_index or \
+                root.src.get((dut_sid, port_index)) != (sid, 1):
+            raise ExportError("EXPORT_ROUNDTRIP_MISMATCH", "roundtrip.inputs." + n, "Root input binding differs.")
+        period = S._params(root.blocks[sid]).get("SampleTime")
+        if exact:
+            # Read the authored quotient directly. The general reader converts
+            # arithmetic to a binary64 decimal, which can shift the last sample.
+            period = root.blocks[sid].findtext("P[@Name='SampleTime']")
+        if period != txt:
+            raise ExportError("EXPORT_ROUNDTRIP_MISMATCH", "roundtrip.inputs." + n, "Root input clock differs.")
+        if exact and back["blocks"][n].get("SampleTime") != period:
+            raise ExportError("EXPORT_ROUNDTRIP_MISMATCH", "roundtrip.inputs." + n, "DUT input clock differs.")
+        import fxmultirate
+        loc = "design.blocks." + n
+        # A standalone caller can recover an omitted root clock from the solver,
+        # but has no access to an internal XML override for this DUT port.
+        back["blocks"][n].setdefault("SampleTime", info["solver"]["fixed_step"])
+        if (fxmultirate.canonical_sample_time(back["blocks"][n], loc) !=
+                fxmultirate.canonical_sample_time({"SampleTime": period}, loc)):
+            raise ExportError("UNSUPPORTED_EXPORT", loc + ".SampleTime",
+                              "Standalone DUT read-back differs from the authored root input clock.")
+    for port_index, n in enumerate(G.ordered_ports(design["blocks"], "Outport"), 1):
+        sid = root.byname.get(n)
+        if sid is None or root.btype(sid) != "Outport" or root.port_no(sid) != port_index or \
+                root.src.get((sid, 1)) != (dut_sid, port_index):
+            raise ExportError("EXPORT_ROUNDTRIP_MISMATCH", "roundtrip.outputs." + n, "Root output binding differs.")
+    # The standalone reader's DUT must carry a finite Constant clock. Restoring
+    # it from XML here would test a different graph from the one users receive.
+    for n, block in ob.items():
+        if block["type"] == "Constant" and "SampleTime" in block:
+            import fxmultirate
+            loc = "design.blocks." + n
+            written = fxmultirate.canonical_sample_time(block, loc)
+            observed = fxmultirate.canonical_sample_time(dict(SampleTime=bb[n].get("SampleTime", "inf")), loc)
+            if written != observed:
+                raise ExportError("UNSUPPORTED_EXPORT", loc + ".SampleTime",
+                                  "Standalone DUT read-back gives Constant clock %s for the requested %s" %
+                                  (observed, written))
     # re-simulate the design as read back
     fx = {"design": back, "hw": info.get("hw") or {}, "outputs": "outports"}
-    for k in ("inputs", "nsteps", "stop_time"):
-        if k in req:
-            fx[k] = req[k]
+    if "inputs" in req:
+        fx["inputs"] = req["inputs"]
+    saved_stop = Fraction(info["solver"]["stop_time"])
+    if "stop_time" in res["metrics"]:
+        fx["stop_time"] = str(saved_stop)
+    else:
+        count = res["metrics"]["nsteps"]
+        if count > 1:
+            port_period = in_plan[0][4] if in_plan else Fraction(info["solver"]["fixed_step"])
+            if saved_stop != Fraction(_period_text((count-1)*port_period)):
+                raise ExportError("EXPORT_ROUNDTRIP_MISMATCH", "roundtrip.StopTime", "Saved horizon differs.")
+        elif saved_stop != 0:
+            raise ExportError("EXPORT_ROUNDTRIP_MISMATCH", "roundtrip.StopTime", "Expected a zero horizon.")
+        fx["nsteps"] = count
     try:
         r2 = run_fxgraph(fx)
     except G.GraphError as e:
         raise ExportError("EXPORT_ROUNDTRIP_MISMATCH", "roundtrip.simulate", "the read-back design is refused "
                           "(%s: %s)" % (e.code, e.message[:200]))
+    if r2.get("sample_times") != res.get("sample_times"):
+        raise ExportError("EXPORT_ROUNDTRIP_MISMATCH", "roundtrip.sample_times", "Read-back block clocks differ.")
     if r2["compiled_types"] != res["compiled_types"]:
         k = next(k for k in sorted(set(r2["compiled_types"]) | set(res["compiled_types"]))
                  if r2["compiled_types"].get(k) != res["compiled_types"].get(k))
@@ -3602,6 +4172,8 @@ def roundtrip(data, design, hw, req, res, in_plan, dut, run_fxgraph, read_slx, l
     if r2.get("compiled_port_types") != res.get("compiled_port_types"):
         raise ExportError("EXPORT_ROUNDTRIP_MISMATCH", "roundtrip.port_types", "compiled types of further output "
                           "ports %s, read back %s" % (res.get("compiled_port_types"), r2.get("compiled_port_types")))
+    if set(r2["outputs"]) != set(res["outputs"]):
+        raise ExportError("EXPORT_ROUNDTRIP_MISMATCH", "roundtrip.outputs", "Read-back output names differ.")
     for n, o in res["outputs"].items():
         o2 = r2["outputs"].get(n)
         if o2 != o:

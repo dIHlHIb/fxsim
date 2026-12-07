@@ -8,7 +8,7 @@ Reference pages: [README.md](README.md) (ground rules, errors), [GRAPH.md](GRAPH
 
 ## Read and edit an SLX model
 
-From the package root, build the engine once with `sh engine/build.sh`. The first command below creates an eight-tap FIR model from the supplied design and inputs. It needs a new output directory at `runs/export/fir8_opt`. If that export already exists from this example, start with the second command.
+From the repository root, build the engine once with `sh engine/build.sh`. The first command below creates an eight-tap FIR model from the supplied design and inputs. It needs a new output directory at `runs/export/fir8_opt`. If that export already exists from this example, start with the second command.
 
 ```sh
 python3 -I engine/fxexport < skill/fxsim/examples/05_export_fir.json
@@ -29,11 +29,11 @@ For a model of your own, list its subsystems and pass the desired path as `scope
 ## Design from scratch
 
 1. Write the design JSON ([GRAPH.md](GRAPH.md)); take parameter names from [BLOCKS.md](BLOCKS.md) or
-   `{"catalogue": true}`. Write every parameter that matters explicitly: library defaults are sometimes surprising
+   `{"catalogue": true}`. Write every parameter that matters explicitly: library defaults may differ from what you expect
    (Relational Operator `<=`, Lookup Table `ExtrapMethod: Linear`, multirate blocks frame-based).
 2. If the design is floating point, write its types as `"double"` and give fixed-point Inport types; fxopt converts
    it ([OPTIMIZER.md](OPTIMIZER.md)).
-3. Simulate with `"diagnostics": true, "cost": true` and read `summary`: `blocks_with_assumed_defaults`,
+3. For a single-rate fixed-point design, simulate with `"diagnostics": true, "cost": true` and read `summary`: `blocks_with_assumed_defaults`,
    `diagnostics.first_event`, `hwbits`.
 4. Optimise, then overlay `solution.blocks` on your design (keep your lines) and simulate the result.
 5. Check it with fxcert at the user's tolerance (single-rate designs), then export it with fxexport and run the
@@ -59,7 +59,7 @@ For a model of your own, list its subsystems and pass the desired path as `scope
 | `overflow` / `error: "violated"` | a real counterexample, given in the result; never deliver this plan |
 | `error: "sampled"` | within tolerance on the judged sets only |
 | `error: "exhaustive"` | within tolerance for every input inside the range (every stored value was tried) |
-| `summary.max_error_over_tolerance` | the headroom: the worst ratio over the judged sets and the error search's last round (`max_error_over_tolerance_from`); `binding` is only the judged set with the largest ratio. Above 0.9, rerun with the tolerance x 0.9 or add sets |
+| `summary.max_error_over_tolerance` | the headroom: the worst ratio over the judged sets and the error search's last round (`max_error_over_tolerance_from`); A search violation is identified by `binding.source: "error_search"`. The original set is in `binding.judged_sets_binding`. Above 0.9, rerun with the tolerance x 0.9 or add sets |
 | zero diagnostics events in fxgraph | none on these inputs; not a proof |
 | `hw_estimate` | a model's prediction, not a synthesis result |
 
@@ -77,4 +77,4 @@ fxcert re-proves such chains from the design and gives the same exception (`summ
 - fxopt's `time_budget_s` covers the optimisation only; the error search comes on top. `time_limit_s` stops the request
   between stages (no new search round or re-optimisation that would end after it) but does not interrupt a running
   stage, so give it some slack; and `workers` (or `FXOPT_WORKERS`) on a shared machine.
-- Results are deterministic: a retry gives the same answer, so retry only after changing the request.
+- Check `deterministic` on a time-limited optimisation. Use a fresh output directory for another export.

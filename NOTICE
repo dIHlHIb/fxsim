@@ -1,2 +1,10 @@
 MATLAB and Simulink are trademarks of The MathWorks, Inc.
 fxsim is not affiliated with The MathWorks, Inc.
+
+The real fractional power routine in fxsim/_marray.py adapts e_exp.c and e_pow.c from
+fdlibm (https://netlib.org/fdlibm/e_pow.c).
+
+Copyright (C) 2004 by Sun Microsystems, Inc. All rights reserved.
+
+Permission to use, copy, modify, and distribute this software is freely
+granted, provided that this notice is preserved.

@@ -1,0 +1,77 @@
+{
+ "04_cert_fir": {
+  "code": null,
+  "exit": 0,
+  "observed_overflows": 0,
+  "sha256": "a095820161213c76dff246298287742860ce08a5d5d505bafefc5dc7b9a5c195",
+  "status": "ok",
+  "summary": {
+   "error": "sampled",
+   "max_error_over_tolerance": 0.81875,
+   "outports_not_judged": [],
+   "overflow": "bounded",
+   "overflow_witness": null,
+   "sets_outside_input_ranges": [],
+   "worst": {
+    "at_sample": 484,
+    "input_set": 0,
+    "outport": "y"
+   }
+  },
+  "where": null
+ },
+ "12b_cert_counterexample": {
+  "code": null,
+  "exit": 0,
+  "observed_overflows": 0,
+  "sha256": "a70738a100a4b7106223781ef14f753316becc02e4740151093d8a776ddf45fd",
+  "status": "ok",
+  "summary": {
+   "error": "violated",
+   "max_error_over_tolerance": 1.015,
+   "outports_not_judged": [],
+   "overflow": "bounded",
+   "overflow_witness": null,
+   "sets_outside_input_ranges": [],
+   "worst": {
+    "at_sample": 21,
+    "input_set": 0,
+    "outport": "y"
+   }
+  },
+  "where": null
+ },
+ "27_err_cert_multirate": {
+  "code": "UNSUPPORTED",
+  "exit": 1,
+  "observed_overflows": 0,
+  "sha256": "63406d06fb2c836a91d125ff7f7a817d53b28eda4291d7891b756cd9b8dd0530",
+  "status": "error",
+  "summary": {},
+  "where": "design"
+ },
+ "cert_solution_14_opt_limiter_lut": {
+  "code": null,
+  "exit": 0,
+  "observed_overflows": 1,
+  "sha256": "a988420fca911156fb5167db31ff82055a1531274d30a4fb0b37f2f04c51b67d",
+  "status": "ok",
+  "summary": {
+   "error": "violated",
+   "max_error_over_tolerance": 926.61,
+   "outports_not_judged": [],
+   "overflow": "violated",
+   "overflow_witness": {
+    "block": "G",
+    "step": 0
+   },
+   "sets_outside_input_ranges": [],
+   "worst": {
+    "at_sample": 0,
+    "input_set": 0,
+    "outport": "y"
+   }
+  },
+  "where": null
+ }
+}

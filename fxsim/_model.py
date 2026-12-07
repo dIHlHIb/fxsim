@@ -7,11 +7,15 @@ from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
 
-from ._backend import FxError, options, require, run
+from ._backend import FxError, gate, needs_step_count, operation, options, require, run
 from ._fixed import FiData, numerictype
 
 BASE = Path(__file__).parent
 CATALOG = json.loads((BASE / "catalog.json").read_text())
+NCO_SOURCE = "dsphdlsrcs2/NCO"
+_nco = CATALOG["dsphdlsigops2/NCO"]
+CATALOG[NCO_SOURCE] = {**_nco, "inputs": 1, "defaults": {**_nco["defaults"], "PhaseIncrementSource": "Property"},
+                       "slx_defaults": ["PhaseIncrementSource"], "write_defaults": [*_nco["write_defaults"], "PhaseIncrementSource"]}
 DEFAULTS = json.loads((BASE / "library_defaults.json").read_text())
 ID = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,59}")
 SETTINGS = {"SolverType": "Fixed-step", "Solver": "FixedStepDiscrete", "FixedStep": "auto", "StartTime": "0"}
@@ -60,14 +64,24 @@ def _parameters(m, n, source, values):
     kind = CATALOG[source]["kind"]
     result = {}
     for k, v in values.items():
+        if kind == "HDLNCO" and k == "RoundingMethod":
+            raise FxError("NATIVE_REJECTION", n + "." + k, "The NCO mask exposes RoundingMethod as read-only.",
+                          native_id="Simulink:Commands:SetParamReadOnly")
         require(k in CATALOG[source]["params"], n + "." + k, f"Unknown {kind} dialog parameter {k}.", "BAD_PARAM")
         require(isinstance(v, (str, numerictype)), n + "." + k, "Use the Simulink dialog value as text.", "BAD_PARAM")
         result[k] = str(v)
     if "Port" in result:
         require(kind in ROOTS and re.fullmatch(r"[1-9][0-9]*", result["Port"]), n + ".Port", "Expected positive port number.", "BAD_PARAM")
-        require(all(m.blocks[p]["Port"] != result["Port"] for p in m.ports(kind) if p != n),
-                n + ".Port", "Port already in use. Use distinct port numbers.", "BAD_PARAM")
     return result
+
+
+def place_port(model, name, kind, number):
+    ports = [n for n in model.ports(kind) if n != name]
+    if number <= len(ports) + 1:
+        ports.insert(number-1, name)
+        for i, other in enumerate(ports,1):
+            if other != name:
+                model.blocks[other]["Port"] = str(i)
 
 
 def add_block(source, dest, *args, **kwargs):
@@ -75,12 +89,14 @@ def add_block(source, dest, *args, **kwargs):
     require(n not in m.blocks, dest, "Block already exists.", "BLOCK_EXISTS")
     require(isinstance(source, str), dest, "Expected a library path.", "BAD_PARAM")
     source = source.replace("\n", " ")
-    require(source in CATALOG, source, "Library path outside this facade.", "UNKNOWN_BLOCK_TYPE")
+    require(source in CATALOG, source, "Library path not in the fxsim block catalog.", "UNKNOWN_BLOCK_TYPE")
     kind = CATALOG[source]["kind"]
     params = _parameters(m, n, source, options(args, kwargs, dest))
     if kind in ROOTS and "Port" not in params:
         used = {int(m.blocks[p]["Port"]) for p in m.ports(kind)}
         params["Port"] = str(next(i for i in range(1, len(used) + 2) if i not in used))
+    if kind in ROOTS and any(m.blocks[p]["Port"] == params["Port"] for p in m.ports(kind)):
+        place_port(m,n,kind,int(params["Port"]))
     m.blocks[n] = dict(type=kind, **params)
     m.sources[n] = source
     return dest
@@ -98,7 +114,10 @@ def set_param(path, *args, **kwargs):
         return
     m, n = _path(path)
     require(n in m.blocks, path, "Unknown block.", "NO_BLOCK")
-    m.blocks[n].update(_parameters(m, n, m.sources[n], params))
+    values = _parameters(m,n,m.sources[n],params)
+    if "Port" in values:
+        place_port(m,n,m.blocks[n]["type"],int(values["Port"]))
+    m.blocks[n].update(values)
 
 
 def get_param(path, name):
@@ -109,9 +128,9 @@ def get_param(path, name):
         require(n in m.blocks, path, "Unknown block.", "NO_BLOCK")
         if name == "Name":
             return n
-        values = dict(DEFAULTS.get(m.blocks[n]["type"], {}), **m.blocks[n])
+        values = {**CATALOG[m.sources[n]]["defaults"], **m.blocks[n]}
         require(name != "type", path, "Use the Simulink dialog name.", "BAD_PARAM")
-    require(name in values, path + "." + name, "No explicit value or recorded library readback.")
+    require(name in values, path + "." + name, "No explicit value or known library readback.")
     return values[name]
 
 
@@ -132,6 +151,9 @@ def add_line(name, source, dest, *args, **kwargs):
 
 def rational(text, where):
     try:
+        parts = str(text).split("/")
+        if len(parts) == 2:
+            return Fraction(parts[0]) / Fraction(parts[1])
         return Fraction(str(text))
     except (ValueError, ZeroDivisionError):
         raise FxError("BAD_PARAM", where, f"Expected a finite number or fraction, got {text!r}.")
@@ -141,6 +163,52 @@ def clock(text):
     words = str(text).strip().strip("[]").replace(",", " ").split()
     require(len(words) in (1, 2), "SampleTime", "Expected a period or [period offset].")
     return rational(words[0], "SampleTime"), rational(words[1], "SampleTime") if len(words) == 2 else Fraction(0)
+
+
+def routing_port_count(value, where):
+    """Mux and Demux accept one count or a vector of per-port widths."""
+    value = str(value).strip()
+    if value.startswith("[") and value.endswith("]"):
+        vector = value[1:-1].strip()
+        if re.fullmatch(r"-?[0-9]+(?:(?:\s*,\s*|\s+)-?[0-9]+)*", vector):
+            widths = [int(word) for word in re.split(r"[\s,]+", vector)]
+            if len(widths) > 1 and all(n == -1 or n > 0 for n in widths):
+                return len(widths)
+            if len(widths) == 1:
+                value = str(widths[0])
+    count = rational(value, where)
+    require(count.denominator == 1 and count > 0, where,
+            "Specify a positive port count or a vector of port widths.", "BAD_PARAM")
+    return int(count)
+
+
+def structural_ports(entry, overrides, name):
+    """Return port counts for blocks whose persisted layout needs an explicit count."""
+    kind = entry["kind"]
+    if kind not in ("Mux", "Demux", "Lookup1D", "Lookup2D", "LookupND", "FIRDecimation", "BusCreator", "BusSelector"):
+        return None
+    params = {**entry["defaults"], **overrides}
+    if kind == "Mux":
+        return routing_port_count(params["Inputs"], name + ".Inputs"), 1
+    if kind == "Demux":
+        return 1, routing_port_count(params["Outputs"], name + ".Outputs")
+    if kind == "BusCreator":
+        return routing_port_count(params["Inputs"], name + ".Inputs"), 1
+    if kind == "BusSelector":
+        outputs = str(params["OutputSignals"]).split(",")
+        require(all(s.strip() for s in outputs), name + ".OutputSignals", "Expected named bus elements.", "BAD_PARAM")
+        return 1, 1 if params.get("OutputAsBus") == "on" else len(outputs)
+    if kind == "FIRDecimation":
+        return entry["inputs"], entry["outputs"]
+    dims = rational(params["NumberOfTableDimensions"], name + ".NumberOfTableDimensions")
+    require(dims.denominator == 1 and 1 <= dims <= 30, name + ".NumberOfTableDimensions",
+            "Expected a literal dimension from 1 through 30.", "BAD_PARAM")
+    dims = int(dims)
+    data = 1 if params["UseOneInputPortForAllInputData"] == "on" else dims
+    table = params["TableSource"] == "Input port"
+    breaks = sum(params.get(f"BreakpointsForDimension{i}Source") == "Input port"
+                 for i in range(1, dims + 1))
+    return data + table + breaks, 1
 
 
 def _input_type(data):
@@ -162,6 +230,22 @@ def request(name, inputs, nsteps=None, stop_time=None):
         require(isinstance(k, str) and isinstance(item, dict), "inputs", "Expected named signal records.", "BAD_INPUT")
     blocks = deepcopy(m.blocks)
     for n, b in blocks.items():
+        entry = CATALOG[m.sources[n]]
+        defaults = entry["defaults"]
+        if b["type"] == "HDLRAM":
+            # Masked library blocks identify the memory architecture by their path.
+            b["RAMType"] = entry["ram_type"]
+            b["AddressBits"] = b.pop("ram_size", defaults["ram_size"])
+            if "dout_type" in defaults:
+                b["WriteOutputValue"] = b.pop("dout_type", defaults["dout_type"])
+        # The execution graph expects the library's omission for a default-valued
+        # dialog (including display-only mask properties). The editable model
+        # retains every explicit setting for native serialization and readback.
+        for key in tuple(b):
+            if key not in ("type", "Port", "OutDataTypeStr", "SampleTime") and b[key] == defaults.get(key):
+                del b[key]
+        for key in entry["write_defaults"]:
+            b.setdefault(key, defaults[key])
         if b["type"] == "Lookup1D":
             b.setdefault("InputSameDT", "on")
         if b["type"] != "Inport":
@@ -197,21 +281,40 @@ def input_clock(req):
     return period
 
 
-def run_model(tool, req):
+def cannot_simulate(error):
+    if error.code.startswith("UNSUPPORTED"):
+        return True
+    # Native dialog expressions can reference a model or base workspace. A
+    # simulator limited to rational literals cannot bind those expressions.
+    return (error.code == "BAD_PARAM" and error.where.startswith("design.blocks.") and
+            "rational sample-time value required" in error.message)
+
+
+def run_model(tool, req, *, memory=False):
     # fxgraph and fxexport run different schedulers for single- and multirate graphs.
+    probe = "stop_time" in req and tool in ("fxgraph", "fxexport")
     try:
-        result = run(tool, req)
+        result = run(tool, req, memory=memory, probe_horizon=probe)
     except FxError as e:
-        if (e.code, e.where) != ("BAD_PARAM", "stop_time") or "only for multirate" not in e.message:
+        if not probe or not needs_step_count(e.detail):
             raise
         short = dict(req)
         stop = rational(short.pop("stop_time"), "StopTime")
         require(stop >= 0, "StopTime", "Expected a nonnegative horizon.", "BAD_PARAM")
-        steps = stop / input_clock(req)
-        require(steps.denominator == 1, "StopTime", "An explicit single-rate stop time must fall on the input clock.")
+        clock = input_clock(req)
+        steps = stop / clock
+        if steps.denominator != 1:
+            raise FxError("UNSUPPORTED", "StopTime", f"StopTime {stop} divided by input period {clock} "
+                                                    f"is {steps}, which is not an integer number of steps.")
         short["nsteps"] = int(steps) + 1
-        return run(tool, short)
+        return run(tool, short, memory=memory)
     if "stop_time" in req and tool == "fxgraph" and "stop_time" not in result["metrics"]:
+        metrics = result["metrics"]
+        # The single-rate floating evaluator applies stop_time and returns its sample count.
+        if metrics.get("engine") == "python-float":
+            ticks = rational(req["stop_time"], "StopTime") / input_clock(req)
+            if ticks.denominator == 1 and ticks >= 0 and metrics.get("nsteps") == ticks + 1:
+                return result
         raise FxError("UNSUPPORTED", "StopTime", "Backend did not confirm the requested time horizon.")
     return result
 
@@ -266,7 +369,10 @@ class SimulationOutput:
         return self.yout
 
 
+@operation
 def sim(name, inputs=None, *, nsteps=None, stop_time=None, diagnostics=False):
     req = request(name, {} if inputs is None else inputs, nsteps, stop_time)
     req["diagnostics"] = diagnostics
-    return SimulationOutput(run_model("fxgraph", req), req, model(name).ports("Outport"))
+    out = SimulationOutput(run_model("fxgraph", req), req, model(name).ports("Outport"))
+    gate()
+    return out

@@ -1,0 +1,4120 @@
+{
+ "group1_inh_int8": {
+  "request": {
+   "design": {
+    "blocks": {
+     "x1": {
+      "type": "Inport"
+     },
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "1",
+      "InputsSelectThisObjectFromTable": "Element",
+      "Table": "[1.25 -3.5 7.0625 2 0.5]",
+      "TableDataTypeStr": "Inherit: Inherit from 'Table data'",
+      "DiagnosticForOutOfRangeInput": "Error"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "src": "x1",
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "B",
+      "dst": "y"
+     }
+    ]
+   },
+   "inputs": {
+    "x1": {
+     "s": 1,
+     "wl": 8,
+     "fl": 0,
+     "ints": [
+      0,
+      4,
+      3,
+      0,
+      2,
+      4,
+      1,
+      3,
+      0,
+      2,
+      4,
+      1,
+      3,
+      0,
+      2,
+      4,
+      1,
+      3,
+      0,
+      2,
+      4,
+      1,
+      3,
+      0,
+      2,
+      4,
+      1,
+      3,
+      0,
+      2,
+      4,
+      1
+     ]
+    }
+   }
+  },
+  "want": "float_refused",
+  "warning": false,
+  "expected": [
+   [
+    1.25,
+    0.5,
+    2,
+    1.25,
+    7.0625,
+    0.5,
+    -3.5,
+    2,
+    1.25,
+    7.0625,
+    0.5,
+    -3.5,
+    2,
+    1.25,
+    7.0625,
+    0.5,
+    -3.5,
+    2,
+    1.25,
+    7.0625,
+    0.5,
+    -3.5,
+    2,
+    1.25,
+    7.0625,
+    0.5,
+    -3.5,
+    2,
+    1.25,
+    7.0625,
+    0.5,
+    -3.5
+   ]
+  ]
+ },
+ "group1_inh_uint8": {
+  "request": {
+   "design": {
+    "blocks": {
+     "x1": {
+      "type": "Inport"
+     },
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "1",
+      "InputsSelectThisObjectFromTable": "Element",
+      "Table": "[1.25 -3.5 7.0625 2 0.5]",
+      "TableDataTypeStr": "Inherit: Inherit from 'Table data'",
+      "DiagnosticForOutOfRangeInput": "Error"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "src": "x1",
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "B",
+      "dst": "y"
+     }
+    ]
+   },
+   "inputs": {
+    "x1": {
+     "s": 0,
+     "wl": 8,
+     "fl": 0,
+     "ints": [
+      0,
+      4,
+      3,
+      0,
+      2,
+      4,
+      1,
+      3,
+      0,
+      2,
+      4,
+      1,
+      3,
+      0,
+      2,
+      4,
+      1,
+      3,
+      0,
+      2,
+      4,
+      1,
+      3,
+      0,
+      2,
+      4,
+      1,
+      3,
+      0,
+      2,
+      4,
+      1
+     ]
+    }
+   }
+  },
+  "want": "float_refused",
+  "warning": false,
+  "expected": [
+   [
+    1.25,
+    0.5,
+    2,
+    1.25,
+    7.0625,
+    0.5,
+    -3.5,
+    2,
+    1.25,
+    7.0625,
+    0.5,
+    -3.5,
+    2,
+    1.25,
+    7.0625,
+    0.5,
+    -3.5,
+    2,
+    1.25,
+    7.0625,
+    0.5,
+    -3.5,
+    2,
+    1.25,
+    7.0625,
+    0.5,
+    -3.5,
+    2,
+    1.25,
+    7.0625,
+    0.5,
+    -3.5
+   ]
+  ]
+ },
+ "group1_s16e4_int8": {
+  "request": {
+   "design": {
+    "blocks": {
+     "x1": {
+      "type": "Inport"
+     },
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "1",
+      "InputsSelectThisObjectFromTable": "Element",
+      "Table": "[1.25 -3.5 7.0625 2 0.5]",
+      "TableDataTypeStr": "fixdt(1,16,4)",
+      "DiagnosticForOutOfRangeInput": "Error"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "src": "x1",
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "B",
+      "dst": "y"
+     }
+    ]
+   },
+   "inputs": {
+    "x1": {
+     "s": 1,
+     "wl": 8,
+     "fl": 0,
+     "ints": [
+      0,
+      4,
+      3,
+      0,
+      2,
+      4,
+      1,
+      3,
+      0,
+      2,
+      4,
+      1,
+      3,
+      0,
+      2,
+      4,
+      1,
+      3,
+      0,
+      2,
+      4,
+      1,
+      3,
+      0,
+      2,
+      4,
+      1,
+      3,
+      0,
+      2,
+      4,
+      1
+     ]
+    }
+   }
+  },
+  "want": "ok",
+  "warning": false,
+  "expected": [
+   [
+    20,
+    8,
+    32,
+    20,
+    113,
+    8,
+    -56,
+    32,
+    20,
+    113,
+    8,
+    -56,
+    32,
+    20,
+    113,
+    8,
+    -56,
+    32,
+    20,
+    113,
+    8,
+    -56,
+    32,
+    20,
+    113,
+    8,
+    -56,
+    32,
+    20,
+    113,
+    8,
+    -56
+   ]
+  ]
+ },
+ "group1_s16e4_uint8": {
+  "request": {
+   "design": {
+    "blocks": {
+     "x1": {
+      "type": "Inport"
+     },
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "1",
+      "InputsSelectThisObjectFromTable": "Element",
+      "Table": "[1.25 -3.5 7.0625 2 0.5]",
+      "TableDataTypeStr": "fixdt(1,16,4)",
+      "DiagnosticForOutOfRangeInput": "Error"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "src": "x1",
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "B",
+      "dst": "y"
+     }
+    ]
+   },
+   "inputs": {
+    "x1": {
+     "s": 0,
+     "wl": 8,
+     "fl": 0,
+     "ints": [
+      0,
+      4,
+      3,
+      0,
+      2,
+      4,
+      1,
+      3,
+      0,
+      2,
+      4,
+      1,
+      3,
+      0,
+      2,
+      4,
+      1,
+      3,
+      0,
+      2,
+      4,
+      1,
+      3,
+      0,
+      2,
+      4,
+      1,
+      3,
+      0,
+      2,
+      4,
+      1
+     ]
+    }
+   }
+  },
+  "want": "ok",
+  "warning": false,
+  "expected": [
+   [
+    20,
+    8,
+    32,
+    20,
+    113,
+    8,
+    -56,
+    32,
+    20,
+    113,
+    8,
+    -56,
+    32,
+    20,
+    113,
+    8,
+    -56,
+    32,
+    20,
+    113,
+    8,
+    -56,
+    32,
+    20,
+    113,
+    8,
+    -56,
+    32,
+    20,
+    113,
+    8,
+    -56
+   ]
+  ]
+ },
+ "group2_frac_inh_i16": {
+  "request": {
+   "design": {
+    "blocks": {
+     "x1": {
+      "type": "Inport"
+     },
+     "x2": {
+      "type": "Inport"
+     },
+     "x3": {
+      "type": "Inport"
+     },
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "3",
+      "InputsSelectThisObjectFromTable": "Element",
+      "Table": "reshape([0.5 1.25 -2 3.75 6 -0.25 2.5 -7.5],2,2,2)",
+      "TableDataTypeStr": "Inherit: Inherit from 'Table data'"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "src": "x1",
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "x2",
+      "dst": "B",
+      "dport": 2
+     },
+     {
+      "src": "x3",
+      "dst": "B",
+      "dport": 3
+     },
+     {
+      "src": "B",
+      "dst": "y"
+     }
+    ]
+   },
+   "inputs": {
+    "x1": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      0,
+      1,
+      2,
+      32767,
+      -1,
+      -32768,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0
+     ]
+    },
+    "x2": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      0,
+      1,
+      2,
+      32767,
+      -1,
+      -32768,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0
+     ]
+    },
+    "x3": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      0,
+      1,
+      2,
+      32767,
+      -1,
+      -32768,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0
+     ]
+    }
+   }
+  },
+  "want": "float_refused",
+  "warning": true,
+  "expected": [
+   [
+    0.5,
+    -7.5,
+    -7.5,
+    -7.5,
+    0.5,
+    0.5,
+    -7.5,
+    0.5,
+    -7.5,
+    0.5,
+    -7.5,
+    0.5,
+    -7.5,
+    0.5,
+    -7.5,
+    0.5,
+    -7.5,
+    0.5,
+    -7.5,
+    0.5,
+    -7.5,
+    0.5,
+    -7.5,
+    0.5,
+    -7.5,
+    0.5,
+    -7.5,
+    0.5,
+    -7.5,
+    0.5,
+    -7.5,
+    0.5
+   ]
+  ]
+ },
+ "group2_frac_s16e4_u8": {
+  "request": {
+   "design": {
+    "blocks": {
+     "x1": {
+      "type": "Inport"
+     },
+     "x2": {
+      "type": "Inport"
+     },
+     "x3": {
+      "type": "Inport"
+     },
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "3",
+      "InputsSelectThisObjectFromTable": "Element",
+      "Table": "reshape([0.5 1.25 -2 3.75 6 -0.25 2.5 -7.5],2,2,2)",
+      "TableDataTypeStr": "fixdt(1,16,4)"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "src": "x1",
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "x2",
+      "dst": "B",
+      "dport": 2
+     },
+     {
+      "src": "x3",
+      "dst": "B",
+      "dport": 3
+     },
+     {
+      "src": "B",
+      "dst": "y"
+     }
+    ]
+   },
+   "inputs": {
+    "x1": {
+     "s": 0,
+     "wl": 8,
+     "fl": 0,
+     "ints": [
+      0,
+      1,
+      2,
+      255,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0
+     ]
+    },
+    "x2": {
+     "s": 0,
+     "wl": 8,
+     "fl": 0,
+     "ints": [
+      0,
+      1,
+      2,
+      255,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0
+     ]
+    },
+    "x3": {
+     "s": 0,
+     "wl": 8,
+     "fl": 0,
+     "ints": [
+      0,
+      1,
+      2,
+      255,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0
+     ]
+    }
+   }
+  },
+  "want": "ok",
+  "warning": true,
+  "expected": [
+   [
+    8,
+    -120,
+    -120,
+    -120,
+    -120,
+    8,
+    -120,
+    8,
+    -120,
+    8,
+    -120,
+    8,
+    -120,
+    8,
+    -120,
+    8,
+    -120,
+    8,
+    -120,
+    8,
+    -120,
+    8,
+    -120,
+    8,
+    -120,
+    8,
+    -120,
+    8,
+    -120,
+    8,
+    -120,
+    8
+   ]
+  ]
+ },
+ "group2_int_inh_u8": {
+  "request": {
+   "design": {
+    "blocks": {
+     "x1": {
+      "type": "Inport"
+     },
+     "x2": {
+      "type": "Inport"
+     },
+     "x3": {
+      "type": "Inport"
+     },
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "3",
+      "InputsSelectThisObjectFromTable": "Element",
+      "Table": "reshape(1:24,2,3,4)",
+      "TableDataTypeStr": "Inherit: Inherit from 'Table data'"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "src": "x1",
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "x2",
+      "dst": "B",
+      "dport": 2
+     },
+     {
+      "src": "x3",
+      "dst": "B",
+      "dport": 3
+     },
+     {
+      "src": "B",
+      "dst": "y"
+     }
+    ]
+   },
+   "inputs": {
+    "x1": {
+     "s": 0,
+     "wl": 8,
+     "fl": 0,
+     "ints": [
+      0,
+      1,
+      2,
+      255,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0
+     ]
+    },
+    "x2": {
+     "s": 0,
+     "wl": 8,
+     "fl": 0,
+     "ints": [
+      0,
+      2,
+      3,
+      255,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0
+     ]
+    },
+    "x3": {
+     "s": 0,
+     "wl": 8,
+     "fl": 0,
+     "ints": [
+      0,
+      3,
+      4,
+      255,
+      3,
+      2,
+      1,
+      0,
+      3,
+      2,
+      1,
+      0,
+      3,
+      2,
+      1,
+      0,
+      3,
+      2,
+      1,
+      0,
+      3,
+      2,
+      1,
+      0,
+      3,
+      2,
+      1,
+      0,
+      3,
+      2,
+      1,
+      0
+     ]
+    }
+   }
+  },
+  "want": "float_refused",
+  "warning": true,
+  "expected": [
+   [
+    1,
+    24,
+    24,
+    24,
+    20,
+    15,
+    12,
+    1,
+    22,
+    17,
+    8,
+    3,
+    24,
+    13,
+    10,
+    5,
+    20,
+    15,
+    12,
+    1,
+    22,
+    17,
+    8,
+    3,
+    24,
+    13,
+    10,
+    5,
+    20,
+    15,
+    12,
+    1
+   ]
+  ]
+ },
+ "group2_int_u8t_i16": {
+  "request": {
+   "design": {
+    "blocks": {
+     "x1": {
+      "type": "Inport"
+     },
+     "x2": {
+      "type": "Inport"
+     },
+     "x3": {
+      "type": "Inport"
+     },
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "3",
+      "InputsSelectThisObjectFromTable": "Element",
+      "Table": "reshape(1:24,2,3,4)",
+      "TableDataTypeStr": "fixdt(0,8,0)"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "src": "x1",
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "x2",
+      "dst": "B",
+      "dport": 2
+     },
+     {
+      "src": "x3",
+      "dst": "B",
+      "dport": 3
+     },
+     {
+      "src": "B",
+      "dst": "y"
+     }
+    ]
+   },
+   "inputs": {
+    "x1": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      0,
+      1,
+      2,
+      32767,
+      -1,
+      -32768,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0
+     ]
+    },
+    "x2": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      0,
+      2,
+      3,
+      32767,
+      -1,
+      -32768,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1
+     ]
+    },
+    "x3": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      0,
+      3,
+      4,
+      32767,
+      -1,
+      -32768,
+      3,
+      2,
+      1,
+      0,
+      3,
+      2,
+      1,
+      0,
+      3,
+      2,
+      1,
+      0,
+      3,
+      2,
+      1,
+      0,
+      3,
+      2,
+      1,
+      0,
+      3,
+      2,
+      1,
+      0,
+      3,
+      2
+     ]
+    }
+   }
+  },
+  "want": "ok",
+  "warning": true,
+  "expected": [
+   [
+    1,
+    24,
+    24,
+    24,
+    1,
+    1,
+    20,
+    15,
+    12,
+    1,
+    22,
+    17,
+    8,
+    3,
+    24,
+    13,
+    10,
+    5,
+    20,
+    15,
+    12,
+    1,
+    22,
+    17,
+    8,
+    3,
+    24,
+    13,
+    10,
+    5,
+    20,
+    15
+   ]
+  ]
+ },
+ "group3_inh_i8_warn": {
+  "request": {
+   "design": {
+    "blocks": {
+     "x1": {
+      "type": "Inport"
+     },
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "2",
+      "InputsSelectThisObjectFromTable": "Column",
+      "Table": "[4 5 6;16 19 20;10 18 23]",
+      "TableDataTypeStr": "Inherit: Inherit from 'Table data'",
+      "DiagnosticForOutOfRangeInput": "Warning"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "src": "x1",
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "B",
+      "dst": "y"
+     }
+    ]
+   },
+   "inputs": {
+    "x1": {
+     "s": 1,
+     "wl": 8,
+     "fl": 0,
+     "ints": [
+      0,
+      2,
+      3,
+      127,
+      -1,
+      -128,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1
+     ]
+    }
+   }
+  },
+  "want": "float_refused",
+  "warning": true,
+  "expected": [
+   [
+    4,
+    6,
+    6,
+    6,
+    4,
+    4,
+    4,
+    5,
+    6,
+    4,
+    5,
+    6,
+    4,
+    5,
+    6,
+    4,
+    5,
+    6,
+    4,
+    5,
+    6,
+    4,
+    5,
+    6,
+    4,
+    5,
+    6,
+    4,
+    5,
+    6,
+    4,
+    5
+   ],
+   [
+    16,
+    20,
+    20,
+    20,
+    16,
+    16,
+    16,
+    19,
+    20,
+    16,
+    19,
+    20,
+    16,
+    19,
+    20,
+    16,
+    19,
+    20,
+    16,
+    19,
+    20,
+    16,
+    19,
+    20,
+    16,
+    19,
+    20,
+    16,
+    19,
+    20,
+    16,
+    19
+   ],
+   [
+    10,
+    23,
+    23,
+    23,
+    10,
+    10,
+    10,
+    18,
+    23,
+    10,
+    18,
+    23,
+    10,
+    18,
+    23,
+    10,
+    18,
+    23,
+    10,
+    18,
+    23,
+    10,
+    18,
+    23,
+    10,
+    18,
+    23,
+    10,
+    18,
+    23,
+    10,
+    18
+   ]
+  ]
+ },
+ "group3_inh_u8_warn": {
+  "request": {
+   "design": {
+    "blocks": {
+     "x1": {
+      "type": "Inport"
+     },
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "2",
+      "InputsSelectThisObjectFromTable": "Column",
+      "Table": "[4 5 6;16 19 20;10 18 23]",
+      "TableDataTypeStr": "Inherit: Inherit from 'Table data'",
+      "DiagnosticForOutOfRangeInput": "Warning"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "src": "x1",
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "B",
+      "dst": "y"
+     }
+    ]
+   },
+   "inputs": {
+    "x1": {
+     "s": 0,
+     "wl": 8,
+     "fl": 0,
+     "ints": [
+      0,
+      2,
+      3,
+      255,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0
+     ]
+    }
+   }
+  },
+  "want": "float_refused",
+  "warning": true,
+  "expected": [
+   [
+    4,
+    6,
+    6,
+    6,
+    4,
+    5,
+    6,
+    4,
+    5,
+    6,
+    4,
+    5,
+    6,
+    4,
+    5,
+    6,
+    4,
+    5,
+    6,
+    4,
+    5,
+    6,
+    4,
+    5,
+    6,
+    4,
+    5,
+    6,
+    4,
+    5,
+    6,
+    4
+   ],
+   [
+    16,
+    20,
+    20,
+    20,
+    16,
+    19,
+    20,
+    16,
+    19,
+    20,
+    16,
+    19,
+    20,
+    16,
+    19,
+    20,
+    16,
+    19,
+    20,
+    16,
+    19,
+    20,
+    16,
+    19,
+    20,
+    16,
+    19,
+    20,
+    16,
+    19,
+    20,
+    16
+   ],
+   [
+    10,
+    23,
+    23,
+    23,
+    10,
+    18,
+    23,
+    10,
+    18,
+    23,
+    10,
+    18,
+    23,
+    10,
+    18,
+    23,
+    10,
+    18,
+    23,
+    10,
+    18,
+    23,
+    10,
+    18,
+    23,
+    10,
+    18,
+    23,
+    10,
+    18,
+    23,
+    10
+   ]
+  ]
+ },
+ "group3_u8t_i8_none": {
+  "request": {
+   "design": {
+    "blocks": {
+     "x1": {
+      "type": "Inport"
+     },
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "2",
+      "InputsSelectThisObjectFromTable": "Column",
+      "Table": "[4 5 6;16 19 20;10 18 23]",
+      "TableDataTypeStr": "fixdt(0,8,0)",
+      "DiagnosticForOutOfRangeInput": "None"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "src": "x1",
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "B",
+      "dst": "y"
+     }
+    ]
+   },
+   "inputs": {
+    "x1": {
+     "s": 1,
+     "wl": 8,
+     "fl": 0,
+     "ints": [
+      0,
+      2,
+      3,
+      127,
+      -1,
+      -128,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1
+     ]
+    }
+   }
+  },
+  "want": "ok",
+  "warning": false,
+  "expected": [
+   [
+    4,
+    6,
+    6,
+    6,
+    4,
+    4,
+    4,
+    5,
+    6,
+    4,
+    5,
+    6,
+    4,
+    5,
+    6,
+    4,
+    5,
+    6,
+    4,
+    5,
+    6,
+    4,
+    5,
+    6,
+    4,
+    5,
+    6,
+    4,
+    5,
+    6,
+    4,
+    5
+   ],
+   [
+    16,
+    20,
+    20,
+    20,
+    16,
+    16,
+    16,
+    19,
+    20,
+    16,
+    19,
+    20,
+    16,
+    19,
+    20,
+    16,
+    19,
+    20,
+    16,
+    19,
+    20,
+    16,
+    19,
+    20,
+    16,
+    19,
+    20,
+    16,
+    19,
+    20,
+    16,
+    19
+   ],
+   [
+    10,
+    23,
+    23,
+    23,
+    10,
+    10,
+    10,
+    18,
+    23,
+    10,
+    18,
+    23,
+    10,
+    18,
+    23,
+    10,
+    18,
+    23,
+    10,
+    18,
+    23,
+    10,
+    18,
+    23,
+    10,
+    18,
+    23,
+    10,
+    18,
+    23,
+    10,
+    18
+   ]
+  ]
+ },
+ "group3_u8t_u8_none": {
+  "request": {
+   "design": {
+    "blocks": {
+     "x1": {
+      "type": "Inport"
+     },
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "2",
+      "InputsSelectThisObjectFromTable": "Column",
+      "Table": "[4 5 6;16 19 20;10 18 23]",
+      "TableDataTypeStr": "fixdt(0,8,0)",
+      "DiagnosticForOutOfRangeInput": "None"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "src": "x1",
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "B",
+      "dst": "y"
+     }
+    ]
+   },
+   "inputs": {
+    "x1": {
+     "s": 0,
+     "wl": 8,
+     "fl": 0,
+     "ints": [
+      0,
+      2,
+      3,
+      255,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0,
+      1,
+      2,
+      0
+     ]
+    }
+   }
+  },
+  "want": "ok",
+  "warning": false,
+  "expected": [
+   [
+    4,
+    6,
+    6,
+    6,
+    4,
+    5,
+    6,
+    4,
+    5,
+    6,
+    4,
+    5,
+    6,
+    4,
+    5,
+    6,
+    4,
+    5,
+    6,
+    4,
+    5,
+    6,
+    4,
+    5,
+    6,
+    4,
+    5,
+    6,
+    4,
+    5,
+    6,
+    4
+   ],
+   [
+    16,
+    20,
+    20,
+    20,
+    16,
+    19,
+    20,
+    16,
+    19,
+    20,
+    16,
+    19,
+    20,
+    16,
+    19,
+    20,
+    16,
+    19,
+    20,
+    16,
+    19,
+    20,
+    16,
+    19,
+    20,
+    16,
+    19,
+    20,
+    16,
+    19,
+    20,
+    16
+   ],
+   [
+    10,
+    23,
+    23,
+    23,
+    10,
+    18,
+    23,
+    10,
+    18,
+    23,
+    10,
+    18,
+    23,
+    10,
+    18,
+    23,
+    10,
+    18,
+    23,
+    10,
+    18,
+    23,
+    10,
+    18,
+    23,
+    10,
+    18,
+    23,
+    10,
+    18,
+    23,
+    10
+   ]
+  ]
+ },
+ "group4_inh": {
+  "request": {
+   "design": {
+    "blocks": {
+     "x1": {
+      "type": "Inport"
+     },
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "1",
+      "InputsSelectThisObjectFromTable": "Element",
+      "Table": "[7 9]",
+      "TableDataTypeStr": "Inherit: Inherit from 'Table data'"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "src": "x1",
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "B",
+      "dst": "y"
+     }
+    ]
+   },
+   "inputs": {
+    "x1": {
+     "type": "boolean",
+     "ints": [
+      1,
+      0,
+      0,
+      1,
+      0,
+      0,
+      1,
+      0,
+      0,
+      1,
+      0,
+      0,
+      1,
+      0,
+      0,
+      1,
+      0,
+      0,
+      1,
+      0,
+      0,
+      1,
+      0,
+      0,
+      1,
+      0,
+      0,
+      1,
+      0,
+      0,
+      1,
+      0
+     ]
+    }
+   }
+  },
+  "want": "float_refused",
+  "warning": false,
+  "expected": [
+   [
+    9,
+    7,
+    7,
+    9,
+    7,
+    7,
+    9,
+    7,
+    7,
+    9,
+    7,
+    7,
+    9,
+    7,
+    7,
+    9,
+    7,
+    7,
+    9,
+    7,
+    7,
+    9,
+    7,
+    7,
+    9,
+    7,
+    7,
+    9,
+    7,
+    7,
+    9,
+    7
+   ]
+  ]
+ },
+ "group4_u8t": {
+  "request": {
+   "design": {
+    "blocks": {
+     "x1": {
+      "type": "Inport"
+     },
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "1",
+      "InputsSelectThisObjectFromTable": "Element",
+      "Table": "[7 9]",
+      "TableDataTypeStr": "fixdt(0,8,0)"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "src": "x1",
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "B",
+      "dst": "y"
+     }
+    ]
+   },
+   "inputs": {
+    "x1": {
+     "type": "boolean",
+     "ints": [
+      1,
+      0,
+      0,
+      1,
+      0,
+      0,
+      1,
+      0,
+      0,
+      1,
+      0,
+      0,
+      1,
+      0,
+      0,
+      1,
+      0,
+      0,
+      1,
+      0,
+      0,
+      1,
+      0,
+      0,
+      1,
+      0,
+      0,
+      1,
+      0,
+      0,
+      1,
+      0
+     ]
+    }
+   }
+  },
+  "want": "ok",
+  "warning": false,
+  "expected": [
+   [
+    9,
+    7,
+    7,
+    9,
+    7,
+    7,
+    9,
+    7,
+    7,
+    9,
+    7,
+    7,
+    9,
+    7,
+    7,
+    9,
+    7,
+    7,
+    9,
+    7,
+    7,
+    9,
+    7,
+    7,
+    9,
+    7,
+    7,
+    9,
+    7,
+    7,
+    9,
+    7
+   ]
+  ]
+ },
+ "three": {
+  "request": {
+   "design": {
+    "blocks": {
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "3",
+      "Table": "reshape(1:8,2,2,2)",
+      "TableDataTypeStr": "fixdt(1,16,8)",
+      "DiagnosticForOutOfRangeInput": "Warning"
+     },
+     "y": {
+      "type": "Outport"
+     },
+     "u1": {
+      "type": "Inport"
+     },
+     "u2": {
+      "type": "Inport"
+     },
+     "u3": {
+      "type": "Inport"
+     }
+    },
+    "lines": [
+     {
+      "src": "B",
+      "dst": "y"
+     },
+     {
+      "src": "u1",
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "u2",
+      "dst": "B",
+      "dport": 2
+     },
+     {
+      "src": "u3",
+      "dst": "B",
+      "dport": 3
+     }
+    ]
+   },
+   "inputs": {
+    "u1": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      1
+     ]
+    },
+    "u2": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      0
+     ]
+    },
+    "u3": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      1
+     ]
+    }
+   },
+   "nsteps": 1
+  },
+  "want": "ok",
+  "warning": false,
+  "expected": [
+   [
+    1536
+   ]
+  ]
+ },
+ "column": {
+  "request": {
+   "design": {
+    "blocks": {
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "2",
+      "Table": "[1 2;3 4]",
+      "TableDataTypeStr": "fixdt(1,16,8)",
+      "DiagnosticForOutOfRangeInput": "Warning",
+      "InputsSelectThisObjectFromTable": "Column"
+     },
+     "y": {
+      "type": "Outport"
+     },
+     "u1": {
+      "type": "Inport"
+     }
+    },
+    "lines": [
+     {
+      "src": "B",
+      "dst": "y"
+     },
+     {
+      "src": "u1",
+      "dst": "B",
+      "dport": 1
+     }
+    ]
+   },
+   "inputs": {
+    "u1": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      2
+     ]
+    }
+   },
+   "nsteps": 1
+  },
+  "want": "ok",
+  "warning": true,
+  "expected": [
+   [
+    512
+   ],
+   [
+    1024
+   ]
+  ]
+ },
+ "computed": {
+  "request": {
+   "design": {
+    "blocks": {
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "2",
+      "Table": "[1 2;3 4]",
+      "TableDataTypeStr": "fixdt(1,16,8)",
+      "DiagnosticForOutOfRangeInput": "Warning"
+     },
+     "y": {
+      "type": "Outport"
+     },
+     "u1": {
+      "type": "Inport"
+     },
+     "u2": {
+      "type": "Inport"
+     },
+     "g": {
+      "type": "Gain",
+      "Gain": "1",
+      "OutDataTypeStr": "int16"
+     }
+    },
+    "lines": [
+     {
+      "src": "B",
+      "dst": "y"
+     },
+     {
+      "src": "u1",
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "g",
+      "dst": "B",
+      "dport": 2
+     },
+     {
+      "src": "u2",
+      "dst": "g"
+     }
+    ]
+   },
+   "inputs": {
+    "u1": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      0
+     ]
+    },
+    "u2": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      2
+     ]
+    }
+   },
+   "nsteps": 1
+  },
+  "want": "index_refused",
+  "warning": false
+ },
+ "computed_none": {
+  "request": {
+   "design": {
+    "blocks": {
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "2",
+      "Table": "[1 2;3 4]",
+      "TableDataTypeStr": "fixdt(1,16,8)",
+      "DiagnosticForOutOfRangeInput": "None"
+     },
+     "y": {
+      "type": "Outport"
+     },
+     "u1": {
+      "type": "Inport"
+     },
+     "u2": {
+      "type": "Inport"
+     },
+     "g": {
+      "type": "Gain",
+      "Gain": "1",
+      "OutDataTypeStr": "int16"
+     }
+    },
+    "lines": [
+     {
+      "src": "B",
+      "dst": "y"
+     },
+     {
+      "src": "u1",
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "g",
+      "dst": "B",
+      "dport": 2
+     },
+     {
+      "src": "u2",
+      "dst": "g"
+     }
+    ]
+   },
+   "inputs": {
+    "u1": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      0
+     ]
+    },
+    "u2": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      2
+     ]
+    }
+   },
+   "nsteps": 1
+  },
+  "want": "ok",
+  "warning": false,
+  "expected": [
+   [
+    512
+   ]
+  ]
+ },
+ "two_in": {
+  "request": {
+   "design": {
+    "blocks": {
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "2",
+      "Table": "[1 2 3;4 5 6]",
+      "TableDataTypeStr": "fixdt(1,16,8)",
+      "DiagnosticForOutOfRangeInput": "Warning"
+     },
+     "y": {
+      "type": "Outport"
+     },
+     "u1": {
+      "type": "Inport"
+     },
+     "u2": {
+      "type": "Inport"
+     }
+    },
+    "lines": [
+     {
+      "src": "B",
+      "dst": "y"
+     },
+     {
+      "src": "u1",
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "u2",
+      "dst": "B",
+      "dport": 2
+     }
+    ]
+   },
+   "inputs": {
+    "u1": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      0,
+      1,
+      1
+     ]
+    },
+    "u2": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      0,
+      1,
+      2
+     ]
+    }
+   }
+  },
+  "want": "ok",
+  "warning": false,
+  "expected": [
+   [
+    256,
+    1280,
+    1536
+   ]
+  ]
+ },
+ "two_out": {
+  "request": {
+   "design": {
+    "blocks": {
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "2",
+      "Table": "[1 2 3;4 5 6]",
+      "TableDataTypeStr": "fixdt(1,16,8)",
+      "DiagnosticForOutOfRangeInput": "Warning"
+     },
+     "y": {
+      "type": "Outport"
+     },
+     "u1": {
+      "type": "Inport"
+     },
+     "u2": {
+      "type": "Inport"
+     }
+    },
+    "lines": [
+     {
+      "src": "B",
+      "dst": "y"
+     },
+     {
+      "src": "u1",
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "u2",
+      "dst": "B",
+      "dport": 2
+     }
+    ]
+   },
+   "inputs": {
+    "u1": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      0,
+      1,
+      1
+     ]
+    },
+    "u2": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      3,
+      -1,
+      2
+     ]
+    }
+   }
+  },
+  "want": "ok",
+  "warning": true,
+  "expected": [
+   [
+    768,
+    1024,
+    1536
+   ]
+  ]
+ },
+ "one_out": {
+  "request": {
+   "design": {
+    "blocks": {
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "1",
+      "Table": "[0.25;0.5;1]",
+      "TableDataTypeStr": "fixdt(1,16,8)",
+      "DiagnosticForOutOfRangeInput": "Warning"
+     },
+     "y": {
+      "type": "Outport"
+     },
+     "u1": {
+      "type": "Inport"
+     }
+    },
+    "lines": [
+     {
+      "src": "B",
+      "dst": "y"
+     },
+     {
+      "src": "u1",
+      "dst": "B",
+      "dport": 1
+     }
+    ]
+   },
+   "inputs": {
+    "u1": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      -1,
+      2,
+      3
+     ]
+    }
+   }
+  },
+  "want": "ok",
+  "warning": true,
+  "expected": [
+   [
+    64,
+    256,
+    256
+   ]
+  ]
+ },
+ "one_in": {
+  "request": {
+   "design": {
+    "blocks": {
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "1",
+      "Table": "[0.25;0.5;1]",
+      "TableDataTypeStr": "fixdt(1,16,8)",
+      "DiagnosticForOutOfRangeInput": "Warning"
+     },
+     "y": {
+      "type": "Outport"
+     },
+     "u1": {
+      "type": "Inport"
+     }
+    },
+    "lines": [
+     {
+      "src": "B",
+      "dst": "y"
+     },
+     {
+      "src": "u1",
+      "dst": "B",
+      "dport": 1
+     }
+    ]
+   },
+   "inputs": {
+    "u1": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      0,
+      1,
+      2
+     ]
+    }
+   }
+  },
+  "want": "ok",
+  "warning": false,
+  "expected": [
+   [
+    64,
+    128,
+    256
+   ]
+  ]
+ },
+ "col_last": {
+  "request": {
+   "design": {
+    "blocks": {
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "2",
+      "Table": "[1 2 3;4 5 6]",
+      "TableDataTypeStr": "fixdt(1,16,8)",
+      "DiagnosticForOutOfRangeInput": "Warning",
+      "InputsSelectThisObjectFromTable": "Column"
+     },
+     "y": {
+      "type": "Outport"
+     },
+     "u1": {
+      "type": "Inport"
+     }
+    },
+    "lines": [
+     {
+      "src": "B",
+      "dst": "y"
+     },
+     {
+      "src": "u1",
+      "dst": "B",
+      "dport": 1
+     }
+    ]
+   },
+   "inputs": {
+    "u1": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      2
+     ]
+    }
+   },
+   "nsteps": 1
+  },
+  "want": "ok",
+  "warning": false,
+  "expected": [
+   [
+    768
+   ],
+   [
+    1536
+   ]
+  ]
+ },
+ "col_upper": {
+  "request": {
+   "design": {
+    "blocks": {
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "2",
+      "Table": "[1 2 3;4 5 6]",
+      "TableDataTypeStr": "fixdt(1,16,8)",
+      "DiagnosticForOutOfRangeInput": "Warning",
+      "InputsSelectThisObjectFromTable": "Column"
+     },
+     "y": {
+      "type": "Outport"
+     },
+     "u1": {
+      "type": "Inport"
+     }
+    },
+    "lines": [
+     {
+      "src": "B",
+      "dst": "y"
+     },
+     {
+      "src": "u1",
+      "dst": "B",
+      "dport": 1
+     }
+    ]
+   },
+   "inputs": {
+    "u1": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      3
+     ]
+    }
+   },
+   "nsteps": 1
+  },
+  "want": "ok",
+  "warning": true,
+  "expected": [
+   [
+    768
+   ],
+   [
+    1536
+   ]
+  ]
+ },
+ "three_axes": {
+  "request": {
+   "design": {
+    "blocks": {
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "3",
+      "Table": "reshape(1:24,[2 3 4])",
+      "TableDataTypeStr": "fixdt(1,16,8)",
+      "DiagnosticForOutOfRangeInput": "Warning"
+     },
+     "y": {
+      "type": "Outport"
+     },
+     "u1": {
+      "type": "Inport"
+     },
+     "u2": {
+      "type": "Inport"
+     },
+     "u3": {
+      "type": "Inport"
+     }
+    },
+    "lines": [
+     {
+      "src": "u3",
+      "dst": "B",
+      "dport": 3
+     },
+     {
+      "src": "u2",
+      "dst": "B",
+      "dport": 2
+     },
+     {
+      "src": "u1",
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "B",
+      "dst": "y"
+     }
+    ]
+   },
+   "inputs": {
+    "u1": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      1,
+      2,
+      0,
+      0
+     ]
+    },
+    "u2": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      2,
+      0,
+      3,
+      0
+     ]
+    },
+    "u3": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      3,
+      0,
+      0,
+      4
+     ]
+    }
+   },
+   "nsteps": 4
+  },
+  "want": "ok",
+  "warning": true,
+  "expected": [
+   [
+    6144,
+    512,
+    1280,
+    4864
+   ]
+  ]
+ },
+ "default_table": {
+  "request": {
+   "design": {
+    "blocks": {
+     "B": {
+      "type": "DirectLookupND",
+      "TableDataTypeStr": "fixdt(1,16,8)",
+      "DiagnosticForOutOfRangeInput": "Warning"
+     },
+     "y": {
+      "type": "Outport"
+     },
+     "u1": {
+      "type": "Inport"
+     },
+     "u2": {
+      "type": "Inport"
+     }
+    },
+    "lines": [
+     {
+      "src": "B",
+      "dst": "y"
+     },
+     {
+      "src": "u1",
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "u2",
+      "dst": "B",
+      "dport": 2
+     }
+    ]
+   },
+   "inputs": {
+    "u1": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      1
+     ]
+    },
+    "u2": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      3
+     ]
+    }
+   }
+  },
+  "want": "ok",
+  "warning": true,
+  "expected": [
+   [
+    5120
+   ]
+  ]
+ },
+ "offgrid": {
+  "request": {
+   "design": {
+    "blocks": {
+     "u1": {
+      "type": "Inport",
+      "SampleTime": "1"
+     },
+     "u2": {
+      "type": "Inport",
+      "SampleTime": "1"
+     },
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "2",
+      "InputsSelectThisObjectFromTable": "Element",
+      "Table": "[-8.0 -7.984375 -7.96875 -7.953125;-0.15625 -0.09375 0.09375 0.15625;7.890625 7.90625 7.921875 7.9375]",
+      "TableDataTypeStr": "fixdt(1,8,4)",
+      "DiagnosticForOutOfRangeInput": "Warning",
+      "RemoveProtectionInput": "off",
+      "SampleTime": "-1"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "src": "u1",
+      "dst": "B",
+      "dport": 1,
+      "sport": 1
+     },
+     {
+      "src": "u2",
+      "dst": "B",
+      "dport": 2,
+      "sport": 1
+     },
+     {
+      "src": "B",
+      "dst": "y",
+      "dport": 1,
+      "sport": 1
+     }
+    ]
+   },
+   "inputs": {
+    "u1": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      3,
+      3,
+      3,
+      3,
+      3,
+      3
+     ]
+    },
+    "u2": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      -1,
+      0,
+      1,
+      2,
+      3,
+      4,
+      -1,
+      0,
+      1,
+      2,
+      3,
+      4,
+      -1,
+      0,
+      1,
+      2,
+      3,
+      4,
+      -1,
+      0,
+      1,
+      2,
+      3,
+      4,
+      -1,
+      0,
+      1,
+      2,
+      3,
+      4
+     ]
+    }
+   },
+   "hw": {
+    "ProdHWDeviceType": "ASIC/FPGA"
+   },
+   "nsteps": 30
+  },
+  "want": "ok",
+  "warning": true
+ },
+ "expression": {
+  "request": {
+   "design": {
+    "blocks": {
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "1",
+      "Table": "[1/4 2^-1 1]",
+      "TableDataTypeStr": "fixdt(1,16,8)",
+      "DiagnosticForOutOfRangeInput": "Warning"
+     },
+     "y": {
+      "type": "Outport"
+     },
+     "u1": {
+      "type": "Inport"
+     }
+    },
+    "lines": [
+     {
+      "src": "B",
+      "dst": "y"
+     },
+     {
+      "src": "u1",
+      "dst": "B",
+      "dport": 1
+     }
+    ]
+   },
+   "inputs": {
+    "u1": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      -1,
+      2,
+      3
+     ]
+    }
+   }
+  },
+  "want": "ok",
+  "warning": true,
+  "expected": [
+   [
+    64,
+    256,
+    256
+   ]
+  ]
+ },
+ "two_double": {
+  "request": {
+   "design": {
+    "blocks": {
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "2",
+      "Table": "[1 2 3;4 5 6]",
+      "DiagnosticForOutOfRangeInput": "Warning"
+     },
+     "y": {
+      "type": "Outport"
+     },
+     "u1": {
+      "type": "Inport"
+     },
+     "u2": {
+      "type": "Inport"
+     }
+    },
+    "lines": [
+     {
+      "src": "B",
+      "dst": "y"
+     },
+     {
+      "src": "u1",
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "u2",
+      "dst": "B",
+      "dport": 2
+     }
+    ]
+   },
+   "inputs": {
+    "u1": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      1
+     ]
+    },
+    "u2": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      0
+     ]
+    }
+   }
+  },
+  "want": "float_refused",
+  "warning": false,
+  "expected": [
+   [
+    4.0
+   ]
+  ]
+ },
+ "error_out": {
+  "request": {
+   "design": {
+    "blocks": {
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "2",
+      "Table": "[1 2 3;4 5 6]",
+      "TableDataTypeStr": "fixdt(1,16,8)",
+      "DiagnosticForOutOfRangeInput": "Error"
+     },
+     "y": {
+      "type": "Outport"
+     },
+     "u1": {
+      "type": "Inport"
+     },
+     "u2": {
+      "type": "Inport"
+     }
+    },
+    "lines": [
+     {
+      "src": "B",
+      "dst": "y"
+     },
+     {
+      "src": "u1",
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "u2",
+      "dst": "B",
+      "dport": 2
+     }
+    ]
+   },
+   "inputs": {
+    "u1": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      0,
+      1,
+      1
+     ]
+    },
+    "u2": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      3,
+      -1,
+      2
+     ]
+    }
+   }
+  },
+  "want": "sim_error",
+  "warning": false
+ },
+ "col_error": {
+  "request": {
+   "design": {
+    "blocks": {
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "2",
+      "Table": "[1 2 3;4 5 6]",
+      "TableDataTypeStr": "fixdt(1,16,8)",
+      "DiagnosticForOutOfRangeInput": "Error",
+      "InputsSelectThisObjectFromTable": "Column"
+     },
+     "y": {
+      "type": "Outport"
+     },
+     "u1": {
+      "type": "Inport"
+     }
+    },
+    "lines": [
+     {
+      "src": "B",
+      "dst": "y"
+     },
+     {
+      "src": "u1",
+      "dst": "B",
+      "dport": 1
+     }
+    ]
+   },
+   "inputs": {
+    "u1": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      3
+     ]
+    }
+   },
+   "nsteps": 1
+  },
+  "want": "sim_error",
+  "warning": false
+ },
+ "axis_1": {
+  "request": {
+   "design": {
+    "blocks": {
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "3",
+      "Table": "reshape(1:24,[2 3 4])",
+      "TableDataTypeStr": "fixdt(1,16,8)",
+      "DiagnosticForOutOfRangeInput": "Warning"
+     },
+     "y": {
+      "type": "Outport"
+     },
+     "u1": {
+      "type": "Inport"
+     },
+     "u2": {
+      "type": "Inport"
+     },
+     "u3": {
+      "type": "Inport"
+     }
+    },
+    "lines": [
+     {
+      "src": "u3",
+      "dst": "B",
+      "dport": 3
+     },
+     {
+      "src": "u2",
+      "dst": "B",
+      "dport": 2
+     },
+     {
+      "src": "u1",
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "B",
+      "dst": "y"
+     }
+    ]
+   },
+   "inputs": {
+    "u1": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      2
+     ]
+    },
+    "u2": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      0
+     ]
+    },
+    "u3": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      0
+     ]
+    }
+   },
+   "nsteps": 1
+  },
+  "want": "ok",
+  "warning": true,
+  "expected": [
+   [
+    512
+   ]
+  ]
+ },
+ "axis_2": {
+  "request": {
+   "design": {
+    "blocks": {
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "3",
+      "Table": "reshape(1:24,[2 3 4])",
+      "TableDataTypeStr": "fixdt(1,16,8)",
+      "DiagnosticForOutOfRangeInput": "Warning"
+     },
+     "y": {
+      "type": "Outport"
+     },
+     "u1": {
+      "type": "Inport"
+     },
+     "u2": {
+      "type": "Inport"
+     },
+     "u3": {
+      "type": "Inport"
+     }
+    },
+    "lines": [
+     {
+      "src": "u3",
+      "dst": "B",
+      "dport": 3
+     },
+     {
+      "src": "u2",
+      "dst": "B",
+      "dport": 2
+     },
+     {
+      "src": "u1",
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "B",
+      "dst": "y"
+     }
+    ]
+   },
+   "inputs": {
+    "u1": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      0
+     ]
+    },
+    "u2": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      3
+     ]
+    },
+    "u3": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      0
+     ]
+    }
+   },
+   "nsteps": 1
+  },
+  "want": "ok",
+  "warning": true,
+  "expected": [
+   [
+    1280
+   ]
+  ]
+ },
+ "axis_3": {
+  "request": {
+   "design": {
+    "blocks": {
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "3",
+      "Table": "reshape(1:24,[2 3 4])",
+      "TableDataTypeStr": "fixdt(1,16,8)",
+      "DiagnosticForOutOfRangeInput": "Warning"
+     },
+     "y": {
+      "type": "Outport"
+     },
+     "u1": {
+      "type": "Inport"
+     },
+     "u2": {
+      "type": "Inport"
+     },
+     "u3": {
+      "type": "Inport"
+     }
+    },
+    "lines": [
+     {
+      "src": "u3",
+      "dst": "B",
+      "dport": 3
+     },
+     {
+      "src": "u2",
+      "dst": "B",
+      "dport": 2
+     },
+     {
+      "src": "u1",
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "B",
+      "dst": "y"
+     }
+    ]
+   },
+   "inputs": {
+    "u1": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      0
+     ]
+    },
+    "u2": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      0
+     ]
+    },
+    "u3": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      4
+     ]
+    }
+   },
+   "nsteps": 1
+  },
+  "want": "ok",
+  "warning": true,
+  "expected": [
+   [
+    4864
+   ]
+  ]
+ },
+ "scoped": {
+  "request": {
+   "design": {
+    "blocks": {
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "2",
+      "Table": "[1 2 3;4 5 6]",
+      "TableDataTypeStr": "fixdt(1,16,8)",
+      "DiagnosticForOutOfRangeInput": "Warning"
+     },
+     "y": {
+      "type": "Outport"
+     },
+     "u1": {
+      "type": "Inport"
+     },
+     "u2": {
+      "type": "Inport"
+     },
+     "A": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "2",
+      "Table": "[1 2;4 5]",
+      "TableDataTypeStr": "fixdt(1,16,8)",
+      "DiagnosticForOutOfRangeInput": "Warning"
+     },
+     "z": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "src": "B",
+      "dst": "y"
+     },
+     {
+      "src": "u1",
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "u2",
+      "dst": "B",
+      "dport": 2
+     },
+     {
+      "src": "u1",
+      "dst": "A",
+      "dport": 1
+     },
+     {
+      "src": "u1",
+      "dst": "A",
+      "dport": 2
+     },
+     {
+      "src": "A",
+      "dst": "z"
+     }
+    ]
+   },
+   "inputs": {
+    "u1": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      0,
+      1,
+      1
+     ]
+    },
+    "u2": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      3,
+      -1,
+      2
+     ]
+    }
+   }
+  },
+  "want": "ok",
+  "warning": true,
+  "expected": [
+   [
+    768,
+    1024,
+    1536
+   ],
+   [
+    256,
+    1280,
+    1280
+   ]
+  ]
+ },
+ "singdim": {
+  "request": {
+   "design": {
+    "blocks": {
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "1+0",
+      "Table": "[0.25;0.5;1]",
+      "TableDataTypeStr": "fixdt(1,16,8)",
+      "DiagnosticForOutOfRangeInput": "Warning"
+     },
+     "y": {
+      "type": "Outport"
+     },
+     "u1": {
+      "type": "Inport"
+     }
+    },
+    "lines": [
+     {
+      "src": "B",
+      "dst": "y"
+     },
+     {
+      "src": "u1",
+      "dst": "B",
+      "dport": 1
+     }
+    ]
+   },
+   "inputs": {
+    "u1": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      -1,
+      2,
+      3
+     ]
+    }
+   }
+  },
+  "want": "ok",
+  "warning": true,
+  "expected": [
+   [
+    64,
+    256,
+    256
+   ]
+  ]
+ },
+ "fracdim": {
+  "request": {
+   "design": {
+    "blocks": {
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "1.0",
+      "Table": "[0.25;0.5;1]",
+      "TableDataTypeStr": "fixdt(1,16,8)",
+      "DiagnosticForOutOfRangeInput": "Warning"
+     },
+     "y": {
+      "type": "Outport"
+     },
+     "u1": {
+      "type": "Inport"
+     }
+    },
+    "lines": [
+     {
+      "src": "B",
+      "dst": "y"
+     },
+     {
+      "src": "u1",
+      "dst": "B",
+      "dport": 1
+     }
+    ]
+   },
+   "inputs": {
+    "u1": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      -1,
+      2,
+      3
+     ]
+    }
+   }
+  },
+  "want": "ok",
+  "warning": true,
+  "expected": [
+   [
+    64,
+    256,
+    256
+   ]
+  ]
+ },
+ "zero_dim": {
+  "request": {
+   "design": {
+    "blocks": {
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "01",
+      "Table": "[0.25;0.5;1]",
+      "TableDataTypeStr": "fixdt(1,16,8)",
+      "DiagnosticForOutOfRangeInput": "Warning"
+     },
+     "y": {
+      "type": "Outport"
+     },
+     "u1": {
+      "type": "Inport"
+     }
+    },
+    "lines": [
+     {
+      "src": "B",
+      "dst": "y"
+     },
+     {
+      "src": "u1",
+      "dst": "B",
+      "dport": 1
+     }
+    ]
+   },
+   "inputs": {
+    "u1": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      -1,
+      2,
+      3
+     ]
+    }
+   }
+  },
+  "want": "ok",
+  "warning": true,
+  "expected": [
+   [
+    64,
+    256,
+    256
+   ]
+  ]
+ },
+ "multirate": {
+  "request": {
+   "design": {
+    "blocks": {
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "1",
+      "Table": "[0.25;0.5;1]",
+      "TableDataTypeStr": "fixdt(1,16,8)",
+      "DiagnosticForOutOfRangeInput": "Warning"
+     },
+     "y": {
+      "type": "Outport"
+     },
+     "u1": {
+      "type": "Inport",
+      "SampleTime": "1"
+     },
+     "v": {
+      "type": "Inport",
+      "SampleTime": "2"
+     },
+     "z": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "src": "B",
+      "dst": "y"
+     },
+     {
+      "src": "u1",
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "v",
+      "dst": "z"
+     }
+    ]
+   },
+   "inputs": {
+    "u1": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      -1,
+      2,
+      3
+     ]
+    },
+    "v": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      1,
+      2
+     ]
+    }
+   },
+   "stop_time": "2"
+  },
+  "want": "multirate_refused",
+  "warning": false
+ },
+ "multi_none": {
+  "request": {
+   "design": {
+    "blocks": {
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "1",
+      "Table": "[0.25;0.5;1]",
+      "TableDataTypeStr": "fixdt(1,16,8)",
+      "DiagnosticForOutOfRangeInput": "None"
+     },
+     "y": {
+      "type": "Outport"
+     },
+     "u1": {
+      "type": "Inport",
+      "SampleTime": "1"
+     },
+     "v": {
+      "type": "Inport",
+      "SampleTime": "2"
+     },
+     "z": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "src": "B",
+      "dst": "y"
+     },
+     {
+      "src": "u1",
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "v",
+      "dst": "z"
+     }
+    ]
+   },
+   "inputs": {
+    "u1": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      -1,
+      2,
+      3
+     ]
+    },
+    "v": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      1,
+      2
+     ]
+    }
+   },
+   "stop_time": "2"
+  },
+  "want": "ok",
+  "warning": false,
+  "expected": [
+   [
+    64,
+    256,
+    256
+   ],
+   [
+    1,
+    2
+   ]
+  ]
+ },
+ "paddeddiag": {
+  "request": {
+   "design": {
+    "blocks": {
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "2",
+      "Table": "[1 2;3 4]",
+      "TableDataTypeStr": "fixdt(1,16,8)",
+      "DiagnosticForOutOfRangeInput": " Warning ",
+      "InputsSelectThisObjectFromTable": "Column"
+     },
+     "y": {
+      "type": "Outport"
+     },
+     "u1": {
+      "type": "Inport"
+     }
+    },
+    "lines": [
+     {
+      "src": "B",
+      "dst": "y"
+     },
+     {
+      "src": "u1",
+      "dst": "B",
+      "dport": 1
+     }
+    ]
+   },
+   "inputs": {
+    "u1": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      2
+     ]
+    }
+   },
+   "nsteps": 1
+  },
+  "want": "ok",
+  "warning": true,
+  "expected": [
+   [
+    512
+   ],
+   [
+    1024
+   ]
+  ]
+ },
+ "paddedsel": {
+  "request": {
+   "design": {
+    "blocks": {
+     "B": {
+      "type": "DirectLookupND",
+      "NumberOfTableDimensions": "2",
+      "Table": "[1 2;3 4]",
+      "TableDataTypeStr": "fixdt(1,16,8)",
+      "DiagnosticForOutOfRangeInput": "Warning",
+      "InputsSelectThisObjectFromTable": " Column "
+     },
+     "y": {
+      "type": "Outport"
+     },
+     "u1": {
+      "type": "Inport"
+     }
+    },
+    "lines": [
+     {
+      "src": "B",
+      "dst": "y"
+     },
+     {
+      "src": "u1",
+      "dst": "B",
+      "dport": 1
+     }
+    ]
+   },
+   "inputs": {
+    "u1": {
+     "s": 1,
+     "wl": 16,
+     "fl": 0,
+     "ints": [
+      2
+     ]
+    }
+   },
+   "nsteps": 1
+  },
+  "want": "ok",
+  "warning": true,
+  "expected": [
+   [
+    512
+   ],
+   [
+    1024
+   ]
+  ]
+ }
+}

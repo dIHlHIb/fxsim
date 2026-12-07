@@ -3,8 +3,8 @@
 A parameter is a MATLAB numeric literal ("0.5", "-3e-2", "Inf"), or a bracketed list / matrix of them
 ("[0.5 -0.25]", "[1 2; 3 4]", "[0.5]"), or a scalar with a transpose ("0.5'"). Those are accepted and given back in a
 canonical form the engine's float() calls read ("[0.5]" -> "0.5"). Anything else is either
-  * a MATLAB expression -- operators, function calls, workspace variables ("2^-8", "pi/4", "h", "1+1", "--1") --
-    valid for Simulink, not evaluated by the engine: UNSUPPORTED; or
+  * a MATLAB expression the engine does not evaluate -- function calls, workspace variables ("pi/4", "h") --
+    valid for Simulink: UNSUPPORTED (plain arithmetic such as "2^-8", "1+1" or "--1" is evaluated); or
   * not MATLAB at all ("1_000", "1.5.5", "abc def", non-ASCII digits): BAD_PARAM.
 """
 import re
@@ -77,7 +77,7 @@ def _arith_value(t):
     MATLAB's precedence (^ binds tighter than a unary sign, which binds tighter than * /, then + -; all left
     associative), parentheses. A list combines element-wise with a scalar or with a list of the same shape; a matrix
     product or division between two lists, ^ on a list, and a power whose exact result is not a double give None, as
-    does anything else (names, functions other than nextpow2 of a scalar, ranges). recordings: '[1 2 3]*2+1' is [3 5 7], not [1 2 3]*(2+1)."""
+    does anything else (names, functions other than nextpow2 of a scalar, ranges). '[1 2 3]*2+1' is [3 5 7], not [1 2 3]*(2+1)."""
     from fractions import Fraction
     toks, pos = [], 0
     t = t.strip()
@@ -151,10 +151,10 @@ def _arith_value(t):
         return power()
 
     def power():
-        # recordings (MATLAB R2026b, 29,066 chains): unsigned exponents fold left; a
+        # unsigned exponents fold left; a
         # signed exponent takes as its operand the rest of the chain up to -- not including -- the chain's final
         # exponent, and inside that span a signed exponent takes the rest of the span (2^-1^-1^3 = (2^-(1^-1))^3 =
-        # 0.125; 2^-3^2 = (2^-3)^2). 29,052 / 29,055 chains equal; two signs on one exponent (2^--1^3) are not
+        # 0.125; 2^-3^2 = (2^-3)^2); two signs on one exponent (2^--1^3) are not
         # modelled (refused)
         b = atom()
         items = []
@@ -199,7 +199,7 @@ def _arith_value(t):
         if kind == "f":
             # nextpow2(x): the smallest integer p with 2^p >= |x|, nextpow2(0) = 0 (22
             # values -- 0, negative, fractional, 1e-300 -> -996, 2^53 + 2 -> 54 -- all follow it; HDL Counter word
-            # lengths are written nextpow2(N-1), recorded configurations). A list argument is not recorded
+            # lengths are written nextpow2(N-1), supported configurations). A list argument is not supported
             # (None); Inf / NaN give a non-finite result, refused below
             if peek() != ("o", "("):
                 raise ValueError
@@ -209,7 +209,7 @@ def _arith_value(t):
                 raise ValueError
             k[0] += 1
             if ismat(x) or x != x or x in (float("inf"), float("-inf")):
-                raise ValueError("nextpow2 argument not recorded")
+                raise ValueError("nextpow2 argument not supported yet")
             a = abs(Fraction(x))
             if a == 0:
                 return 0.0
@@ -282,7 +282,7 @@ def _elementwise_arith(body):
     """A bracket body whose elements are each plain arithmetic on numeric literals ('1/3 0.1; -0.7 2/3', '-5*2^-12 3'):
     the list of their MATLAB double values as "[a b; c d]", else None. Elements are separated by white space or
     commas as MATLAB reads them; an element that is a bare operator ('1 - 2', where MATLAB's white-space rule decides
-    between one and two elements) or anything but literals and + - * / ^ () gives None (the text stays refused).
+    between one and two elements) or anything but literals and + - * / ^ gives None (the text stays refused).
     every Gain Matrix written with such elements is equal once evaluated."""
     if "..." in body or "[" in body or "]" in body:
         return None
@@ -326,7 +326,7 @@ def _elements(body):
     return rows
 
 
-# typed constants the engine reads itself (ref/fxcore.py _const_value / the Constant block; recordings:
+# typed constants the engine reads itself (ref/fxcore.py _const_value / the Constant block;
 # fi(value, s, wl, fl) and int8(...) .. uint32(...)): passed through as written
 _TYPED = re.compile(r"^(?:fi\(\s*%s\s*,\s*[01]\s*,\s*[0-9]+\s*,\s*-?[0-9]+\s*\)|u?int(?:8|16|32)\(\s*%s\s*\))$"
                     % ("(?:%s)" % _NUM, "(?:%s)" % _NUM))
@@ -345,7 +345,7 @@ def _range_values(e):
     q = (b - a) / st
     if q.denominator != 1 and abs(q - round(q)) < Fraction(1, 1 << 20):
         # an end a hair short of (or past) a step -- MATLAB's colon applies a floating tolerance there
-        # that is not recorded; refused rather than guessed either way
+        # that is not supported; refused rather than guessed either way
         return None
     vals, k = [], 0
     while (st > 0 and a + k * st <= b) or (st < 0 and a + k * st >= b):
@@ -365,15 +365,15 @@ def port_count(text, signs=""):
     t = str(text).strip() if text is not None else ""
     if signs and t and not set(t) - set(signs):
         return t
-    if signs and (t.startswith("[") or (t[:1] and t[:1] in "+-")):   # recorded: "" in "+-" is True
-        # a previous version: Simulink rejects Sum Inputs '[1]' and Product
+    if signs and (t.startswith("[") or (t[:1] and t[:1] in "+-")):   # "" in "+-" is True
+        # Simulink rejects Sum Inputs '[1]' and Product
         # Inputs '+2' at set_param (Simulink:Commands:BadSetParamValue); the canonical integer read them as counts.
-        # The recorded forms are rejected, their unrecorded mirrors (Sum '+2', Product '[2]') are not answered
+        # The supported forms are rejected, their unsupported mirrors (Sum '+2', Product '[2]') are not answered
         recorded = (t.startswith("[") and "+" in signs) or (t[:1] in ("+", "-") and "*" in signs)
         return NumError("BAD_PARAM" if recorded else "UNSUPPORTED",
                         "Inputs %r: a bracketed or signed number of inputs %s; give the count as plain digits or the "
                         "operator signs" % (t[:40], "is rejected by Simulink (BadSetParamValue)" if recorded else
-                                            "is not recorded"))
+                                            "is not supported yet"))
     return canonical(t, "int")
 
 
@@ -416,12 +416,12 @@ def canonical(text, kind="any"):
       'typed'   one value, or a typed constant fi(...) / int8(...) .. uint32(...) the block reads itself;
       'vector'  one row or column (a column is written as a row, colon ranges of binary-exact literals expanded);
       'any'     a list or matrix as written (colon ranges kept for their readers);
-      'typed_any' as 'any', or a typed constant (the Constant block's value: fi(...), recordings)."""
+      'typed_any' as 'any', or a typed constant (the Constant block's value: fi(...))."""
     if kind == "typed_any":   # the Constant block reads fi(...) itself, not int8(...)
         kind = "typed" if str(text).strip().startswith("fi(") else "any"
     if text is not None:
-        # the native expression lane, MATLAB eval semantics. The
-        # block-parameter path applies Simulink's own trimming first (fxgraph_lib param text rules, recordings)
+        # the native expression path, MATLAB eval semantics. The
+        # block-parameter path applies Simulink's own trimming first (fxgraph_lib param text rules)
         raw_ = str(text)
         body_ = raw_.rstrip(" \t\r\n\x0b\x0c")   # trailing white space ends the statement harmlessly ('3\x0b' is 3)
         depth_ = 0
@@ -460,6 +460,12 @@ def canonical(text, kind="any"):
         if rows_ >= 1 and cols_ >= 1 and len(els) == rows_ * cols_ and \
                 not any(isinstance(v, NumError) for v in vals_):
             return "[%s]" % "; ".join(" ".join(vals_[j * rows_ + i] for j in range(cols_)) for i in range(rows_))
+        widths_ = [len([e for e in re.split(r"[\s,]+", r.strip()) if e]) for r in re.split(r"[;\n]", m_rs.group(1))
+                   if r.strip()]
+        if len(set(widths_)) > 1:
+            return NumError("BAD_PARAM", "the reshape source %r has rows of different widths (%s): MATLAB cannot "
+                            "concatenate them, so the reshape is never reached" % (
+                                "[" + m_rs.group(1) + "]", ", ".join(map(str, widths_))))
         if len(els) != rows_ * cols_:
             return NumError("BAD_PARAM", "reshape of %d values into %d x %d: MATLAB rejects it (the number of elements "
                             "must not change)" % (len(els), rows_, cols_))
@@ -470,7 +476,7 @@ def canonical(text, kind="any"):
                         "line" % t[:60])
     if kind == "int" and t in ("true", "false"):
         # a logical literal makes the parameter boolean,
-        # which Shift Arithmetic rejects (InvFixptAndNonBoolBuiltinPortDType); not recorded as accepted anywhere
+        # which Shift Arithmetic rejects (InvFixptAndNonBoolBuiltinPortDType); not supported as accepted anywhere
         return NumError("UNSUPPORTED", "a logical value %r for an integer parameter: Simulink makes it boolean, which "
                         "blocks such as Shift Arithmetic reject; write the number" % t)
     if kind == "int" and not _NUM_RE.match(t):

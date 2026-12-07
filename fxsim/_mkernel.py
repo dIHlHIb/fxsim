@@ -1,4 +1,4 @@
-"""Exact stored-integer kernels for the recorded real fi arithmetic operations."""
+"""Exact stored-integer kernels for the supported real fi arithmetic operations."""
 from functools import lru_cache
 import operator
 

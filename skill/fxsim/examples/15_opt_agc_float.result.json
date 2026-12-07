@@ -1,8 +1,8 @@
 {
  "command": "cd <fxsim tree root> && python3 -I engine/fxopt < <skill dir>/examples/15_opt_agc_float.json",
  "exit_code": 0,
- "wall_s": 4.8,
- "note": "Example output captured from fxsim. Long lists are trimmed to their first items. The hardware accuracy field uses the current estimate notice.",
+ "wall_s": 1.76,
+ "note": "Example output captured from fxsim. Long lists are trimmed to their first items.",
  "stdout": {
   "status": "ok",
   "summary": {
@@ -218,7 +218,8 @@
   "solution": {
    "blocks": {
     "x": {
-     "type": "Inport"
+     "type": "Inport",
+     "SampleTime": "1"
     },
     "P": {
      "type": "Product",
@@ -289,23 +290,23 @@
    "warm_start": null
   },
   "deterministic": true,
-  "input_sha256": "6460120cf10071f98e67df9069162cfd0f66185da07af1d178f6c110c9016939",
+  "input_sha256": "81b96fff8165685f84a053fbde9945b0bd4b5a3d78c7de6840d1e86fe119a5a0",
   "run": {
    "timing_s": {
-    "setup_s": 0.033,
-    "verify_s": 1.185,
-    "uniform": 0.449,
-    "refine": 0.396,
-    "total_s": 3.509,
-    "total_wall_s": 3.509
+    "setup_s": 0.021,
+    "verify_s": 0.434,
+    "uniform": 0.206,
+    "refine": 0.113,
+    "total_s": 1.18,
+    "total_wall_s": 1.18
    },
    "workers": 2,
    "processes": 3,
    "busy_at_once": 2,
-   "core_cpu_s": 0.816,
-   "run_dir": "runs/fxopt/6460120cf10071f9/20261123T211532Z-6460120cf10071f9-79910-06791539",
-   "attempt_id": "20261123T211532Z-6460120cf10071f9-79910-06791539",
-   "last_pass_run_dir": "runs/fxopt/6460120cf10071f9/20261123T211532Z-6460120cf10071f9-79910-06791539",
+   "core_cpu_s": 0.559,
+   "run_dir": "runs/<run dir>",
+   "attempt_id": "<attempt id>",
+   "last_pass_run_dir": "runs/<run dir>",
    "passes": []
   },
   "error_search": {
@@ -325,22 +326,22 @@
   },
   "time": {
    "time_budget_s": 20,
-   "elapsed_s": 4.5,
+   "elapsed_s": 1.6,
    "over_budget_s": 0.0,
    "rule": "time_budget_s bounds the optimisation passes: each re-optimisation gets the rest of the budget but at least as long as the first pass took; the error search rounds are a fixed amount of work (same result on any machine), not cut by the budget, timed here (error_search_s); time_limit_s, when given, caps the request: no error-search round or re-optimisation is started that would end after it (estimated from the previous round), and the stop is reported in error_search.rounds",
    "passes": [
     {
      "pass": "optimisation",
-     "seconds": 3.5,
+     "seconds": 1.2,
      "budget_exhausted": false
     },
     {
      "pass": "error search 1",
-     "seconds": 0.9
+     "seconds": 0.4
     }
    ],
    "any_pass_budget_exhausted": false,
-   "error_search_s": 0.9
+   "error_search_s": 0.4
   },
   "ranges": {
    "source": "none (sampled sequences only)",

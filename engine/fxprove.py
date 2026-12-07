@@ -253,7 +253,7 @@ class Prover:
         return (tmin, tmax)
 
     def _table_point(self, k, a, t, desc, record):
-        """recordings: the conversion of the table values into the output / intermediate type is a quantisation
+        """the conversion of the table values into the output / intermediate type is a quantisation
         point like any other: a table value that only fits after saturating (or wrapping) is an overflow."""
         conv = getattr(a, "table_conv", None)
         if conv is None:
@@ -261,7 +261,7 @@ class Prover:
         self._point((k, 9), desc, conv[0], conv[1], t[0], t[1], 1 if getattr(a, "saturate", False) else 0, record)
 
     def _frac_guard(self, a, tag):
-        """recordings: the interpolation bound assumes the quantised fraction lies in [0, 1]; a fraction type with a
+        """the interpolation bound assumes the quantised fraction lies in [0, 1]; a fraction type with a
         negative fraction length can round it above 1 (Ceiling: 0.5 -> 2), so such a lookup is not proven."""
         ft = getattr(a, "frac_type", None)
         if ft is not None and ft[2] < 0:
@@ -352,6 +352,12 @@ class Prover:
         if op == "LUTL":
             self._table_point(k, a, a.intermediate, "%s: table value -> intermediate conversion" % tag, record)
             self._frac_guard(a, tag)
+            if a.intermediate[0] == 0 and not a.magnitude_slope and any(dv < 0 for dv in a.slopes):
+                # the engine casts a falling segment's (negative) slope term into the unsigned intermediate type
+                # itself (wrap, or 0 with saturation) -- the signed term bound below does not describe that step
+                raise Unsupported("%s: linear interpolation with an unsigned intermediate type %r and a falling "
+                                  "table segment (its slope term is cast into the unsigned type): no range rule"
+                                  % (tag, tuple(a.intermediate)))
             # y = t0 + pr, pr = round(frac * D / 2^ff) with D the table step at the table's precision (in
             # intermediate units D / 2^dsh); the fraction saturates into [0, 2^ff], so pr lies between 0 and D rounded
             # outward, per segment; y is checked in the intermediate type, then cast
@@ -491,7 +497,7 @@ class Prover:
             return (0, 1) if t == G.BOOL else trange(t[0], t[1])
         st = getattr(self.d, "slot_types", {}).get(x)
         if st is not None:   # a hidden slot with its own storage type (FIR taps, transposed partial sums in the
-            return trange(st[0], st[1])   # accumulator type; recordings: the output type was used)
+            return trange(st[0], st[1])   # accumulator type; the output type was used)
         src = self.dly[x][0] if x in self.dly else None
         if src is None or x in seen:
             t = self.d.otype[blk]
@@ -694,8 +700,8 @@ class Prover:
                 widened = True
                 # hulled with the states reached so far (which include the initial state): slot_range is a value
                 # range for some sources (a Saturation's limits, a table's values) and can exclude the initial
-                # condition -- the box then passed F(S) in S without containing step 0 (
-                # "bounded" with a wrap at step 0)
+                # condition -- without the hull the box could pass F(S) in S without containing step 0 (and
+                # report "bounded" with a wrap at step 0)
                 S = {x: hull(S[x], self.slot_range(x)) for x in states}
         return False, "no interval post-fixed point within the iteration budget (not proven; no claim of instability)"
 

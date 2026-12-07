@@ -1,8 +1,8 @@
 {
  "command": "cd <fxsim tree root> && python3 -I engine/fxslx < <skill dir>/examples/06_slx_read.json",
  "exit_code": 0,
- "wall_s": 0.55,
- "note": "Observed after generating the FIR model with example 05 in this release.",
+ "wall_s": 0.14,
+ "note": "Example output captured from fxsim. Long lists are trimmed to their first items.",
  "stdout": {
   "status": "ok",
   "design": {
@@ -75,19 +75,7 @@
     "_rels/.rels",
     "metadata/coreProperties.xml",
     "metadata/mwcoreProperties.xml",
-    "metadata/mwcorePropertiesExtension.xml",
-    "metadata/mwcorePropertiesReleaseInfo.xml",
-    "simulink/_rels/blockDiagram.json.rels",
-    "simulink/_rels/configSetInfo.json.rels",
-    "simulink/bddefaults.json",
-    "simulink/blockDiagram.json",
-    "simulink/configSet0.json",
-    "simulink/configSetInfo.json",
-    "simulink/graphicalInterface.json",
-    "simulink/modelDictionary.xml",
-    "simulink/systems/_rels/system_root.xml.rels",
-    "simulink/systems/system_4.xml",
-    "simulink/systems/system_root.xml"
+    "... 13 more"
    ],
    "assumed_defaults": {
     "x": [
@@ -117,7 +105,7 @@
    "unresolved_names": {},
    "referenced_models": {}
   },
-  "file_sha256": "ef614c91189972e91dac30fa6365f7f835b56ad0820ffcda681d4f52f245e336",
+  "file_sha256": "840ea7775c6560106ba6b09038eb2b1bde12574ae0511743378fa7863f1358fb",
   "input_sha256": "3595ac677dcbbcd47609aa03861ada3bfca94d34f6d6aadbb1b5e680474d33f1"
  }
 }

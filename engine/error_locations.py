@@ -7,10 +7,18 @@ def user_loc(req, where, message):
     'B\x1dd1') is located on the request's own block -- a stage's InitialCondition is the Tapped Delay's vinit; any
     other internal name is reported as its owner block -- and the message names the owner, not the internal block."""
     import re
-    if not isinstance(where, str) or not any(ch in where for ch in G.RESERVED_CHARS):
-        return where, message
     ub = ((req or {}).get("design") or {}).get("blocks") if isinstance(req, dict) else None
     ub = ub if isinstance(ub, dict) else {}
+    m = re.match(r"design\.blocks\.(.+)\[(\d+)\](\..*)?$", where) if isinstance(where, str) else None
+    if m and m.group(1) + "[%s]" % m.group(2) not in ub and isinstance(ub.get(m.group(1)), dict) and \
+            ub[m.group(1)].get("type") == "DirectLookupND" and \
+            str(ub[m.group(1)].get("InputsSelectThisObjectFromTable", "")).strip() == "Column":
+        # a row lookup of a fixed-point Column Direct Lookup Table (fxhdl.expand_dlut_column names it n[r])
+        n = m.group(1)
+        return "design.blocks.%s%s" % (n, m.group(3) or ""), str(message).replace(
+            "%s[%s]" % (n, m.group(2)), "%s (row %s of its table)" % (n, m.group(2)))
+    if not isinstance(where, str) or not any(ch in where for ch in G.RESERVED_CHARS):
+        return where, message
     m = re.match(r"design\.blocks\.([^\x1d\x1e\x1f]+)\x1dd(\d+)\.InitialCondition$", where)
     if m and (ub.get(m.group(1)) or {}).get("type") in ("TappedDelay", "TappedDelayEnabledSynchronous"):
         n = m.group(1)

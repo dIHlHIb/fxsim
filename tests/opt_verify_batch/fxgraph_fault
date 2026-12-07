@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""Test stand-in for engine/fxgraph: fxopt verify launches pass through the real tool, then a fault is applied
+(FXTEST_FAULT). Other callers run the real tool unchanged."""
+import hashlib, json, os, subprocess, sys
+real = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fxgraph.real")
+if os.environ.get("FXSIM_TRUSTED_CALLER") != "fxopt-verify":
+    os.execv(sys.executable, [sys.executable, real] + sys.argv[1:])
+data = sys.stdin.buffer.read()
+reqs = [l for l in data.decode().split("\n") if l.strip()]
+shas = [hashlib.sha256(l.encode()).hexdigest() for l in reqs]
+fault, target = os.environ.get("FXTEST_FAULT", ""), os.environ.get("FXTEST_TARGET", "")
+batch = len(reqs) > 1
+if os.environ.get("FXTEST_LOG"):
+    with open(os.environ["FXTEST_LOG"], "a") as f:
+        f.write(json.dumps({"batch": batch, "shas": shas}) + "\n")
+if batch and fault in ("refuse_batches", "refuse_batches_error"):
+    sys.exit(1)                                   # no reply at all: every set is launched on its own
+if fault == "hang_batch" and batch:
+    # the first reply, then a hang: the batch must stop after one request's budget and fall back
+    p = subprocess.run([sys.executable, real], input=data, capture_output=True)
+    sys.stdout.write(p.stdout.decode().splitlines()[0] + "\n"); sys.stdout.flush()
+    import time; time.sleep(120)
+    sys.exit(0)
+if fault == "exit1_all" or (fault == "exit1_singles" and not batch):
+    # every reply valid and complete, then an abnormal exit (systematic: every launch of this fxgraph)
+    p = subprocess.run([sys.executable, real], input=data, capture_output=True)
+    sys.stdout.write(p.stdout.decode())
+    sys.exit(1)
+if fault == "exit1_singles" and batch:
+    sys.exit(1)                                   # batches give nothing: the sets run alone, each exits 1
+p = subprocess.run([sys.executable, real], input=data, capture_output=True)
+out, rc = p.stdout.decode().splitlines(), p.returncode
+def error_for(sha):
+    return json.dumps({"status": "error", "code": "INTERNAL", "where": "test", "message": "injected", "input_sha256": sha})
+if fault in ("error", "refuse_batches_error") and target in shas and (batch or fault == "refuse_batches_error"):
+    out[shas.index(target)] = error_for(target); rc = 1
+if batch:
+    if fault == "missing": del out[len(out) // 2]
+    elif fault == "extra": out.append(out[-1])
+    elif fault == "reorder": out[0], out[1] = out[1], out[0]
+    elif fault == "badjson": out[len(out) // 2] = out[len(out) // 2][:-7]
+    elif fault == "samesize":
+        o = json.loads(out[len(out) // 2]); h = o["input_sha256"]; o["input_sha256"] = h[::-1]; out[len(out) // 2] = json.dumps(o)
+    elif fault == "crash":
+        sys.stdout.write(out[0] + "\n"); sys.stdout.flush(); os._exit(137)
+sys.stdout.write("".join(l + "\n" for l in out))
+sys.exit(rc)

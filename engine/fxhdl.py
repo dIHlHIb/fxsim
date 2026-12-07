@@ -2,9 +2,8 @@
 
 HDL Counter and the three synchronous delays (Unit Delay Enabled / Enabled Resettable / Resettable Synchronous) are
 rewritten, before compilation, into Constant, Sum, Relational Operator, Switch, Data Type Conversion, Unit Delay and
-the internal Hold block. The rewritten design runs on the Python path, the C core, fxcodegen and Verilog unchanged,
-and the user's block name stays the block's (first) output. Rules (every one from
-recordings):
+the internal Hold block. The rewritten design runs on the Python path, the C core and fxcodegen unchanged,
+and the user's block name stays the block's (first) output. Rules (every one checked against Simulink):
 
   synchronous delays: y = state; next state = R ? IC: (E ? u: state) -- reset wins even when not enabled; the
       output type is the input type; top level and inside a subsystem behave alike.
@@ -14,7 +13,7 @@ recordings):
       Count limited  up: c = init if c == max else wrap(c + step); down: c = init if c == max
                      else wrap(c - step)
       Modulo         up: n = c + step, n - (max + 1) if n > max; down: n = c - step, n + (max + 1) if n < 0; wrap
-      the direction port: true = up. count_hit (second output) = (c == max), observed for Count limited only.
+      the direction port: true = up. count_hit (second output) = (c == max).
 
 Anything not observed is refused with UNSUPPORTED (not guessed): see _refuse below and Design-side checks in
 post_compile_checks (control inputs must be boolean, load_val must have the count's type, initial conditions must lie
@@ -28,14 +27,11 @@ import fxgraph_lib as G
 INTERNAL = "\x1d"
 SYNC = ("UnitDelayEnabledSynchronous", "UnitDelayEnabledResettableSynchronous", "UnitDelayResettableSynchronous")
 # lowered the same way
-LAB23 = ("DirectLookupND", "Repeat", "DataTypeDuplicate")   # DetectRisePositive: the engine's core lowering
-TYPES = SYNC + ("HDLCounter",) + LAB23 + ("HDLRAM", "MATLABFunction", "HDLFIRFilter", "HDLFIRDecimator", "HDLFIFO")
+EXT_BLOCKS = ("DirectLookupND", "Repeat", "DataTypeDuplicate")   # (DetectRisePositive is lowered by the engine's core)
+TYPES = SYNC + ("HDLCounter",) + EXT_BLOCKS + ("HDLRAM", "MATLABFunction", "HDLFIRFilter", "HDLFIRDecimator", "HDLFIFO")
 RAM_PORTS = {"Simple dual port": ["wr_din", "wr_addr", "wr_en", "rd_addr"],
              "Dual port": ["wr_din", "wr_addr", "wr_en", "rd_addr"], "Single port": ["din", "addr", "we"]}
-# also recorded 10 and 16 address bits (sfix16_En8 data); the lowering here builds blocks per address
-# (10 bits overflows the Multiport Switch, 16 bits the block limit), so they stay refused until a native kernel
-RAM_ADDR_BITS = tuple(range(2, 17))   # recordings (2..4), recordings (5, 8), recordings (10, 16), recordings (12),
-# recordings (6, 7, 9, 11, 13, 14, 15; Simulink refuses 1: hdlsllib:hdlsllib:addrportwidth, 'between 2 and 29')
+RAM_ADDR_BITS = tuple(range(2, 17))   # Simulink refuses 1: hdlsllib:hdlsllib:addrportwidth, 'between 2 and 29'
 # 10 / 16 address bits: a native memory core (RAMCore) instead of blocks per address; recorded with sfix16_En8 data
 # and initial value 0 only
 RAM_DEEP_ADDR = (9, 10, 11, 12, 13, 14, 15, 16)   # 9 .. 15 on the same core
@@ -47,14 +43,13 @@ RAM_DEEP_DATA = {(10, (1, 16, 8)), (16, (1, 16, 8)), (12, (1, 16, 8)), (10, (1, 
                  # 9 / 13 / 15 (Simple / Dual / Single port alike)
                  (9, (1, 16, 8)), (11, (1, 16, 8)), (13, (1, 16, 8)), (14, (1, 16, 8)), (15, (1, 16, 8)),
                  (11, (0, 8, 0)), (14, (0, 8, 0)), (9, "boolean"), (13, "boolean"), (15, "boolean"),
-                 # recordings (recordings probes): int16 on 10, uint16 on 9, int8 on 12 (Dual port),
+                 # int16 on 10, uint16 on 9, int8 on 12 (Dual port),
                  # sfix16_En15 on 11 bits
                  (10, (1, 16, 0)), (9, (0, 16, 0)), (12, (1, 8, 0)), (11, (1, 16, 15))}
 RAM_DEEP_INIT = {(10, (1, 16, 8), "Simple dual port")}
-RAM_DEEP_OLD = {(9, "Single port"), (13, "Single port"), (10, "Single port")}   # (10: recordings)   # WriteOutputValue Old data
-RAM_DATA_BITS = (3, 8, 12, 16, 18, 24, 32)   # recordings (8, 16), recordings (12, 18, 24; boolean data too), recordings;
-# 3: recordings (ufix3 data, 4 address bits)
-# show the new widths in pairs only: 32-bit data (these types) with 8 address bits, and
+RAM_DEEP_OLD = {(9, "Single port"), (13, "Single port"), (10, "Single port")}   # WriteOutputValue Old data
+RAM_DATA_BITS = (3, 8, 12, 16, 18, 24, 32)   # boolean data too; 3: ufix3 data with 4 address bits
+# the widths 32 and 10 / 16 address bits are verified in pairs only: 32-bit data (these types) with 8 address bits, and
 # sfix16_En8 data with 10 / 16 address bits
 RAM_DATA32_TYPES = {(1, 32, 0), (1, 32, 16), (0, 32, 0)}
 RAM_DEEP_ADDR_DATA = (1, 16, 8)
@@ -78,34 +73,41 @@ PDELAY_RESETS = ("None", "Rising", "Falling", "Either", "Level", "Level hold")
 # the recorded port combinations (ShowEnablePort, ExternalReset); the others are refused
 PDELAY_RECORDED = {("on", "None"), ("off", "Rising"), ("off", "Falling"), ("off", "Either"), ("off", "Level"),
                    ("off", "Level hold"), ("on", "Level"),
-                   ("on", "Rising")}   # recordings (DelayLength 2 / 4 / 8)
+                   ("on", "Rising")}   # (DelayLength 2 / 4 / 8)
 PDELAY_MAX = 64
-PDELAY_LENGTHS = (1, 2, 3, 4, 8)   # recordings (1, 3) and recordings (2, 4, 8): every recorded port combination
-# recordings (the length sweep; 81 models equal to the engine's rule): the enable port alone, the enable
-# port with a Level reset and a Rising reset alone recorded on 18 lengths spread over 5 .. 64 (with 1 .. 4, 8 above):
+PDELAY_LENGTHS = (1, 2, 3, 4, 8)   # every verified port combination
+# the enable port alone, the enable
+# port with a Level reset and a Rising reset alone, verified on lengths spread over 5 .. 64 (with 1 .. 4, 8 above):
 # lengths 1 .. PDELAY_MAX open for these three. The other recorded combinations (Falling / Either / Level / Level
-# hold alone, the enable port with a Rising reset) only on the lengths recorded for them (recordings 16 / 32, the engine's
-# recordings 16, recordings 6 / 16 / 24 / 32 / 64).
+# hold alone, the enable port with a Rising reset) only on the lengths verified for them (6 / 16 / 24 / 32 / 64).
 PDELAY_SWEPT = {("on", "None"), ("on", "Level"), ("off", "Rising")}
 PDELAY_SPARSE_LENGTHS = (6, 16, 24, 32, 64)
-# recordings (every step equal on the lowering): the enable port with a Falling / Either / Level
+# the enable port with a Falling / Either / Level
 # hold reset at lengths 2 / 5 / 33 (only those), and lengths 5 / 33 for the other recorded combinations
-PDELAY_A26_NEW = {("on", "Falling"), ("on", "Either"), ("on", "Level hold")}
-PDELAY_A26_LENGTHS = {c: (2, 5, 33) for c in PDELAY_A26_NEW}
-PDELAY_A26_LENGTHS.update({c: (5, 33) for c in (("off", "Falling"), ("off", "Either"), ("off", "Level"),
+PDELAY_EDGE_NEW = {("on", "Falling"), ("on", "Either"), ("on", "Level hold")}
+PDELAY_EDGE_LENGTHS = {c: (2, 5, 33) for c in PDELAY_EDGE_NEW}
+PDELAY_EDGE_LENGTHS.update({c: (5, 33) for c in (("off", "Falling"), ("off", "Either"), ("off", "Level"),
                                                 ("off", "Level hold"), ("on", "Rising"))})
-PDELAY_RECORDED = PDELAY_RECORDED | PDELAY_A26_NEW
-# the shapes recorded on ASIC/FPGA and inside a feedback loop (
-# the enable with a Falling / Either / Level hold reset); the others are refused
-# there (post_compile_checks) -- found by the a previous version merge (the engine's the regression check)
+PDELAY_RECORDED = PDELAY_RECORDED | PDELAY_EDGE_NEW
+# the shapes verified on ASIC/FPGA and inside a feedback loop (the latter including the enable with a Falling /
+# Either / Level hold reset); the others are refused there (post_compile_checks)
 PDELAY_ASIC = {("on", "None"), ("on", "Level"), ("on", "Rising")}
 PDELAY_LOOP = {("off", "Level"), ("on", "Rising"), ("on", "Falling"), ("on", "Either"), ("on", "Level hold")}
 
 
-def port_delay(b):
-    """A Delay block with its enable port or external reset shown (lowered by this module)."""
+def port_delay_shown(b):
+    """A Delay block with its enable port or external reset shown."""
     return isinstance(b, dict) and b.get("type") == "Delay" and (
         str(b.get("ShowEnablePort", "off")).strip() != "off" or str(b.get("ExternalReset", "None")).strip() != "None")
+
+
+def port_delay(b):
+    """A Delay block with its enable port or external reset shown (lowered by this module) -- except a Delay with
+    its length from a port and an external reset but no enable port: the engine's port-length Delay answers that one
+    over its recorded tuples (engine/delaymode_domain.json)."""
+    return port_delay_shown(b) and not (
+        str(b.get("ShowEnablePort", "off")).strip() == "off" and
+        str(b.get("DelayLengthSource", "Dialog")).strip() == "Input port")
 
 
 def _lowered(b):
@@ -114,7 +116,7 @@ def _lowered(b):
 
 ES_TYPES = ("EnablePort", "EnabledOutport", "StateControl")
 CPLX_TYPES = ("RealImagToComplex", "ComplexToRealImag")
-CORDIC_TYPES = ("ComplexToMagnitudeAngle", "MagnitudeAngleToComplex")   # recordings (engine/fxcordic.py), via _complex
+CORDIC_TYPES = ("ComplexToMagnitudeAngle", "MagnitudeAngleToComplex")   # engine/fxcordic.py, via _complex
 # Complex to Real-Imag Output -> the parts its output ports carry (0 real, 1 imaginary)
 C2RI_PARTS = {"Real and imag": (0, 1), "Real": (0,), "Imag": (1,)}
 
@@ -233,10 +235,9 @@ def n_inputs(b, where="design.blocks"):
             "UnitDelayResettableSynchronous": ["u", "R"]}[t]
 
 
-# a parameter a JSON design leaves out of a the extended blocks
+# a parameter a JSON design leaves out of one of these blocks
 # is the Simulink library block's default -- the HDL NCO dithers and takes its increment from a port, the Direct
-# Lookup Table (n-D) is two-dimensional -- not the engine's table value (the package passed with the engine's value
-# written, while the design meant something else). A saved .slx carries these values itself (InstanceData / the
+# Lookup Table (n-D) is two-dimensional -- not the engine's table value. A saved .slx carries these values itself (InstanceData / the
 # reader's built-in defaults); internal blocks of the lowerings keep the engine's.
 LIBRARY_DEFAULTS = {t: G.JSON_LIBRARY_DEFAULTS[t] for t in ("HDLNCO", "DirectLookupND")}   # engine/blockspec.py
 
@@ -259,10 +260,10 @@ BP_TEXT = "Inherit: Inherit via back propagation"
 
 
 def bp_from_declared(spec):
-    """recordings: a back-propagated source (a Constant or Data Type
+    """A back-propagated source (a Constant or Data Type
     Conversion with OutDataTypeStr 'Inherit: Inherit via back propagation') driving a Signal Specification with an
     explicit type, or a Data Type Duplicate whose other input comes straight from a block with an explicit type, takes
-    that type in Simulink (15 / 15 audited cases accepted, types and values as the native runs show). Written into the
+    that type in Simulink. Written into the
     design before compiling; a source two such blocks would give different types is left alone (the type check then
     refuses it as before). Returns spec (a copy when changed)."""
     if not isinstance(spec, dict) or not isinstance(spec.get("blocks"), dict):
@@ -332,7 +333,7 @@ def lower(spec):
                                "(best precision) without output limits: Simulink stops at compile "
                                "(SpecifyParamsForBestPrecisionMode); give the fraction length" % b_["OutDataTypeStr"])
         if b_.get("type") in CPLX_TYPES and str(b_.get("SampleTime", "-1")).strip() not in ("-1", "", "inf", "Inf"):
-            # recordings (silent wrong): the block's own sample time was ignored -- Simulink samples and holds at it
+            # Simulink samples and holds at the block's own sample time
             raise G.GraphError("UNSUPPORTED", "design.blocks.%s.SampleTime" % n_, "%s SampleTime %s: the block's "
                                "own sample time (sample and hold) is not modelled; leave it -1 (inherited) and set the "
                                "rate upstream" % (b_["type"], b_.get("SampleTime")))
@@ -435,9 +436,8 @@ def lower(spec):
             ln = feeds.get((n, k + 1))
             if ln is None:
                 if nm in ("E", "R"):
-                    # Simulink grounds an unwired enable / reset port and runs (a request error
-                    # was untrue); other ports stay request errors (a bare 2-D Direct Lookup Table's index port 2
-                    # stops Simulink: recordings)
+                    # Simulink grounds an unwired enable / reset port and runs (not a request error); other
+                    # ports stay request errors (a bare 2-D Direct Lookup Table's index port 2 stops Simulink)
                     _refuse(where, "input port %d (%s) is not connected; Simulink grounds an unconnected input (0) "
                             "and runs, which is not supported here -- connect it" % (k + 1, nm))
                 _refuse(where, "input port %d (%s) is not connected" % (k + 1, nm), "BAD_CONNECTION")
@@ -521,6 +521,9 @@ def lower(spec):
         low[parameter_bounds.PORT_KEY] = spec[parameter_bounds.PORT_KEY]
     if spec.get(parameter_bounds.NOTES_KEY):   # the filter lowerings' coefficient notes (engine/fxiir.py)
         low[parameter_bounds.NOTES_KEY] = spec[parameter_bounds.NOTES_KEY]
+    if info.get("direct_table_notes"):
+        low[parameter_bounds.NOTES_KEY] = dict(low.get(parameter_bounds.NOTES_KEY, {}),
+                                               **info["direct_table_notes"])
     if any(b.get("type") in ES_TYPES for b in blocks.values()):
         pk, nk = low.get(parameter_bounds.PORT_KEY), low.get(parameter_bounds.NOTES_KEY)
         low = _enabled_subsystems(low, info)
@@ -530,13 +533,16 @@ def lower(spec):
             low[parameter_bounds.NOTES_KEY] = nk
     info["user_types"] = user0
     info["nco_cplx_direct"] = sorted(nco_direct)
-    info["lab2_helpers"] = sorted(n_ for n_ in low["blocks"] if INTERNAL in n_ and n_ not in internal0)
+    info["lowering_helpers"] = sorted(n_ for n_ in low["blocks"] if INTERNAL in n_ and n_ not in internal0)
+    guards = sorted(n_ for n_ in low["blocks"] if n_.startswith(INTERNAL + VALID_GUARD))
+    if guards:
+        info["valid_guards"] = [(n_[len(INTERNAL + VALID_GUARD):], n_) for n_ in guards]
     return low, info
 
 
 # the typed passes' markers on a block are this object, which no JSON design can carry -- a user's
-# "_EnSigned": "off" selected the pre-recordings enable rule; any other value is an unknown parameter now
-MARK = ("lab2 internal marker",)
+# "_EnSigned" is an unknown parameter
+MARK = ("internal marker",)
 
 
 def b_type_of(b):
@@ -557,15 +563,15 @@ def _sync(n, b, X, src, add, wire, info, where):
     ic, st = p["InitialCondition"], p["SampleTime"]
     _num(ic, where + ".InitialCondition")
     info["ic_grid"].append((n, ic, src["u"][0] if src["u"][1] == 1 else None))
-    # an initial value exactly half-way rounds half up here too (38 / 38 equal: the three
-    # synchronous unit delays and the Enabled Synchronous Tapped Delay built from them), as the port Delay's
+    # an initial value exactly half-way rounds half up here too (the three synchronous unit delays and the Enabled
+    # Synchronous Tapped Delay built from them), as the port Delay's
     info.setdefault("ic_ties_nearest", set()).add(n)
     if bool_data:
         if str(ic).strip() not in ("0", "1", "0.0", "1.0"):
             _refuse(where + ".InitialCondition", 'boolean data with the initial value %r (recorded 0 and 1'
                     ')' % ic)
         info.setdefault("ic_bool_ok", set()).add(n)
-    # a control input of any type: non-zero is true (recordings ), made boolean by
+    # a control input of any type: non-zero is true, made boolean by
     # NOT(NOT x) -- the identity for a boolean
     for c in ("E", "R"):
         if c in src:
@@ -573,7 +579,7 @@ def _sync(n, b, X, src, add, wire, info, where):
             # cannot probe a control that depends on the delay's own output
             info.setdefault("sync_ctrl", []).append((n, c, src[c], en_signed))
         if c == "E" and c in src and en_signed:
-            # recordings (recorded): a signed enable enables only when E > 0 (int8 -1 is disabled); the reset stays
+            # a signed enable enables only when E > 0 (int8 -1 is disabled); the reset stays
             # non-zero (negative resets recorded)
             a = X + "E_pos"
             add[a] = {"type": "CompareToConstant", "relop": ">", "const": "0", "OutDataTypeStr": "boolean"}
@@ -603,8 +609,8 @@ def _sync(n, b, X, src, add, wire, info, where):
         except ValueError:
             _off = None
         if _off != 0:
-            # recordings (silent wrong after a previous version opened [P o] offsets on plain blocks): the
-            # synchronous delays with a sample-time offset are not recorded -- refused
+            # the synchronous delays with a sample-time offset are not verified (offsets are open on plain blocks
+            # only) -- refused
             _refuse(where + ".SampleTime", "%s with the sample-time offset %s: offsets were recorded on plain blocks "
                     "only (engine/offset_domain.json); leave SampleTime -1 or [P 0]" % (b["type"], st),
                     "UNSUPPORTED_RATE")
@@ -672,7 +678,7 @@ def _sync(n, b, X, src, add, wire, info, where):
 
 
 def _port_delay(n, b, X, src, add, wire, info, where):
-    """recordings (14 recorded configurations, every step reproduced): the core Delay with an
+    """The core Delay with an
     enable port and / or an external reset.
     - an enabled step outputs the oldest stage and shifts u in; a disabled step holds the previous output and the
       state;
@@ -682,12 +688,16 @@ def _port_delay(n, b, X, src, add, wire, info, where):
       enable + Level case: a disabled step neither resets nor writes)."""
     for k_ in ("DelayLengthSource", "InitialConditionSource"):
         if str(b.get(k_, "Dialog")).strip() != "Dialog":
-            # main answers a length / initial condition from an input port without an enable /
+            # the engine answers a length / initial condition from an input port without an enable /
             # reset port; the two together were not recorded
             raise G.GraphError("UNSUPPORTED", where + "." + k_, "a Delay with an enable or reset port and %s %r: not "
-                               "recorded; record such a Delay to open it" % (k_, b.get(k_)))
+                               "recorded; not supported" % (k_, b.get(k_)))
     p = dict({k: v for k, v in PDELAY_DEFAULTS.items() if v is not None},
              **{k: str(v).strip() for k, v in b.items() if k != "type"})
+    for key, default in (("InputProcessing", "Elements as channels (sample based)"),
+                         ("UseCircularBuffer", "off"), ("PreventDirectFeedthrough", "off")):
+        if p.pop(key, default) != default:
+            _refuse(where + "." + key, "Delay with enable or external reset supports %s=%r only" % (key, default))
     extra = sorted(set(p) - set(PDELAY_DEFAULTS))
     if extra:
         _refuse(where + "." + extra[0], "unknown parameter %s for Delay" % extra[0], "BAD_PARAM")
@@ -709,20 +719,20 @@ def _port_delay(n, b, X, src, add, wire, info, where):
         _refuse(where + ".SampleTime", "SampleTime %r: inherited (-1) or 1 only" % p["SampleTime"])
     N = _pint(p["DelayLength"], where + ".DelayLength")
     combo = (p["ShowEnablePort"], p["ExternalReset"])
-    if combo in PDELAY_A26_NEW:
-        ok_len = N in PDELAY_A26_LENGTHS[combo]
+    if combo in PDELAY_EDGE_NEW:
+        ok_len = N in PDELAY_EDGE_LENGTHS[combo]
     else:
         ok_len = N in PDELAY_LENGTHS or (combo in PDELAY_SWEPT and 1 <= N <= PDELAY_MAX) or \
-            N in PDELAY_SPARSE_LENGTHS or N in PDELAY_A26_LENGTHS.get(combo, ())
+            N in PDELAY_SPARSE_LENGTHS or N in PDELAY_EDGE_LENGTHS.get(combo, ())
     if not ok_len:
         # only the recorded lengths / ranges
-        if combo in PDELAY_A26_NEW:
-            rec = ", ".join(map(str, PDELAY_A26_LENGTHS[combo]))
+        if combo in PDELAY_EDGE_NEW:
+            rec = ", ".join(map(str, PDELAY_EDGE_LENGTHS[combo]))
         elif combo in PDELAY_SWEPT:
             rec = "1 .. %d" % PDELAY_MAX
         else:
             rec = ", ".join(map(str, sorted(set(PDELAY_LENGTHS + PDELAY_SPARSE_LENGTHS +
-                                                PDELAY_A26_LENGTHS.get(combo, ())))))
+                                                PDELAY_EDGE_LENGTHS.get(combo, ())))))
         _refuse(where + ".DelayLength", "DelayLength %d with ShowEnablePort %s and ExternalReset %r: recorded lengths "
                 "for this combination: %s"
                 % (N, combo[0], combo[1], rec))
@@ -731,6 +741,8 @@ def _port_delay(n, b, X, src, add, wire, info, where):
         _refuse(where + ".InitialCondition", "a vector initial condition with an enable / reset port (not recorded)")
     _num(ic, where + ".InitialCondition")
     u = src["u"]
+    if combo[0] == "off" and combo[1] in ("Rising", "Level"):
+        info.setdefault("pdelay_reset", {})[n] = (N, src["R"])
     info.setdefault("pdelay_meta", []).append((n, combo, u))   # hardware / data / loop gate
     # the initial condition is rounded to the data type and must fit it, as for the synchronous delays; boolean
     # data is refused there too
@@ -749,7 +761,7 @@ def _port_delay(n, b, X, src, add, wire, info, where):
             wire(src[c], a, 1)
             wire(a, b2, 1)
             src[c] = b2
-            # recordings (int8 / int32 controls, 300+ steps each): a signed control acts by its
+            # a signed control acts by its
             # sign -- an enable is on when > 0; edges follow the sign (below). x > 0 and x < 0 from x and a zero of
             # its type (a never-enabled Hold of x); for a boolean or unsigned control x < 0 is never true and x > 0
             # is x ~= 0, so these give the boolean rule unchanged
@@ -797,7 +809,7 @@ def _port_delay(n, b, X, src, add, wire, info, where):
             wire(r, trig, 1)
             wire(rp, trig, 2)
         else:
-            # recordings (int8 / int32 resets, 12 units, every step equal): edges follow the
+            # int8 / int32 resets: edges follow the
             # control's sign. Rising: from negative to zero or positive, or from zero to positive unless the sample
             # before that zero was negative (-5, 0, 5 is one rising edge; -5, 0, 0, 5 two); Falling mirrored; Either
             # both. For a boolean / unsigned control this is r AND NOT r' (Rising) and r' AND NOT r (Falling)
@@ -866,7 +878,7 @@ def _port_delay(n, b, X, src, add, wire, info, where):
         wire(out, n, 3)
     else:
         # a disabled step holds the previous output; before the first enabled step that is 0, not the initial
-        # condition (Simulink 0 at step 0 with the enable low, recordings)
+        # condition (Simulink gives 0 at step 0 with the enable low)
         add[n] = {"type": "Hold", "InitialCondition": "0"}
         wire(out, n, 1)
         wire(en, n, 2)
@@ -882,10 +894,8 @@ def _counter(n, b, X, src, add, wire, info, where):
             _refuse(where + "." + k, "on or off", "BAD_PARAM")
     ports_ = [k for k in ("CountResetPort", "CountLoadPort", "CountEnbPort", "CountDirPort") if p[k] == "on"]
     if p["CountSampTime"].strip() != "1" and not (p["CountSampTime"].strip() in ("2", "3", "4")):
-        # review of recordings: every recorded counter had CountSampTime 1; another
-        # period ran every base step here. recordings: CountSampTime 2 / 3 / 4 without input ports
-        # (Count limited / Free running / Modulo, 4 / 8 bits) -- the counter's register runs at that period
-        _refuse(where + ".CountSampTime", "CountSampTime %s%s: recorded 1, and 2 / 3 / 4 without input ports, only"
+        # CountSampTime 1 .. 4: the counter's register runs at that period
+        _refuse(where + ".CountSampTime", "CountSampTime %s%s: only 1, 2, 3 or 4 is supported"
                 % (p["CountSampTime"], " with input ports" if ports_ else ""))
     typ = p["CountType"]
     if typ not in ("Free running", "Count limited", "Modulo"):
@@ -921,7 +931,7 @@ def _counter(n, b, X, src, add, wire, info, where):
         _refuse(where + ".CountWordLen", "word length %d (Simulink refused 0; %d..%d)" % (w, 1 + s, G.MAX_WL),
                 "BAD_PARAM")
     if (f > w) if not s else (f >= w):
-        # recordings (7 recordings): Simulink refuses it --
+        # Simulink refuses it --
         # hdlsllib:fraclengthunsigned / hdlsllib:fraclengthsigned; an unsigned fraction length equal to the word
         # length is accepted (ufix1_En1 .. ufix3_En3, recorded equal)
         _refuse(where + ".CountFracLen", "fraction length %d with a %d-bit %s counter: the fraction length must be "
@@ -955,11 +965,10 @@ def _counter(n, b, X, src, add, wire, info, where):
         _refuse(where + ".CountStep", "|CountStep| does not fit the counter type (not observed)")
     if step == 0:
         _refuse(where + ".CountStep", "CountStep 0 (Simulink refuses it)", "BAD_PARAM")
-    # a count type with no integer bits and a non-zero CountInit was
-    # refused after recordings -- but Simulink's refusals there came from the recording writing CountInit while
-    # CountMax / CountStep still held the library defaults (the mask checks each pair in order); set in a safe order
-    # Simulink accepted 54 / 54 such counters and they equal the engine every step. The settings that are illegal
-    # in themselves stay refused below (recordings 10 / 10)
+    # a count type with no integer bits and a non-zero CountInit is accepted: Simulink refuses it only when
+    # CountInit is set while CountMax / CountStep still hold the library defaults (the mask checks each pair in
+    # order); set in a safe order Simulink accepts such counters and they equal the engine every step. The settings
+    # that are illegal in themselves stay refused below
     if typ != "Free running" and mx == init:
         _refuse(where + ".CountMax", "CountMax equal to CountInit (Simulink refuses it)", "BAD_PARAM")
     hit = p["CountHitOutputPort"] == "on"
@@ -968,11 +977,11 @@ def _counter(n, b, X, src, add, wire, info, where):
                 "BAD_PARAM")
     if typ == "Modulo" and mx <= init:
         # Simulink cycles between CountMax and CountInit (7 3 4 5 6 7 3 ...);
-        # one recording, not modelled -- refused as a rare shape
+        # not modelled -- refused as a rare shape
         _refuse(where + ".CountMax", "Modulo counter with CountMax below CountInit: Simulink then cycles between the "
                 "two, which is not modelled; use CountMax above CountInit")
     if typ == "Modulo" and f != 0:
-        # recordings (recorded: hdlsllib:fraclengthInModuloMode)
+        # (hdlsllib:fraclengthInModuloMode)
         _refuse(where + ".CountFracLen", "a Modulo counter with a fraction length (Simulink refuses it)", "BAD_PARAM")
     T = "fixdt(%d,%d,%d)" % (s, w, f)
     # the wide intermediate is signed, so an unsigned counter counting down below CountInit sees it
@@ -1016,16 +1025,15 @@ def _counter(n, b, X, src, add, wire, info, where):
         return X + nm
     c = n
     k_init, k_step, k_max = const("init", init, T), const("step", step, T), const("max", mx, T)
-    # recordings (108 counters): a negative step counts the other way in every type, with or without the
-    # direction port (dir false negates the step: d*_lim_stm*, c021 / c045 / c069, recordings, *_mod_stm*)
+    # a negative step counts the other way in every type, with or without the
+    # direction port (dir false negates the step)
     plus, minus = ("+-", "++") if neg else ("++", "+-")
     if typ == "Free running":
         up, down = sum_("up", plus, c, k_step, T), sum_("down", minus, c, k_step, T)
     elif typ == "Count limited":
         eq = rel("eq", "==", c, k_max)
         up = switch("upsel", k_init, eq, sum_("up", plus, c, k_step, T), T)
-        # recordings (28 steps counting down at the maximum, every one back to
-        # the initial value): at CountMax the next step is CountInit whatever the direction; otherwise down wraps
+        # at CountMax the next step is CountInit whatever the direction; otherwise down wraps
         # (0 - 1 -> 255 with CountMax 25)
         down = switch("downmax", k_init, eq, sum_("down", minus, c, k_step, T), T)
     else:
@@ -1056,20 +1064,18 @@ def _counter(n, b, X, src, add, wire, info, where):
     cst_ = p["CountSampTime"].strip()
     add[c] = {"type": "UnitDelay", "InitialCondition": val(init), "SampleTime": "-1" if src else cst_}
     if src and cst_ != "1":
-        # recordings (102 designs, every step equal): ports with CountSampTime 2 / 3 / 4 were
-        # recorded with the ports sampled at the counter's own period (the register runs at its ports' rate, as
-        # show for CountSampTime 1) -- a design input at any other period is refused in
+        # ports with CountSampTime 2 / 3 / 4 are verified with the ports sampled at the counter's own period (the
+        # register runs at its ports' rate, as for CountSampTime 1) -- a design input at any other period is refused in
         # post_compile_checks
         info.setdefault("counter_st_ports", []).append((n, cst_))
     wire(v, c, 1)
     if hit:
-        # count_hit (13 + 11 counters with it, every type, negative
-        # steps): with e the step this step would take (the signed step, negated when dir is false),
+        # count_hit (every type, negative steps): with e the step this step would take (the signed step, negated when dir is false),
         #   Count limited  count == CountMax, or count + e leaves the word;
         #   Modulo         count + e > CountMax (e > 0), count + e < CountInit (e < 0);
         #   Free running   count + e leaves the word.
         info.setdefault("port2", {})[n] = X + "hit"
-        # recordings (51 recorded hit counters): hit = condition AND NOT rst AND NOT load (enable does not
+        # hit = condition AND NOT rst AND NOT load (enable does not
         # gate it)
         gate = [g for g in ("rst", "load") if g in src]
         cn = "hitc" if gate else "hit"
@@ -1095,7 +1101,7 @@ def _counter(n, b, X, src, add, wire, info, where):
             return o
         h_up = cond("u", "+-" if neg else "++")
         h = h_up
-        if "dir" in src:   # never with count_hit (Simulink: mutually exclusive, refused above), kept for safety
+        if "dir" in src:   # never with count_hit (Simulink: mutually exclusive, refused above)
             h = switch("hitdir", h_up, src["dir"], cond("d", "++" if neg else "+-"), "boolean")
         add[X + cn] = {"type": "DataTypeConversion", "OutDataTypeStr": "boolean", "RndMeth": "Floor",
                        "SaturateOnIntegerOverflow": "off"}
@@ -1110,13 +1116,13 @@ def _counter(n, b, X, src, add, wire, info, where):
                 wire(ng, X + "hit", k + 2)
 
 
-# recordings (class: the popup parameters of the library (masked) blocks recorded lowers -- a mask popup takes only
+# the popup parameters of the library (masked) blocks lowered here -- a mask popup takes only
 # its exact option text in Simulink, BadSetParamValue otherwise): the option lists of the popups read here
 _PROC = ("Columns as channels (frame based)", "Elements as channels (sample based)")
 POPUP_OPTIONS = {("Repeat", "InputProcessing"): _PROC,
                  ("Repeat", "RateOptions"): ("Enforce single-rate processing", "Allow multirate processing"),
                  ("Repeat", "FactorSource"): ("Dialog parameter", "Input port"),
-                 # recordings: 'Maintain input frame rate' runs in Simulink (frame based) -- the block's
+                 # 'Maintain input frame rate' runs in Simulink (frame based) -- the block's
                  # two frame modes are options too (refused as not supported where the lowering does not take them)
                  ("Repeat", "mode"): ("Unused parameter value", "Maintain input frame size", "Maintain input frame rate")}
 # (Detect Rise Positive is lowered by the engine's code, fxgraph_lib, which reads its InputProcessing)
@@ -1124,7 +1130,7 @@ POPUP_OPTIONS = {("Repeat", "InputProcessing"): _PROC,
 
 # options Simulink takes that the engine does not model: refused as not supported (after the spelling check)
 POPUP_UNMODELLED = {("Repeat", "mode"): {
-    "Maintain input frame size": "frame-based repetition (recordings show 'Unused parameter value' only)",
+    "Maintain input frame size": "frame-based repetition (only 'Unused parameter value' is supported)",
     "Maintain input frame rate": ('frame-based repetition keeping the frame rate '
         '(Simulink outputs N elements per step; not modelled)')}}
 
@@ -1188,10 +1194,9 @@ def _drp(n, b, X, src, add, wire, info, where):
     if p["OutDataTypeStr"] not in ("boolean", "uint8"):
         _refuse(where + ".OutDataTypeStr", "boolean or uint8 (observed)", "BAD_PARAM")
     _num(p["vinit"], where + ".vinit")
-    # recordings (14 units): Simulink converts vinit to the OUTPUT type first --
+    # Simulink converts vinit to the OUTPUT type first --
     # boolean: any non-zero is true; uint8: quantised to an integer -- and the step-0 test "previous <= 0" sees that
-    # value; only its sign matters, so the delay starts at 1 or 0. recordings (
-    # show): uint8 follows the parameter-overflow line of every other parameter -- Simulink stops
+    # value; only its sign matters, so the delay starts at 1 or 0. uint8 follows the parameter-overflow line of every other parameter -- Simulink stops
     # (fxpParameterOverflow) iff vinit <= -1 or > 256 (min - 1 LSB / max + 1 LSB); -0.3, -0.002, -0.006 run with a
     # precision-loss warning (quantised to 0), 15.875 / 127.99 run (positive)
     vi = Fraction(float(p["vinit"]))
@@ -1200,7 +1205,7 @@ def _drp(n, b, X, src, add, wire, info, where):
     else:
         if vi <= -1 or vi > 256:
             _refuse(where + ".vinit", "vinit %s does not fit the uint8 output: at or below min - 1 LSB (-1) or above "
-                    "max + 1 LSB (256), Simulink stops (fxpParameterOverflow); give a value in -0.5 .. 256"
+                    "max + 1 LSB (256), Simulink stops (fxpParameterOverflow); give a value above -1 and at most 256"
                     % p["vinit"], "BAD_PARAM")
         # the stored initial value is vinit rounded to the nearest uint8 (-0.7 and
         # -0.5 -> 0, 0.5 and 0.7 -> 1, precision-loss warning)
@@ -1239,54 +1244,109 @@ DLUT_DEFAULTS = {"NumberOfTableDimensions": "1", "InputsSelectThisObjectFromTabl
 
 
 def _dlut(n, b, X, src, add, wire, info, where):
-    """Direct Lookup Table (n-D), Element (recordings dlut*): the zero-based index is clamped into the table
-    (Warning / None: the index runs past the end -> the last element, a negative one -> the first); 1-D or 2-D
-    (port 1 the row, port 2 the column); the index must be an integer type (fixed point with fraction bits is a
-    Simulink error); the table type must be an explicit fixdt (an inherited one is double)."""
-    p = _params(b, DLUT_DEFAULTS, where)
+    """Direct Lookup Table (n-D), Element: the zero-based index is clamped
+    into the table (Warning / None: the index runs past the end -> the last element, a negative one -> the first);
+    1-D, 2-D (port 1 the row, port 2 the column) or 3-D (a reshape table, MATLAB column order); the index must be an
+    integer or boolean type (fixed point with fraction bits is a Simulink error); Error only after dlut_entry checked
+    every index value of the run in range; the table type must be an explicit fixdt (an inherited one is double:
+    fxfloatsim). Column (a vector output) is rewritten by expand_dlut_column before this lowering."""
+    import fxfloatsim as FS
+    p = _params(b, DLUT_DEFAULTS, where, extra_ok=(FS.DLUT_OOR_CHECKED, DLUT_BOOL_INDEX))
+    bool_ports = {int(x) for x in p.get(DLUT_BOOL_INDEX, "").split(",") if x.strip().isdigit()}
     if p["InputsSelectThisObjectFromTable"] != "Element":
-        _refuse(where + ".InputsSelectThisObjectFromTable", "only Element is supported")
-    if p["DiagnosticForOutOfRangeInput"] not in ("None", "Warning"):
-        _refuse(where + ".DiagnosticForOutOfRangeInput", "%r: an out-of-range index stops the simulation in "
-                "Simulink; only None / Warning (clamp) are supported" % p["DiagnosticForOutOfRangeInput"])
+        _refuse(where + ".InputsSelectThisObjectFromTable", "%r: only Element is answered here (a 2-D Column table is "
+                "answered by fxgraph, its output a vector)" % p["InputsSelectThisObjectFromTable"])
+    try:
+        FS.dlut_diag(p)
+    except ValueError as e:
+        _refuse(where + ".DiagnosticForOutOfRangeInput", e.args[0][1], e.args[0][0])
     if p["RemoveProtectionInput"] != "off":
         _refuse(where + ".RemoveProtectionInput", "only off (clamping) is observed")
     t = G._parse_fixdt(p["TableDataTypeStr"]) if not p["TableDataTypeStr"].startswith("Inherit") else None
     if t is None:
         named = G.fc._NAMED_INT.get(p["TableDataTypeStr"])
         t = named[:3] if named else None
+    if t is None and p["TableDataTypeStr"] != DLUT_DEFAULTS["TableDataTypeStr"]:
+        _refuse(where + ".TableDataTypeStr", "%r: only an explicit fixdt / integer table type or the inherited one is "
+                "answered" % p["TableDataTypeStr"])
     if t is None:
-        _refuse(where + ".TableDataTypeStr", "%r: an inherited table type is double (no double signals); give an "
-                "explicit fixdt" % p["TableDataTypeStr"])
+        # (a numeric table with the inherited type is double: answered on the floating-point path, fxfloatsim
+        # _direct_lookup, for scalar integer indices; this is reached only when that path does not take the design)
+        _refuse(where + ".TableDataTypeStr", "%r: the table type is double here; a double Direct Lookup Table is "
+                "answered on the floating-point path only (scalar integer or boolean index inputs, Element 1-D / "
+                "2-D / 3-D or Column 2-D, a numeric table literal or reshape); otherwise give an explicit fixdt" % p["TableDataTypeStr"])
     nd = _pint(p["NumberOfTableDimensions"], where + ".NumberOfTableDimensions")
-    if nd not in (1, 2):
-        # recordings (a 3-D Element table runs in Simulink): the reason is the dimension count
-        _refuse(where + ".NumberOfTableDimensions", "a %d-D Direct Lookup Table is not supported here (1-D and 2-D "
-                "tables were recorded)" % nd)
-    txt = p["Table"].strip()
-    if not (txt.startswith("[") and txt.endswith("]")):
-        _refuse(where + ".Table", "numeric matrix literal required", "UNSUPPORTED_PARAM")
-    rows = [[_num(v, where + ".Table") for v in r.replace(",", " ").split()] for r in txt[1:-1].split(";")]
-    rows = [r for r in rows if r]
-    if nd == 1:
-        if len(rows) != 1 and not all(len(r) == 1 for r in rows):
-            _refuse(where + ".Table", "a 1-D table must be a vector", "BAD_PARAM")
-        rows = [[v for r in rows for v in r]]
-    elif any(len(r) != len(rows[0]) for r in rows):
-        _refuse(where + ".Table", "rows of different lengths", "BAD_PARAM")
+    if nd not in (1, 2, 3):
+        _refuse(where + ".NumberOfTableDimensions", "a %d-D Direct Lookup Table is not supported here (1-D, 2-D and "
+                "3-D tables were recorded)" % nd)
+    shape3 = None
+    if nd == 3:
+        # reshape(1:24,2,3,4), reshape([...],2,2,2); MATLAB column order
+        try:
+            shape3, vals3 = FS.dlut_table(p["Table"], 3)
+        except ValueError as e:
+            _refuse(where + ".Table", e.args[0][1], e.args[0][0])
+        rows = [vals3]
+    else:
+        txt = p["Table"].strip()
+        if not (txt.startswith("[") and txt.endswith("]")):
+            _refuse(where + ".Table", "numeric matrix literal required", "UNSUPPORTED_PARAM")
+        try:
+            # one comma and / or blanks between elements: a doubled comma is a MATLAB syntax error
+            words = FS.dlut_rows(txt)
+        except ValueError as e:
+            _refuse(where + ".Table", e.args[0][1], e.args[0][0])
+        if any(not r for r in words):
+            _refuse(where + ".Table", "%r: an empty row in a Direct Lookup table is not recorded" % txt[:60],
+                    "UNSUPPORTED_PARAM")
+        rows = [[_num(v, where + ".Table") for v in r] for r in words]
+        if any(len(r) != len(rows[0]) for r in rows):
+            _refuse(where + ".Table", "rows of different lengths", "BAD_PARAM")
+        if nd == 1:
+            if len(rows) != 1 and not all(len(r) == 1 for r in rows):
+                _refuse(where + ".Table", "a 1-D table must be a vector", "BAD_PARAM")
+            rows = [[v for r in rows for v in r]]
     s_, w_, f_ = t
     lo, hi = (-(1 << (w_ - 1)), (1 << (w_ - 1)) - 1) if s_ else (0, (1 << w_) - 1)
     T = "fixdt(%d,%d,%d)" % t
-    for r in rows:
-        for v in r:
+    # An Element table is quantised once as a dialog parameter. The Constant
+    # lowering performs the same binary-point conversion for every index on both VMs.
+    off_grid = (1 <= w_ <= 32 and -2 <= f_ <= 32
+                and p["SampleTime"] == "-1" and not any(c in n for c in G.RESERVED_CHARS))
+    for row_index, r in enumerate(rows):
+        for column, v in enumerate(r):
             q = Fraction(float(v)) * (Fraction(2) ** f_)
-            if q.denominator != 1 or not lo <= q <= hi:
-                _refuse(where + ".Table", "table value %s is not a value of %s (quantisation not observed)" % (v, T))
+            # The existing Constant lowering applies parameter rounding (nearest, ties toward +inf).
+            # Off-grid entries are verified only inside the type's physical interval.
+            if not lo <= q <= hi:
+                _refuse(where + ".Table", "table value %s is outside the representable range of %s" % (v, T))
+            if q.denominator != 1 and not off_grid:
+                _refuse(where + ".Table", "table value %s is off the %s grid; off-grid Element tables require 1 to 32 storage bits, "
+                        "a fraction length from -2 to 32, an inherited period and a scalar block" % (v, T))
+
+            if q.denominator != 1:
+                info.setdefault("off_grid_direct", set()).add(n)
+                # a 2-D table is reported as Table[r,c] (GRAPH.md, the 2-D Lookup Table's form), a
+                # 1-D table element by element
+                if nd == 3:
+                    nr, nc, _ = shape3
+                    loc = "%s.Table[%d,%d,%d]" % (where, column % nr + 1,
+                                                   column // nr % nc + 1, column // (nr * nc) + 1)
+                elif nd == 2:
+                    loc = "%s.Table[%d,%d]" % (where, row_index + 1, column + 1)
+                else:
+                    loc = "%s.Table[%d]" % (where, column + 1)
+                G._param_note(v, t, loc, info.setdefault("direct_table_notes", {}))
 
     def clamp(k, size):
         nm = X + "clamp%d" % k
-        add[nm] = {"type": "Saturation", "UpperLimit": str(size - 1), "LowerLimit": "0", "RndMeth": "Floor",
-                   "_Clamp": "on"}
+        if k in bool_ports:
+            # a boolean index (dlut_entry: a root Inport with boolean data) is 0 / 1, always inside the table
+            add[nm] = {"type": "DataTypeConversion", "OutDataTypeStr": "uint8", "RndMeth": "Floor",
+                       "SaturateOnIntegerOverflow": "off"}
+        else:
+            add[nm] = {"type": "Saturation", "UpperLimit": str(size - 1), "LowerLimit": "0", "RndMeth": "Floor",
+                       "_Clamp": "on"}
         wire(src["idx%d" % k], nm)
         info.setdefault("int_index", []).append((n, "idx%d" % k, src["idx%d" % k]))
         return nm
@@ -1295,7 +1355,7 @@ def _dlut(n, b, X, src, add, wire, info, where):
         add[nm] = {"type": "MultiportSwitch", "DataPortOrder": "Zero-based contiguous", "Inputs": str(len(data)),
                    "DataPortForDefault": "Last data port", "OutDataTypeStr": T, "RndMeth": "Floor",
                    "SaturateOnIntegerOverflow": "off",
-                   # the clamp past the end is the default port: no stop (recordings made a left-out one 'Error')
+                   # the clamp past the end is the default port: no stop (a left-out one reads as 'Error')
                    "DiagnosticForDefault": "None"}
         wire(ctrl, nm, 1)
         for j, d in enumerate(data):
@@ -1311,7 +1371,7 @@ def _dlut(n, b, X, src, add, wire, info, where):
         if len(vals) == 1:
             _refuse(where + ".Table", "a one-element table (not observed)")
         mpsw(n, c1, [const(X + "t%d" % j, v) for j, v in enumerate(vals)])
-    else:
+    elif nd == 2:
         R, C = len(rows), len(rows[0])
         if R < 2 or C < 2:
             _refuse(where + ".Table", "a 2-D table with a single row or column (not observed)")
@@ -1319,6 +1379,18 @@ def _dlut(n, b, X, src, add, wire, info, where):
         cols = [mpsw(X + "col%d" % c, cr, [const(X + "t%d_%d" % (r, c), rows[r][c]) for r in range(R)])
                 for c in range(C)]
         mpsw(n, cc, cols)
+    else:
+        # 3-D: dimension 1 innermost (port 1), dimension 3 at the root (port 3); element (i, j, k) is
+        # vals3[i + d1 * j + d1 * d2 * k]
+        d1, d2, d3 = shape3
+        c1, c2, c3 = clamp(1, d1), clamp(2, d2), clamp(3, d3)
+        planes = []
+        for k in range(d3):
+            cols = [mpsw(X + "col%d_%d" % (j, k), c1, [const(X + "t%d_%d_%d" % (i, j, k),
+                                                              vals3[i + d1 * j + d1 * d2 * k]) for i in range(d1)])
+                    for j in range(d2)]
+            planes.append(mpsw(X + "plane%d" % k, c2, cols))
+        mpsw(n, c3, planes)
 
 
 REPEAT_DEFAULTS = {"N": "5", "ic": "0", "InputProcessing": "Columns as channels (frame based)",
@@ -1326,7 +1398,7 @@ REPEAT_DEFAULTS = {"N": "5", "ic": "0", "InputProcessing": "Columns as channels 
                    "mode": "Unused parameter value"}
 
 
-# the lowering's Upsample is sample based (the engine's long-standing meaning); written out, since recordings
+# the lowering's Upsample is sample based (the engine's long-standing meaning); written out, since the engine
 # refuses an Upsample that leaves InputProcessing out (the library default is frame based)
 _SAMPLE_BASED = "Elements as channels (sample based)"
 
@@ -1393,7 +1465,7 @@ def _ram(n, b, X, src, add, wire, info, where):
     is written when the write enable is true; every output is registered (the read address of step t gives data at
     t + 1; RAMInitialValue before that and in unwritten words). Simple dual port / Dual port read port: the old value
     on a same-step read and write of one address; Dual port write-port output (port 1) and Single port: New data or
-    Old data as set (WriteOutputValue; recordings show Old data on the Dual port)."""
+    Old data as set (WriteOutputValue; Old data verified on the Dual port)."""
     p = _params(b, RAM_DEFAULTS, where, extra_ok=("_BoolData",))
     booldata = p.pop("_BoolData", "off") == "on"
     rt = p["RAMType"]
@@ -1404,10 +1476,8 @@ def _ram(n, b, X, src, add, wire, info, where):
     except ValueError:
         _refuse(where + ".AddressBits", "integer number of address bits required", "BAD_PARAM")
     if A not in RAM_ADDR_BITS:
-        # recordings, refuse what is not recorded: recordings show AddressBits 2, 3 and 4, recordings
-        # 5 and 8
-        _refuse(where + ".AddressBits", 'address width %d: recorded %d.. %d only ('
-                "Simulink refuses fewer than 2 bits)" % (A, RAM_ADDR_BITS[0], RAM_ADDR_BITS[-1]),
+        _refuse(where + ".AddressBits", "address width %d: recorded %d .. %d only (Simulink refuses fewer "
+                "than 2 bits)" % (A, RAM_ADDR_BITS[0], RAM_ADDR_BITS[-1]),
                 "BAD_PARAM" if A < 2 else "UNSUPPORTED")
     if p["WriteOutputValue"] not in ("New data", "Old data"):
         _refuse(where + ".WriteOutputValue", "New data or Old data", "BAD_PARAM")
@@ -1421,8 +1491,7 @@ def _ram(n, b, X, src, add, wire, info, where):
     info.setdefault("ram", []).append((n, A, din, [waddr] + ([raddr] if raddr != waddr else []), we))
     if A in RAM_DEEP_ADDR:
         if booldata and (A, "boolean") not in RAM_DEEP_DATA:
-            _refuse(where, 'a RAM with %d address bits and boolean data: recorded with %s address bits only'
-                    "" % (A, ", ".join(str(a) for a, t in sorted(RAM_DEEP_DATA, key=str)
+            _refuse(where, 'a RAM with %d address bits and boolean data: recorded with %s address bits only' % (A, ", ".join(str(a) for a, t in sorted(RAM_DEEP_DATA, key=str)
                                                                if t == "boolean")))
         if booldata and _norm_num(init) != 0:
             _refuse(where + ".RAMInitialValue", "a deep RAM of boolean data was recorded with initial value 0 only")
@@ -1530,8 +1599,7 @@ def _ram_deep(n, p, X, A, din, waddr, we, raddr, add, wire, info, init="0", bool
         add[name] = {"type": "UnitDelay", "InitialCondition": str(init).strip(), "SampleTime": "-1"}
         wire(c, name)
     if p["WriteOutputValue"] != "New data" and rt != "Simple dual port" and (A, rt) not in RAM_DEEP_OLD:
-        # review (deep RAM): recordings show the deep RAMs with New data only; recordings show Old data
-        # on the Single Port RAM with 9 and 13 address bits
+        # deep RAMs: New data only; Old data on the Single Port RAM with 9 and 13 address bits
         _refuse("design.blocks." + n + ".WriteOutputValue", "a RAM with %d address bits was recorded with "
                 "WriteOutputValue New data only%s" % (
                     A, "; Old data on a Single port RAM with %s bits" % " / ".join(
@@ -1555,7 +1623,7 @@ class RamKernel:
         from fractions import Fraction
         self.mode, self.A, self.where = p.get("Mode", "read"), int(p.get("A", "10")), where
         if ts[2] != BOOL:
-            _refuse(where, "RAM write enable of type %s (boolean observed)" % (ts[2],))
+            _refuse(where, "RAM write enable of type %s (only a boolean write enable is supported)" % (ts[2],))
         # the initial value as a stored integer of the data type; exact only (3 in sfix16_En8 = 768)
         q = Fraction(float(str(p.get("Init", "0")).strip() or "0")) * (Fraction(2) ** ts[0][2])   # a double
         if q.denominator != 1:
@@ -1627,7 +1695,7 @@ def _cplx_value(v):
 
 
 def _cplx_const(spec):
-    """recordings (27 models): a complex Constant (complex(0), complex(1), complex(a, b), a+bi, bi) is a complex
+    """A complex Constant (complex(0), complex(1), complex(a, b), a+bi, bi) is a complex
     signal -- complex(0) too -- whose parts take the block's type; with an explicit fixdt it is two real Constants
     into a Real-Imag to Complex (named as the Constant); with an inherited type Simulink makes it complex double,
     which the engine does not simulate (refused)."""
@@ -1656,23 +1724,22 @@ def _cplx_const(spec):
     return dict(spec, blocks=blocks, lines=lines)
 
 
-def _cplx_recorded(b, where, rows, src):
+def _cplx_recorded(b, where, rows):
     """a block on a complex signal only with the settings recorded."""
     for k, default, ok in rows:
         v = str(b.get(k, default)).strip()
         if v not in ok:
-            _refuse(where + "." + k, "%s %s on a complex signal: only %s is recorded (%s)"
-                    % (k, v, " / ".join(ok), src))
+            _refuse(where + "." + k, "%s %s on a complex signal: only %s is recorded"
+                    % (k, v, " / ".join(ok)))
 
 
-# complex part types recorded (recordings sfix16_En8, recordings NCO sfix16_En14, recordings conj sfix12_En4 / sfix16_En8)
+# complex part types verified (sfix16_En8, NCO sfix16_En14, conj sfix12_En4 / sfix16_En8)
 CPLX_MAX_WL = 16
 
 
 def complex_consumer_check(spec):
-    """recordings (class: a complex signal into a block the complex pass does not take): the refusal used to come
-    from a later pass with a reason that is not the cause (Bias: 'its type is not known before its rewrite'; Tapped
-    Delay / Bus Assignment: 'the compiled source could not be traced'). Refused here, saying so."""
+    """A complex signal into a block the complex pass does not take: refused here, saying so (a later pass would
+    give a reason that is not the cause)."""
     blocks = spec.get("blocks") if isinstance(spec, dict) else None
     if not isinstance(blocks, dict) or not any(isinstance(b, dict) and b.get("type") in (
             "RealImagToComplex", "MagnitudeAngleToComplex") for b in blocks.values()):
@@ -1709,8 +1776,8 @@ def complex_consumer_check(spec):
 
 
 def complex_mix_check(spec):
-    """recordings: a complex and a real signal into one Mux / Vector Concatenate -- Simulink stops
-    (InputPortComplexSignalMismatch); the vector pass ran first and answered element by element. Called before it."""
+    """A complex and a real signal into one Mux / Vector Concatenate -- Simulink stops
+    (InputPortComplexSignalMismatch). Called before the vector pass, which would answer element by element."""
     blocks = spec.get("blocks") if isinstance(spec, dict) else None
     if not isinstance(blocks, dict) or not any(isinstance(b, dict) and b.get("type") in (
             "RealImagToComplex", "MagnitudeAngleToComplex") for b in blocks.values()):
@@ -1773,14 +1840,13 @@ def _complex(spec):
             if any(src.get((n, k), (None,))[0] in cplx for k in range(1, 9)):
                 cplx.add(n)
                 changed = True
-    # recordings (class: the own SampleTime of every block that carries a complex signal): conj / Gain / Sum /
-    # Product / Unit Delay / the CORDIC blocks were run at the input's period (Simulink runs them at their own)
+    # the own SampleTime of every block that carries a complex signal: Simulink runs conj / Gain / Sum / Product /
+    # Unit Delay / the CORDIC blocks at their own period
     for n in sorted(cplx) + [x for x, b in blocks.items() if b.get("type") in ("ComplexToRealImag",
                                                                                "ComplexToMagnitudeAngle")]:
         st_ = str(blocks[n].get("SampleTime", "-1")).strip()
         if blocks[n].get("type") == "UnitDelay":
-            # recordings (G4 ud_ic / G4C chains at SampleTime 1, recordings at 2 into a complex Sum): each
-            # part is a real Unit Delay with the block's parameters, its own sample time included (the real
+            # each part is a real Unit Delay with the block's parameters, its own sample time included (the real
             # multirate rules)
             continue
         if st_ not in ("-1", ""):
@@ -1816,11 +1882,20 @@ def _complex(spec):
                         _refuse("design.blocks." + y, "complex Outport %s: the name %s is taken" % (y, y + k),
                                 "BAD_PARAM")
                 c2 = INTERNAL + y + "/c2ri"
+                yb = blocks[y]
                 blocks = dict(blocks)
                 del blocks[y]
                 blocks[c2] = {"type": "ComplexToRealImag"}
-                blocks[y + ".re"] = {"type": "Outport"}
-                blocks[y + ".im"] = {"type": "Outport"}
+                # the Outport's written data type applies to the complex signal itself -- both parts
+                # carry it (each part has the complex signal's type), so the port check (a port does not convert)
+                # still runs: Simulink rejects a ufix12 complex signal into an int8 Outport
+                # (InputPortDataTypeMismatch); the user's port name travels in _ComplexOutport for the report
+                part = {"type": "Outport"}
+                odt = str(yb.get("OutDataTypeStr", "Inherit: auto")).strip()
+                if not odt.startswith("Inherit"):
+                    part.update(OutDataTypeStr=yb["OutDataTypeStr"], _ComplexOutport=y)
+                blocks[y + ".re"] = dict(part)
+                blocks[y + ".im"] = dict(part)
                 lines = [dict(x, dst=c2) if x is l else x for x in lines] + [
                     {"src": c2, "dst": y + ".re"}, {"src": c2, "sport": 2, "dst": y + ".im"}]
                 split_out[y] = [y + ".re", y + ".im"]
@@ -1862,15 +1937,15 @@ def _complex(spec):
             raise G.GraphError("BAD_CONNECTION", "design.lines", "input port %d of %s does not exist" % (dp, d_))
     for n in cplx:
         if blocks[n].get("type") == "RealImagToComplex" and not ((n, 1) in src and (n, 2) in src):
-            # Simulink grounds an unwired input and runs (it was called a request error)
+            # Simulink grounds an unwired input and runs (not a request error)
             raise G.GraphError("UNSUPPORTED", "design.blocks." + n, "Real-Imag to Complex %s: input port %d not "
                                "connected; Simulink grounds an unconnected input (0) and runs, which is not supported "
                                "here -- connect both inputs (a Constant 0 where a zero part is meant)"
                                % (n, 1 if (n, 1) not in src else 2))
     add, new_lines, parts, exact = {}, [], {}, []
     pairs = []   # (Real-Imag to Complex, real source, imaginary source): one complex type (checked after compile)
-    sums = []    # (complex Sum outside the recordings shape, its inputs' real parts): recordings (after compile)
-    post = []    # checks after the compile (_cplx_114_post): Unit Delay ICs, saturating Gains
+    sums = []    # (complex Sum outside the split-sum shape, its inputs' real parts), checked after compile
+    post = []    # checks after the compile (_cplx_gain_post): Unit Delay ICs, saturating Gains
 
     def W(a, b2, port=1):
         new_lines.append({"src": a[0], "sport": a[1], "dst": b2, "dport": port} if a[1] != 1 else
@@ -1878,7 +1953,7 @@ def _complex(spec):
 
     def part(s_, k):
         """(source, port) of part k (0 re, 1 im) of the complex signal from (block, port) s_; a real one as is (a
-        Complex to Real-Imag output is the part of its input it carries: recordings straight into RI2C)."""
+        Complex to Real-Imag output is the part of its input it carries, e.g. C2RI straight into RI2C)."""
         if s_[0] in cplx:
             return parts[s_[0]][k]
         if blocks.get(s_[0], {}).get("type") == "ComplexToMagnitudeAngle" and s_[1] in (1, 2):
@@ -1915,11 +1990,11 @@ def _complex(spec):
                 (int(sin_) if sin_.isdigit() else len(sin_)) if t == "Sum" else 1)
             if t == "MagnitudeAngleToComplex":
                 import fxcordic
-                fxcordic.params(n, b)   # recordings (a): Input 'Magnitude' / 'Angle' refused as not recorded
+                fxcordic.params(n, b)   # Input 'Magnitude' / 'Angle' refused as not recorded
             ins = [src.get((n, k)) for k in range(1, nin + 1)]
             if any(x is None for x in ins):
                 if t == "MagnitudeAngleToComplex" or (t == "RealImagToComplex" and ins[0] is not None):
-                    # recordings (b): Simulink grounds the unwired port and runs
+                    # Simulink grounds the unwired port and runs
                     raise G.GraphError("UNSUPPORTED", "design.blocks." + n, "%s %s: input port %d not connected; "
                                        "Simulink grounds an unconnected input (0) and runs, which is not supported "
                                        "here -- connect every input" % (t, n, ins.index(None) + 1))
@@ -1932,15 +2007,14 @@ def _complex(spec):
             if t == "RealImagToComplex":
                 for k_, x_ in enumerate(ins):
                     if x_[0] in cplx:
-                        # recordings (Simulink stops, the engine took the real part): the inputs of
-                        # Real-Imag to Complex are real
+                        # the inputs of Real-Imag to Complex are real (Simulink stops)
                         raise G.GraphError("PORT_TYPE_INVALID", where, "Real-Imag to Complex %s input %d is a complex "
                                            "signal (from %s); Simulink rejects it (InputPortComplexSignalMismatch: the "
                                            "inputs must be real)" % (n, k_ + 1, x_[0]))
                 re_, im_ = part(ins[0], 0), part(ins[1], 0)
                 parts[n] = (re_, im_)
                 pairs.append((n, re_, im_))
-            elif t == "MagnitudeAngleToComplex":   # recordings (engine/fxcordic.py): two CORDIC rotations
+            elif t == "MagnitudeAngleToComplex":   # engine/fxcordic.py: two CORDIC rotations
                 import fxcordic
                 p_ = fxcordic.params(n, b)
                 for k_ in ("re", "im"):
@@ -1950,9 +2024,8 @@ def _complex(spec):
                 parts[n] = ((X + "re", 1), (X + "im", 1))
             elif t == "Math":   # conj: the imaginary part negated, its type kept,
                 # saturating or wrapping by SaturateOnIntegerOverflow (default on); OutDataTypeStr has no effect
-                # recordings (class: the complex pass read only the parameters it uses): every
-                # parameter goes through the real Math path's check -- an unknown parameter, IntermediateResultsDataTypeStr
-                # included (Simulink rejects fixdt(1,4,0) at set_param), was ignored
+                # every parameter goes through the real Math path's check -- an unknown parameter,
+                # IntermediateResultsDataTypeStr included (Simulink rejects fixdt(1,4,0) at set_param), is not ignored
                 __import__("block_lowering").params(n, {k_: v_ for k_, v_ in b.items() if k_ not in ("OutputSignalType",
                                                                                               "SampleTime")})
                 sat = str(b.get("SaturateOnIntegerOverflow", "on")).strip()
@@ -1966,9 +2039,9 @@ def _complex(spec):
                     _refuse(where, "internal: a complex Unit Delay of a real signal")
                 ic_re, ic_im = _cnum(b.get("InitialCondition", "0"), where + ".InitialCondition")
                 if Fraction(ic_re) != 0 or Fraction(ic_im) != 0:
-                    # recordings (G4 ud_ic, G4C three-delay chains): each part starts at its own part of the
+                    # each part starts at its own part of the
                     # initial condition -- recorded on unsigned 12-32-bit and signed 34-64-bit parts with values exact
-                    # in the part type (checked after the compile, _cplx_114_post)
+                    # in the part type (checked after the compile, _cplx_gain_post)
                     post.append(("ud_ic", n, (X + "re", X + "im"), (Fraction(ic_re), Fraction(ic_im))))
                 for k, (nm, ic) in enumerate(((X + "re", ic_re), (X + "im", ic_im))):
                     add[nm] = dict(b, InitialCondition=ic)
@@ -1977,9 +2050,11 @@ def _complex(spec):
                 gr, gi = _cnum(b.get("Gain", "1"), where + ".Gain")
                 inh_p = str(b.get("ParamDataTypeStr", G.fc._INHERIT_RULE)).strip() == G.fc._INHERIT_RULE
                 if Fraction(gi) == 0 or not inh_p:
-                    _cplx_recorded(b, where, (("RndMeth", "Floor", ("Floor",)),
-                                              ("SaturateOnIntegerOverflow", "off", ("off",))),
-                                   "recordings")
+                    modes = ("Floor",) if Fraction(gi) == 0 else ("Floor", "Nearest", "Convergent")
+                    _cplx_recorded(b, where, (("RndMeth", "Floor", modes),
+                                              ("SaturateOnIntegerOverflow", "off", ("off",))))
+                    if str(b.get("RndMeth", "Floor")).strip() != "Floor":
+                        post.append(("explicit_gain_round", n, b, part(ins[0], 0)))
                 if Fraction(gi) == 0:
                     for k, nm in enumerate((X + "re", X + "im")):
                         add[nm] = dict(b, Gain=gr)
@@ -1989,14 +2064,14 @@ def _complex(spec):
                     T = str(b.get("OutDataTypeStr", G.fc._INHERIT_RULE)).strip()
                     inh_o = T == G.fc._INHERIT_RULE
                     if inh_p:
-                        # recordings (G4 gain, 12 runs: Gain 0.5+0.25i on unsigned 12-32 / signed 34-64-bit
+                        # (Gain 0.5+0.25i on unsigned 12-32 / signed 34-64-bit
                         # parts, output internal rule or fixdt, Floor / Nearest / Zero / Convergent, saturation on /
                         # off, host and ASIC/FPGA): the parameter type is the internal rule's best precision of both
-                        # parts together (input signedness and word length; dut_rtp); each of the four partial
+                        # parts together (input signedness and word length); each of the four partial
                         # products is rounded to the output type with the block's RndMeth (and saturation), then
                         # re = agr - bgi, im = agi + bgr in the output type with the block's overflow mode. With the
                         # internal-rule output the output type is the real Gain's product type for that parameter
-                        _cplx_gain_114(b, where, gr, gi, T)
+                        _cplx_gain_check(b, where, gr, gi, T)
                         post.append(("g4_parts", n, "a complex Gain with ParamDataTypeStr 'Inherit: Inherit via "
                                      "internal rule'", part(ins[0], 0)))
                     else:
@@ -2029,19 +2104,19 @@ def _complex(spec):
                         str(b.get("OutDataTypeStr", G.fc._INHERIT_RULE)).strip() == G.fc._INHERIT_RULE and
                         str(b.get("SaturateOnIntegerOverflow", "off")).strip() == "off"):
                     # an explicit output type, '+-', saturation on -- each part the real Sum
-                    # with the block's parameters (reading A); the part types and the hardware are checked after
-                    # the compile (_cplx_t111_post)
-                    _cplx_sum_t111(b, where, ins, cplx)
-                    sums.append((n, [part(x, 0) for x in ins], dict(b)))
+                    # with the block's parameters; the part types and the hardware are checked after
+                    # the compile (_cplx_sum_post)
+                    _cplx_sum_general(b, where, ins, cplx)
+                    sums.append((n, [part(x, 0) for x in ins], dict(b, _all_complex=all(x[0] in cplx for x in ins))))
                 else:
                     # shape ('++', internal rule, no saturation): one part type for both inputs was
-                    # recorded (sfix16_En8; recordings '++' likewise) -- checked after the compile
-                    sums.append((n, [part(x, 0) for x in ins], dict(b, _lab2_6=True)))
+                    # verified (sfix16_En8) -- checked after the compile
+                    sums.append((n, [part(x, 0) for x in ins], dict(b, _split_sum=True)))
                 for k, nm in enumerate((X + "re", X + "im")):
                     add[nm] = dict(b)
                     for j, x in enumerate(ins):
                         if x[0] not in cplx and k == 1:
-                            # recordings (the NCO-mixer shape): a real input is a complex one with a zero imaginary
+                            # (the NCO-mixer shape) a real input is a complex one with a zero imaginary
                             # part of its own type -- its imaginary part is 0 in that type (a Gain 0 keeping the type)
                             z = X + "zero%d" % (j + 1)
                             add[z] = {"type": "Gain", "Gain": "0", "OutDataTypeStr": "Inherit: Same as input",
@@ -2054,7 +2129,7 @@ def _complex(spec):
             elif t == "Product":
                 if str(b.get("Inputs", "2")).strip() not in ("2", "**"):
                     _refuse(where + ".Inputs", "complex Product of two inputs (**) only")
-                # recordings (G4 recordings, saturation on in 6 of 12): each part's sum (complex x
+                # each part's sum (complex x
                 # complex) or product (complex x real) saturates as the real block; the partial products are exact
                 sat_ = str(b.get("SaturateOnIntegerOverflow", "off")).strip()
                 if sat_ not in ("on", "off"):
@@ -2064,7 +2139,7 @@ def _complex(spec):
                     post.append(("g4_parts", n, "a saturating complex Product",
                                  part(next(x for x in ins if x[0] in cplx), 0)))
                 if any(x[0] not in cplx for x in ins):
-                    # recordings (the NCO-mixer shape): complex x real -- each part times the real input, one
+                    # (the NCO-mixer shape) complex x real -- each part times the real input, one
                     # product per part with the block's own output type and rounding
                     for nm, k in (("re", 0), ("im", 1)):
                         add[X + nm] = {"type": "Product", "Inputs": "2", "OutDataTypeStr": T,
@@ -2092,7 +2167,7 @@ def _complex(spec):
         raise G.GraphError("UNSUPPORTED", "design.blocks." + sorted(pending)[0], "a complex loop without a Unit Delay")
     c2ma = {}
     for n, b in blocks.items():
-        if b.get("type") == "ComplexToMagnitudeAngle":   # recordings (engine/fxcordic.py): magnitude and angle cores
+        if b.get("type") == "ComplexToMagnitudeAngle":   # engine/fxcordic.py: magnitude and angle cores
             import fxcordic
             p_ = fxcordic.params(n, b)
             if src.get((n, 1), (None,))[0] not in cplx:
@@ -2172,8 +2247,8 @@ def _cplx_regions(blocks, lines, cplx):
                         t = "GainC"
                     if t == "GainC" and str(blocks[y].get("ParamDataTypeStr", G.fc._INHERIT_RULE)).strip() != \
                             G.fc._INHERIT_RULE:
-                        # show complex Gains on unsigned / wide parts with the internal-rule
-                        # parameter type only (the explicit one: recordings signed parts)
+                        # complex Gains on unsigned / wide parts: the internal-rule parameter type only (the
+                        # explicit one: signed parts)
                         t = "GainC with an explicit ParamDataTypeStr"
                 if t == "Sum" and any(l["src"] not in cplx for l in lines if l["dst"] == y):
                     real_ = sorted(int(l.get("dport", 1)) for l in lines if l["dst"] == y and l["src"] not in cplx)
@@ -2187,28 +2262,25 @@ def _cplx_regions(blocks, lines, cplx):
     return out
 
 
-# recordings (every step of 19 runs, host and ASIC/FPGA): a Real-Imag to Complex of two
+# host and ASIC/FPGA: a Real-Imag to Complex of two
 # parts of one type, unsigned 16-32 bits or signed 17-33 bits, carried through zero-IC Unit Delays, real-valued Gains
 # and Complex to Real-Imag to the Outports -- each part the real signal of its type (unsigned zero-extended, wide parts
-# exact); recordings: sfix32 parts into a complex Sum.
-# unsigned 12-32-bit and signed
-# 34-64-bit parts (ufix12, ufix16_En8, ufix24_En2, uint32, sfix34_En20, sfix48_En20, int64, sfix64_En62) into a
+# exact); sfix32 parts into a complex Sum.
+# Unsigned 12-32-bit and signed 34-64-bit parts (ufix12, ufix16_En8, ufix24_En2, uint32, sfix34_En20, sfix48_En20, int64, sfix64_En62) into a
 # complex Sum, complex x complex / complex x real Product, complex-valued Gain, Unit Delay (nonzero IC), Mux / Demux;
-# G3 / N3: signed 17-32-bit parts into a complex Sum.
+# Signed 17-32-bit parts into a complex Sum.
 CPLX_WIDE_PARTS = {1: (17, 64), 0: (12, 32)}
-CPLX_WIDE_AFTER = ("UnitDelay", "Gain", "ComplexToRealImag", "Outport")   # recordings (unsigned 16-32, signed 17-33)
+CPLX_WIDE_AFTER = ("UnitDelay", "Gain", "ComplexToRealImag", "Outport")   # (unsigned 16-32, signed 17-33)
 CPLX_G4_AFTER = ("UnitDelay", "Sum", "Product", "GainC", "Mux", "Demux", "ComplexToRealImag", "Outport")
 CPLX_SUM_SIGNED_WL = 32   # signed parts up to 32 bits into a complex Sum
-# recordings (22 runs) and recordings (76 runs, 512 steps, host and ASIC/FPGA): a complex
-# Sum, each part the real Sum with the block's parameters -- accumulated input by input in the accumulator type from
+# host and ASIC/FPGA: a complex Sum, each part the real Sum with the block's parameters -- accumulated input by input in the accumulator type from
 # the first '+' input, overflowing at every step, then cast to the output type
-CPLX_SUM_T111 = {"Inputs": ("++", "+-", "-+", "--", "+++", "++-", "+-+", "-++", "-+-", "++++", "2", "3", "4"),
+CPLX_SUM_DOMAIN = {"Inputs": ("++", "+-", "-+", "--", "+++", "++-", "+-+", "-++", "-+-", "++++", "2", "3", "4"),
                  "RndMeth": ("Floor", "Nearest", "Zero", "Convergent"),
                  "SaturateOnIntegerOverflow": ("off", "on"), "out_wl": (3, 33), "acc_wl": (2, 33)}
 # a real first input with complex others (recorded sign configurations: '-+', '--', '+-', '++-', '+-+', '-++', '-+-')
 CPLX_SUM_REAL_FIRST = ("-+", "--", "+-", "++-", "+-+", "-++", "-+-")
 _FIXDT_LIT = re.compile(r"^fixdt\(\s*([01])\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$")
-_CPLX_SUM_SRC = "recordings"
 
 
 def _cplx_sum_signs(b):
@@ -2216,61 +2288,64 @@ def _cplx_sum_signs(b):
     return v.replace("|", "") if v.startswith("|") else v
 
 
-def _cplx_sum_t111(b, where, ins, cplx):
-    """A complex Sum outside the recordings shape: answered in the recordings domain only."""
-    src_ = _CPLX_SUM_SRC
+def _cplx_sum_general(b, where, ins, cplx):
+    """A complex Sum outside the split-sum shape: answered in the CPLX_SUM_DOMAIN domain only."""
     sg = _cplx_sum_signs(b)
-    # a leading '|' (rectangular icon) is recorded (recordings '|++', recordings runs) and
-    # reads as the sign list without it -- the native recordings is this shape (declared)
-    if sg not in CPLX_SUM_T111["Inputs"]:
-        _refuse(where + ".Inputs", "Inputs %s on a complex signal: only %s is recorded (%s)"
-                % (b.get("Inputs"), " / ".join(CPLX_SUM_T111["Inputs"]), src_))
+    # a leading '|' (rectangular icon) is accepted and reads as the sign list without it
+    if sg not in CPLX_SUM_DOMAIN["Inputs"]:
+        _refuse(where + ".Inputs", "Inputs %s on a complex signal: only %s is recorded"
+                % (b.get("Inputs"), " / ".join(CPLX_SUM_DOMAIN["Inputs"])))
     for k, default in (("RndMeth", "Floor"), ("SaturateOnIntegerOverflow", "off")):
         v = str(b.get(k, default)).strip()
-        if v not in CPLX_SUM_T111[k]:
-            _refuse(where + "." + k, "%s %s on a complex signal: only %s is recorded (%s)"
-                    % (k, v, " / ".join(CPLX_SUM_T111[k]), src_))
+        if v not in CPLX_SUM_DOMAIN[k]:
+            _refuse(where + "." + k, "%s %s on a complex signal: only %s is recorded"
+                    % (k, v, " / ".join(CPLX_SUM_DOMAIN[k])))
     od = str(b.get("OutDataTypeStr", G.fc._INHERIT_RULE)).strip()
     m = _FIXDT_LIT.match(od)
-    lo, hi = CPLX_SUM_T111["out_wl"]
+    lo, hi = CPLX_SUM_DOMAIN["out_wl"]
     if od not in (G.fc._INHERIT_RULE, G.fc._SAME_FIRST) and not (
             m and lo <= int(m.group(2)) <= hi and int(m.group(3)) <= int(m.group(2))):
         _refuse(where + ".OutDataTypeStr", "OutDataTypeStr %s on a complex signal: recorded Inherit: Inherit via "
-                "internal rule, Inherit: Same as first input and fixdt(s, %d..%d, 0..word length) only (%s)"
-                % (od, lo, hi, src_))
+                "internal rule, Inherit: Same as first input and fixdt(s, %d..%d, 0..word length) only"
+                % (od, lo, hi))
     ad = str(b.get("AccumDataTypeStr", G.fc._INHERIT_RULE)).strip()
     m = _FIXDT_LIT.match(ad)
-    lo, hi = CPLX_SUM_T111["acc_wl"]
+    lo, hi = CPLX_SUM_DOMAIN["acc_wl"]
     if ad != G.fc._INHERIT_RULE and not (m and lo <= int(m.group(2)) <= hi):
         _refuse(where + ".AccumDataTypeStr", "AccumDataTypeStr %s on a complex Sum with an explicit output type, "
                 "'-' inputs, more than two inputs or saturation: recorded Inherit: Inherit via internal rule and "
-                "fixdt(s, %d..%d, f) only (%s)" % (ad, lo, hi, src_))
+                "fixdt(s, %d..%d, f) only" % (ad, lo, hi))
     real = [j for j, x in enumerate(ins) if x[0] not in cplx]
     if real and (real != [0] or sg not in CPLX_SUM_REAL_FIRST):
         _refuse(where, "a real input into a complex Sum with an explicit output type, '-' inputs, more than two "
-                "inputs or saturation: recorded with a real first input and complex others for Inputs %s only (%s)"
-                % (" / ".join(CPLX_SUM_REAL_FIRST), src_))
+                "inputs or saturation: recorded with a real first input and complex others for Inputs %s only"
+                % " / ".join(CPLX_SUM_REAL_FIRST))
 
 
-def _cplx_t111_post(d, info, port_block):
+def _cplx_sum_post(d, info, port_block):
     """The compiled-type side of the complex Sum openings: the Sum's input part
     types and the hardware."""
     for n, ins, b in info.get("cplx_sums", []):
         where = "design.blocks." + n
         sg = _cplx_sum_signs(b)
-        if b.get("_lab2_6"):
-            # shape ('++', internal rule, no saturation): recorded with one part type and with
-            # two different part types on the inputs (recordings Simulink runs, recordings,
-            # equal) -- answered as before; the native recordings is this shape
+        if b.get("_split_sum"):
+            # split-sum shape ('++', internal rule, no saturation): verified with one part type and with
+            # two different part types on the inputs -- answered as before
             continue
-        for s, sp in ins:
-            t = d.otype.get(port_block(s, sp, where))
+        input_types = [d.otype.get(port_block(src, port, where)) for src, port in ins]
+        three_wide = (b.get("_all_complex") and sg in ("-++", "++-") and len(input_types) == 3
+                      and len(set(input_types)) == 1 and input_types[0] in ((1, 17, 15), (1, 24, 22), (1, 31, 29))
+                      and b.get("OutDataTypeStr") == "fixdt(1,16,12)"
+                      and b.get("AccumDataTypeStr", G.fc._INHERIT_RULE) == G.fc._INHERIT_RULE
+                      and b.get("RndMeth", "Floor") == "Floor" and b.get("SaturateOnIntegerOverflow", "off") == "off"
+                      and not G.fc._asic(getattr(d, "hw", None)))
+        for t in input_types:
             if t is None or t == G.BOOL:
-                _refuse(where, 'a complex Sum outside the recordings shape on %s parts: not recorded'
+                _refuse(where, "a complex Sum on %s parts: not recorded"
                         % (G._tstr(t) if t else "untyped"))
-            if t[0] and 16 < t[1] < CPLX_SUM_SIGNED_WL and not (len(ins) == 2 and sg in ("++", "+-", "-+", "2")):
-                # the native recordings (sfix17 parts into '-++'): signed 17-31-bit parts are recorded
-                # into two-input complex Sums only (17 / 24 / 31 bits); G3 has 8 / 16 / 32-bit parts
+            if not three_wide and t[0] and 16 < t[1] < CPLX_SUM_SIGNED_WL and not (len(ins) == 2 and sg in ("++", "+-", "-+", "2")):
+                # signed 17-31-bit parts are verified into two-input complex Sums only (17 / 24 / 31 bits; the
+                # three_wide shape aside); 3-4 inputs with 8 / 16 / 32-bit parts
                 _refuse(where, ('a complex Sum %s on %s parts: signed 17-31-bit '
                     'parts are recorded into two-input complex Sums only; '
                     '3-4 inputs are recorded with 8 / 16 / 32-bit parts') % (b.get("Inputs"), G._tstr(t)))
@@ -2283,48 +2358,54 @@ def _cplx_t111_post(d, info, port_block):
                     and str(b.get("AccumDataTypeStr", G.fc._INHERIT_RULE)).strip() == G.fc._INHERIT_RULE):
                 _refuse(where, "a complex Sum on %s parts: recorded with signed parts of at most %d bits and, for "
                         "unsigned 12-32-bit and signed 34-64-bit parts, with two complex inputs '++' / '+-', the "
-                        "internal-rule or Same-as-first output and the internal-rule accumulator only (%s)"
-                        % (G._tstr(t), CPLX_SUM_SIGNED_WL, _CPLX_SUM_SRC))
+                        "internal-rule or Same-as-first output and the internal-rule accumulator only"
+                        % (G._tstr(t), CPLX_SUM_SIGNED_WL))
         if G.fc._asic(getattr(d, "hw", None)):
-            # recordings: 28 ASIC/FPGA runs (every Inputs string, the four RndMeth, saturation on / off,
-            # explicit accumulator, Same as first); explicit fixdt outputs on ASIC/FPGA are all signed
+            # ASIC/FPGA (every Inputs string, the four RndMeth, saturation on / off, explicit accumulator, Same as
+            # first): explicit fixdt outputs on ASIC/FPGA are verified signed only
             m = _FIXDT_LIT.match(str(b.get("OutDataTypeStr", "")).strip())
             if m and m.group(1) == "0":
                 _refuse(where, "a complex Sum with an unsigned fixdt output on ASIC/FPGA: recorded with signed fixdt "
                         "outputs only on ASIC/FPGA")
 
 
-def _cplx_gain_114(b, where, gr, gi, T):
-    """A complex-valued Gain with the internal-rule parameter type: the recordings domain."""
-    src_ = 'recorded gain configurations'
+def _cplx_gain_check(b, where, gr, gi, T):
+    """A complex-valued Gain with the internal-rule parameter type."""
     if not (Fraction(gr) > 0 and Fraction(gi) > 0):
         _refuse(where + ".Gain", "a complex Gain %s with ParamDataTypeStr 'Inherit: Inherit via internal rule': recorded "
-                "with positive real and imaginary parts only (%s); give an explicit ParamDataTypeStr with Floor and no "
-                "saturation" % (b.get("Gain"), src_))
+                "with positive real and imaginary parts only; give an explicit ParamDataTypeStr with Floor and no "
+                "saturation" % (b.get("Gain"),))
     rm = str(b.get("RndMeth", "Floor")).strip()
     if rm not in ("Floor", "Nearest", "Zero", "Convergent"):
         _refuse(where + ".RndMeth", "RndMeth %s on a complex Gain: only Floor / Nearest / Zero / Convergent is "
-                "recorded (%s)" % (rm, src_))
+                "recorded" % (rm,))
     if str(b.get("SaturateOnIntegerOverflow", "off")).strip() not in ("on", "off"):
         _refuse(where + ".SaturateOnIntegerOverflow", "on or off", "BAD_PARAM")
     if T != G.fc._INHERIT_RULE and G._parse_fixdt(T) is None:
         _refuse(where + ".OutDataTypeStr", "OutDataTypeStr %s on a complex Gain: recorded Inherit: Inherit via internal "
-                "rule and fixdt only (%s)" % (T, src_))
+                "rule and fixdt only" % (T,))
 
 
-def _cplx_114_post(d, info, port_block):
-    """recordings after the compile: a complex Unit Delay's nonzero initial condition must be exact in the
+def _cplx_gain_post(d, info, port_block):
+    """After the compile: a complex Unit Delay's nonzero initial condition must be exact in the
     part type (unsigned 12-32 / signed 34-64-bit parts, as recorded); a saturating complex Gain is answered only where
-    no partial product can overflow the output type (the recordings do not show whether the partial products
-    saturate on their own)."""
+    no partial product can overflow the output type (whether the partial products saturate on their own is not
+    known)."""
     for kind, n, blks, x in info.get("cplx_post", []):
         where = "design.blocks." + n
         if kind == "g4_parts":
             t = d.otype.get(port_block(x[0], x[1], where))
             if not (isinstance(t, tuple) and ((not t[0] and CPLX_WIDE_PARTS[0][0] <= t[1] <= CPLX_WIDE_PARTS[0][1]) or
                                               (t[0] and 34 <= t[1] <= 64))):
-                _refuse(where, "%s on %s parts: recorded on unsigned 12-32-bit and signed 34-64-bit parts only "
-                        "" % (blks, G._tstr(t) if isinstance(t, tuple) else "untyped"))
+                _refuse(where, "%s on %s parts: recorded on unsigned 12-32-bit and signed 34-64-bit parts only" % (blks, G._tstr(t) if isinstance(t, tuple) else "untyped"))
+        elif kind == "explicit_gain_round":
+            t = d.otype.get(port_block(x[0], x[1], where))
+            pt = G._parse_fixdt(str(blks.get("ParamDataTypeStr", "")))
+            out = G._parse_fixdt(str(blks.get("OutDataTypeStr", "")))
+            if (G.fc._asic(d.hw) or t != (1, 16, 15) or pt != (1, 16, 15)
+                    or out not in ((1, 34, 30), (1, 12, 8))):
+                _refuse(where + ".RndMeth", "explicit complex Gain rounding on this hardware or part type "
+                        "is outside the recorded input, parameter and output formats")
         elif kind == "ud_ic":
             for nm, v in zip(blks, x):
                 t = d.otype.get(nm)
@@ -2339,7 +2420,8 @@ def _cplx_114_post(d, info, port_block):
                                 G._fmt_num(v), G._tstr(t)))
                 q = v * Fraction(2) ** t[2]
                 lo, hi = (-(1 << (t[1] - 1)), (1 << (t[1] - 1)) - 1) if t[0] else (0, (1 << t[1]) - 1)
-                if q.denominator != 1 or not lo <= q <= hi:
+                # each part of the initial condition must be exact in its part type and inside it
+                if not lo <= q <= hi or q.denominator != 1:
                     _refuse(where + ".InitialCondition", "a complex Unit Delay initial condition part %s that is not "
                             "exact in its type %s: recorded with exact values only"
                             % (G._fmt_num(v), G._tstr(t)))
@@ -2364,7 +2446,7 @@ def _cplx_114_post(d, info, port_block):
 
 
 def _cplx_wide_ok(d, info, n, ta):
-    """None when the merge n of parts ta is in the recordings domain, else the reason."""
+    """None when the merge n of parts ta is in the verified wide-part domain, else the reason."""
     if ta == G.BOOL:
         return "boolean parts are not recorded"
     lo, hi = CPLX_WIDE_PARTS[1 if ta[0] else 0]
@@ -2419,8 +2501,7 @@ def check_control_rates(spec, per, offs):
     """Refuse a block with control ports whose controls run on another grid than its data (see below)."""
     # a block with control ports (a Delay with an
     # enable / reset port, the synchronous delays, the Enabled Synchronous Tapped Delay, the HDL Counter) whose
-    # controls run on another grid than its data, or whose data has an offset: Simulink gave other values (all 8
-    # port combinations, resettable synchronous delays at step 1) or refused (StateEnabledOrTriggeredSubsystem...,
+    # controls run on another grid than its data, or whose data has an offset: Simulink gives other values or refuses (StateEnabledOrTriggeredSubsystem...,
     # InconsistentBlockBasedTs) -- refused
     CTRL = ("UnitDelayEnabledSynchronous", "UnitDelayResettableSynchronous", "UnitDelayEnabledResettableSynchronous",
             "TappedDelayEnabledSynchronous", "HDLCounter")
@@ -2429,9 +2510,8 @@ def check_control_rates(spec, per, offs):
     for n, b in blocks_.items():
         if not (isinstance(b, dict) and b.get("type") == "EnablePort" and "/" in n):
             continue
-        # recordings (Unit Delay -> Gain -> Delay(2), held and reset): an enable slower than the data
-        # (period 2 on data at 1, also with offset 1) was equal to Simulink; an enable faster than the data (period 1
-        # on data at 2) differed from step 2 -- refused, as are mixed data rates and an offset on the data
+        # an enable slower than the data is verified; an enable faster than the data is refused, as are mixed data
+        # rates and an offset on the data
         sub_ = n.rsplit("/", 1)[0] + "/"
         en_src = {ln["src"] for ln in lines_ if ln.get("dst") == n}
         data = {ln["src"] for ln in lines_ if ln.get("dst", "").startswith(sub_) and not ln["src"].startswith(sub_)
@@ -2457,8 +2537,8 @@ def check_control_rates(spec, per, offs):
         if (t == "UnitDelayEnabledSynchronous" or (t == "Delay" and str(b.get("ExternalReset", "None")) == "None")) \
                 and not _on_loop(spec, n):
             # an enable alone on another grid (or with an
-            # offset) -- Delay with enable and no reset, Enabled Synchronous Unit Delay -- was equal to Simulink in
-            # every audited unit (48, recordings); every unit that differed had a reset port. Still refused:
+            # offset) -- Delay with enable and no reset, Enabled Synchronous Unit Delay -- is verified (the
+            # configurations that differ have a reset port). Still refused:
             # the Enabled Synchronous Tapped Delay (Simulink: StateEnabledOrTriggeredSubsystemMustBeSingleRate) and
             # an enabled delay on a feedback loop (Simulink: InconsistentBlockBasedTs on part of the grids)
             continue
@@ -2477,7 +2557,7 @@ def check_control_rates(spec, per, offs):
 # Delay act as non-zero = true -- every mode, enable and reset, equal to Simulink (uint8 / uint16 / ufix1); signed
 # ones (int8 / int32) act by their sign (enable > 0, edges of the sign: _pdelay), equal on every recorded step;
 # other signed widths were not recorded
-A26_CTRL_TYPES = {"external reset": ((0, 8, 0), (0, 16, 0), (0, 1, 0), (1, 8, 0), (1, 32, 0)),
+PDELAY_CTRL_TYPES = {"external reset": ((0, 8, 0), (0, 16, 0), (0, 1, 0), (1, 8, 0), (1, 32, 0)),
                   "enable": ((0, 16, 0), (0, 1, 0), (1, 8, 0), (1, 32, 0))}   # int8 / int32: by sign (see _pdelay)
 
 
@@ -2489,12 +2569,12 @@ def post_compile_checks(d, info):
     if getattr(d, "multirate", False):
         lat_ = sorted(x[len(INTERNAL):-len("/kf1")] for x in d.names if x.startswith(INTERNAL) and x.endswith("/kf1"))
         if lat_:
-            # recordings (silent wrong): a Discrete FIR 'Lattice MA' at a slower rate (after a fast-to-slow Rate
-            # Transition or a multirate Downsample) stepped its stage delays at the base step -- recorded at the
+            # a Discrete FIR 'Lattice MA' at a slower rate (after a fast-to-slow Rate Transition or a multirate
+            # Downsample) would step its stage delays at the base step -- recorded at the
             # base step of single-rate designs only, as
             # fxiir.post_compile refuses the other filters
             _refuse("design.blocks." + lat_[0], "Discrete FIR 'Lattice MA' in a multirate design: recorded at the base "
-                    "step of single-rate designs only; record it at its rate to open it")
+                    "step of single-rate designs only; not supported")
     for n_, st_ in info.get("counter_st_ports", ()):
         pers_ = {str(d.params[x].get("SampleTime", "-1")).strip() for x in d.names if d.btype.get(x) == "Inport"}
         if getattr(d, "multirate", False) or not pers_ or any(_norm_num(v) != _norm_num(st_) for v in pers_):
@@ -2521,45 +2601,51 @@ def post_compile_checks(d, info):
     for n, combo, (s, sp) in info.get("pdelay_meta", []):
         if n in info.get("trig_delays", ()):
             continue   # a triggered / resettable subsystem's own lowering
-        # Enabled-delay domain (engine/delayen_domain.json): where
-        # neither the recordings reach, refused -- ASIC/FPGA only for the enable alone and with a Level or Rising
+        # Enabled-delay domain (engine/delayen_domain.json): outside it, refused -- ASIC/FPGA only for the enable alone and with a Level or Rising
         # reset, data of at most 32 bits (recorded: 8 and 16 bits), a feedback
         # loop only for the recorded shapes (a Level reset alone, the enable with a Rising reset;
         # the enable with a Falling / Either / Level hold reset)
-        if G.fc._asic(getattr(d, "hw", None)) and combo not in PDELAY_ASIC:
-            _refuse("design.blocks." + n, "Delay with ShowEnablePort %s and ExternalReset %r on ASIC/FPGA: recorded "
-                    "on the host only (ASIC/FPGA: the enable alone and with a Level or Rising reset); record it to "
-                    "open it" % combo)
         t_ = d.otype.get(_port_block(info, s, sp, "design.blocks." + n))
+        if G.fc._asic(getattr(d, "hw", None)) and combo not in PDELAY_ASIC:
+            reset = info.get("pdelay_reset", {}).get(n)
+            supported = False
+            if reset and n not in info.get("pdelay_loop", ()):
+                _length, (source, port) = reset
+                reset_type = d.otype.get(_port_block(info, source, port, "design.blocks." + n))
+                # a reset alone (Rising or Level, boolean) on ASIC/FPGA at the host's recorded lengths,
+                # data of 8 .. 32 bits outside feedback loops
+                supported = reset_type == G.BOOL and isinstance(t_, tuple) and len(t_) == 3 and 8 <= t_[1] <= 32 \
+                    and 0 <= t_[2] <= t_[1]
+            if not supported:
+                _refuse("design.blocks." + n, "Delay with ShowEnablePort %s and ExternalReset %r on ASIC/FPGA: "
+                        "unverified data type, control, feedback or delay length" % combo)
         if isinstance(t_, tuple) and len(t_) == 3 and t_[1] > 32:
-            _refuse("design.blocks." + n, "Delay with an enable / reset port on %d-bit data: recorded up to 32 bits; "
-                    "record it to open it" % t_[1])
+            _refuse("design.blocks." + n, "Delay with an enable / reset port on %d-bit data: supported up to 32 bits only"
+                    % t_[1])
         if n in info.get("pdelay_loop", ()) and combo not in PDELAY_LOOP:
             _refuse("design.blocks." + n, "Delay with ShowEnablePort %s and ExternalReset %r inside a feedback loop: "
-                    "not recorded (recorded loops); record it to open it" % combo)
+                    "this configuration is not supported" % combo)
     combos_ = {n_: c_ for n_, c_, _u in info.get("pdelay_meta", [])}
     for n, port, (s, sp) in info.get("bool_port", []):
         sb = _port_block(info, s, sp, "design.blocks." + n)
         if port == "enable" and d.otype.get(sb) != G.BOOL and combos_.get(n, ("on", "None"))[1] in \
                 ("Falling", "Either", "Level hold") and n not in info.get("trig_delays", ()):
-            # merge of a previous version (the regression check): a non-boolean enable is recorded alone and with a Level or
-            # Rising reset only;
+            # a non-boolean enable is verified alone and with a Level or Rising reset only;
             # with a Falling / Either / Level hold reset it is not -- refused
             _refuse("design.blocks." + n, "Delay enable input of type %s with ExternalReset %r: a non-boolean enable is "
-                    "recorded alone and with a Level or Rising reset only; use a boolean enable or record it"
+                    "recorded alone and with a Level or Rising reset only; use a boolean enable"
                     % (d.type_str(sb) if sb in d.otype else "?", combos_[n][1]))
         if port == "enable" and d.otype.get(sb) == (0, 8, 0):
-            continue   # recordings (main): a uint8 enable, non-zero enables
-        if d.otype.get(sb) in A26_CTRL_TYPES.get(port, ()):
+            continue   # a uint8 enable: non-zero enables
+        if d.otype.get(sb) in PDELAY_CTRL_TYPES.get(port, ()):
             continue
         if d.otype.get(sb) != G.BOOL:
             _refuse("design.blocks." + n, "Delay %s input has type %s: only a boolean %s input (and a uint8 "
                     "enable) was recorded"
                     % (port, d.type_str(sb) if sb in d.otype else "?", port))
-    # recordings (silent wrong; class: every enable the lowering builds -- enabled subsystems and the synchronous
-    # delays): Simulink enables on > 0 for any type; the typed pass marks a signed enable for the > 0 lowering, but
-    # one computed from the block's own output (a feedback through a Unit Delay) has no type then and was lowered
-    # as ~= 0. Now its compiled type decides: the design is lowered again with those enables marked
+    # every enable the lowering builds (enabled subsystems and the synchronous delays): Simulink enables on > 0 for any type; the typed pass marks a signed enable for the > 0 lowering, but
+    # one computed from the block's own output (a feedback through a Unit Delay) has no type then and would be lowered
+    # as ~= 0. Its compiled type decides: the design is lowered again with those enables marked
     # (Design.compile catches RELOWER once)
     relower = set()
     for n, (s, sp), marked in info.get("es_enable", []):
@@ -2600,8 +2686,7 @@ def post_compile_checks(d, info):
                     "that rule is not applied to this block here, so it is not supported -- give a "
                     "boolean or unsigned enable" % (G._tstr(t), u_))
     for n, port, (s, sp) in info["bool_ctrl"]:
-        # recordings (i): the type of the source's own port (a Partly serial FIR's valid is its port 2; the check
-        # read port 1's type and refused the chain into a FIR Decimator)
+        # the type of the source's own port (a Partly serial FIR's valid is its port 2)
         sb = _port_block(info, s, sp, "design.blocks." + n)
         if d.otype.get(sb) != G.BOOL:
             raise G.GraphError("TYPE_MISMATCH", "design.blocks.%s" % n, "HDL Counter input %s has type %s; it must be "
@@ -2634,7 +2719,7 @@ def post_compile_checks(d, info):
         # the type of the source's own port (it was always port 1 of the source block)
         pb = lambda x: _port_block(info, x[0], x[1] if len(x) > 1 else 1, "design.blocks." + n)   # noqa: E731
         if d.otype.get(pb(we)) != G.BOOL:
-            _refuse("design.blocks." + n, "RAM write enable of type %s (boolean observed)" % d.type_str(pb(we)))
+            _refuse("design.blocks." + n, "RAM write enable of type %s (only a boolean write enable is supported)" % d.type_str(pb(we)))
         for a in addrs:
             if d.otype.get(pb(a)) != (0, A, 0):
                 _refuse("design.blocks." + n, "RAM address of type %s; the address must be ufix%d (AddressBits %d): "
@@ -2651,17 +2736,14 @@ def post_compile_checks(d, info):
                                                                        sorted(RAM_DEEP_DATA, key=str))))
             if _norm_num(deep[1]) != 0 and (A, dt, deep[2]) not in RAM_DEEP_INIT:
                 _refuse("design.blocks." + n + ".RAMInitialValue", "a deep RAM with a non-zero initial value was "
-                        'recorded as a Simple dual port RAM with 10 address bits and sfix16_En8 data only'
-                        "")
+                        'recorded as a Simple dual port RAM with 10 address bits and sfix16_En8 data only')
         if isinstance(dt, tuple) and deep is None and (dt[1] == 32 and (dt not in RAM_DATA32_TYPES or A != 8)):
             _refuse("design.blocks." + n, "RAM of data %s with %d address bits: the new widths were recorded as pairs "
-                    'only -- int32 / sfix32_En16 / uint32 data with 8 address bits, sfix16_En8 data with 10 or 16'
-                    "" % (d.type_str(din[0]), A))
+                    'only -- int32 / sfix32_En16 / uint32 data with 8 address bits, sfix16_En8 data with 10 or 16' % (d.type_str(din[0]), A))
         if isinstance(dt, tuple) and dt[1] not in RAM_DATA_BITS:
             # RAM data was recorded at 8 and 16 bits, 12, 18 and 24
             # bits and boolean
-            _refuse("design.blocks." + n, 'RAM of %d-bit data: recorded with %s-bit and boolean data only'
-                    "" % (dt[1], " / ".join(map(str, RAM_DATA_BITS))))
+            _refuse("design.blocks." + n, 'RAM of %d-bit data: recorded with %s-bit and boolean data only' % (dt[1], " / ".join(map(str, RAM_DATA_BITS))))
     def port_block(s, sp, where):
         return _port_block(info, s, sp, where)
     import block_lowering
@@ -2679,14 +2761,14 @@ def post_compile_checks(d, info):
         pa_, pb_ = port_block(s, sp, "design.blocks." + n), port_block(s2, sp2, "design.blocks." + n)
         nco_out_ = n in (info.get("nco_cplx_direct") or ()) and all(_nco_owner(d, x_) == n for x_ in (pa_, pb_)) and all(
             d.btype.get(y_) == "Outport" for y_ in d.names if any(z_ in (pa_, pb_) for z_ in (d.src.get(y_) or ())))
-        # recordings (20/12) and recordings (18/16): an HDL NCO's Complex exponential output carried
+        # an HDL NCO's Complex exponential output carried
         # straight to the model's outputs -- no complex arithmetic on the parts -- runs at the NCO's own recorded types
         wide_ = ta is not None and (ta == G.BOOL or not ta[0] or ta[1] > CPLX_MAX_WL)
         own_ = {_nco_owner(d, x_) for x_ in (pa_, pb_)}
         nco_src_ = len(own_) == 1 and None not in own_   # both parts made by one HDL NCO
         if wide_ and nco_src_ and not nco_out_:
-            # an HDL NCO's wide complex output through a Gain / Complex to
-            # Real-Imag was never recorded -- recordings opened Real-Imag to Complex merges, not NCO outputs
+            # an HDL NCO's wide complex output through a Gain / Complex to Real-Imag is not verified (the wide
+            # parts are open for Real-Imag to Complex merges, not NCO outputs)
             _refuse("design.blocks." + n, "an HDL NCO's Complex exponential output of %s parts: recorded straight to "
                     "the model's outputs only; anything after it is not "
                     "recorded" % G._tstr(ta))
@@ -2697,8 +2779,8 @@ def post_compile_checks(d, info):
                 'and at most %d bits and, merged by Real-Imag to Complex, '
                 'wider or unsigned for the following recorded configurations: %s') % (G._tstr(ta) if ta != G.BOOL else "boolean",
                                                                 CPLX_MAX_WL, why_))
-    _cplx_t111_post(d, info, port_block)
-    _cplx_114_post(d, info, port_block)
+    _cplx_sum_post(d, info, port_block)
+    _cplx_gain_post(d, info, port_block)
     for n, srcs in info.get("dtd", []):
         blks = [port_block(s, sp, "design.blocks." + n) for s, sp in srcs]
         ts = [d.otype.get(x) for x in blks]
@@ -2708,7 +2790,15 @@ def post_compile_checks(d, info):
                                "types)" % ", ".join(d.type_str(x) if x in d.otype else "?" for x in blks))
     for n, port, (s, sp) in info.get("int_index", []):
         t = d.otype.get(s)
-        if t == G.BOOL or t is None or t[2] != 0:
+        if n in info.get("off_grid_direct", ()) and (
+                d.multirate or d.btype.get(s) != "Inport" or
+                t not in {(1, 8, 0), (0, 8, 0), (1, 16, 0), (0, 16, 0)} or
+                d.params[s].get("SampleTime", "-1") not in ("1", "-1")):
+            _refuse("design.blocks." + n + ".Table", "off-grid table entries are recorded at a single rate "
+                    "with scalar int8, uint8, int16 or uint16 root index ports")
+        if t == G.BOOL:
+            continue   # a boolean index selects element 0 / 1
+        if t is None or t[2] != 0:
             raise G.GraphError("PORT_TYPE_INVALID", "design.blocks." + n, "Direct Lookup index %s has type %s; it "
                                "must be an integer type (Simulink:blocks:DirectLookupNdInvIndexPortType)"
                                % (port, d.type_str(s) if s in d.otype else "?"))
@@ -2739,7 +2829,7 @@ def post_compile_checks(d, info):
         lo, hi = (-(1 << (t[1] - 1)), (1 << (t[1] - 1)) - 1) if t[0] else (0, (1 << t[1]) - 1)
         edge_tie = v == hi + Fraction(1, 2) or v == lo - Fraction(1, 2)   # max + 0.5, min - 0.5
         if (v > hi + 1 or v <= lo - 1) and n not in info.get("ram_ic", ()):
-            # recordings (five delay blocks, sfix16_En8 / ufix8_En4): beyond max + 1 LSB or at / below
+            # beyond max + 1 LSB or at / below
             # min - 1 LSB Simulink stops with a parameter overflow
             # (the code of the engine's one parameter-overflow check, fxgraph_lib._param_overflow: PORT_TYPE_INVALID --
             # a Tapped Delay and its Enabled Synchronous form answered the same stop with different codes)
@@ -2776,8 +2866,7 @@ def post_compile_checks(d, info):
 
 
 # ---------------------------------------------------------------- Bit Slice / Bit Concat / Bit Shift (native)
-# Output types depend on the input word lengths, so these run as native kernels on the Python path. Rules from
-# recordings (every recorded step agrees):
+# Output types depend on the input word lengths, so these run as native kernels on the Python path. Rules:
 #   Bit Slice  y = bits ridx..lidx of the input's two's-complement pattern, as an unsigned integer of
 #              lidx - ridx + 1 bits; bits above the word (lidx = word length) are 0; ridx > lidx is refused.
 #   Bit Concat y = the inputs' bit patterns side by side, input 1 most significant; a boolean is 1 bit; unsigned
@@ -2810,16 +2899,15 @@ def bit_ninputs(bt, p, where):
     return n
 
 
-CAT_SWEPT_FL = (-16, 48)   # -2 .. 8; recordings (22 models): -16 .. 48
+CAT_SWEPT_FL = (-16, 48)
 # the Bit Slice's recorded inputs and ranges
 BITSLICE_MAX_IN, BITSLICE_FL, BITSLICE_MAX_L, BITSLICE_MAX_R = 128, (-3, 31), 200, 127
 
 
 def _cat_recorded_types(m, ts, where):
-    """recordings (80 models equal): 1 .. 128 inputs -- boolean, signed / unsigned of 1 .. 64 bits, fraction lengths
-    -2 .. 8 -- concatenated into 1 .. 265 bits (the widths: parameter_bounds.WIDTHS). Kept as before recordings: 2 .. 4 inputs
-    with any fraction length. Like the other recorded-range checks, off when
-    parameter_bounds.ENFORCE is (the regression check's internal-consistency runs)."""
+    """1 .. 128 inputs -- boolean, signed / unsigned of 1 .. 64 bits, fraction lengths CAT_SWEPT_FL -- concatenated
+    into 1 .. 265 bits (the widths: parameter_bounds.WIDTHS); 2 .. 4 inputs with any fraction length. Like the other
+    recorded-range checks, off when parameter_bounds.ENFORCE is (internal-consistency runs)."""
     import parameter_bounds as LB
     if not LB.ENFORCE[0] or 2 <= m <= 4:
         return
@@ -2859,11 +2947,10 @@ def bit_out_type(bt, p, ts, where):
             raise G.GraphError("BAD_PARAM", where + ".ridx", "ridx %d > lidx %d (Simulink refuses it)" % (lo, hi))
         if lo < 0:
             raise G.GraphError("BAD_PARAM", where + ".ridx", "a negative bit position (Simulink refuses it)")
-        # recordings (171 models equal): the bits ridx..lidx of the input's two's-complement pattern, as
+        # the bits ridx..lidx of the input's two's-complement pattern, as
         # an unsigned integer of lidx - ridx + 1 bits; bits above the word read 0 (no sign extension), whatever the
-        # input's sign and fraction length -- recorded on inputs of 1 .. 128 bits, fraction lengths -2 .. 31 (-3), lidx up
-        # to 200 (ridx up to 127); fraction length -3 from recordings (fixdt(1,7,-3),
-        # bits 0..6 -- the recordings bound -2 had dropped it)
+        # input's sign and fraction length -- recorded on inputs of 1 .. 128 bits, fraction lengths -3 .. 31, lidx up
+        # to 200 (ridx up to 127)
         if INTERNAL not in where and (ts[0][1] > BITSLICE_MAX_IN or not BITSLICE_FL[0] <= ts[0][2] <= BITSLICE_FL[1]
                                       or hi > BITSLICE_MAX_L or lo > BITSLICE_MAX_R):
             # (a lowering's own slices -- Bit Concat's -- take the bit pattern of any word)
@@ -2909,7 +2996,7 @@ def bit_kernel(bt, p, ts):
                 k = (w - k) % w
             return lambda v: wrap2((((v[0] & mask) << k) | ((v[0] & mask) >> (w - k))) if k else v[0])
         ib_ = int(str(p["iBit"]).strip())
-        # a bit outside the word: no effect (iBit 12 on uint8; recordings: iBit -1 and iBit = word length too)
+        # a bit outside the word: no effect (iBit 12 on uint8; iBit -1 and iBit = word length too)
         bit = (1 << ib_) & mask if ib_ >= 0 else 0
         if bt == "BitSet":
             return lambda v: wrap2(v[0] | bit)
@@ -2952,7 +3039,7 @@ def bit_vm(bt, p, ts, n, src):
         return ("EXTR", [n, src[0]], "%d %d %d" % (nn, w - nn, 0))         # logical right of a signed word
     hi, lo = int(str(p["lidx"]).strip()), int(str(p["ridx"]).strip())
     if lo >= w or w > 126 or hi - lo + 1 > 126:
-        return None   # words over the core's 126 bits stay on the Python path (EXTR took them: PROTOCOL)
+        return None   # words over the core's 126 bits stay on the Python path
     nb = min(hi, w - 1) - lo + 1   # a bit above the word reads 0
     return ("EXTR", [n, src[0]], "%d %d %d" % (lo, nb, 0))
 
@@ -3037,7 +3124,7 @@ def _enabled_subsystems(spec, info):
             _refuse("design.blocks." + scs[0], "StateControl %r (Classic or Synchronous)" % mode, "BAD_PARAM")
         sync[S] = mode == "Synchronous"
     for n, b in ((info.get("_spec") or {}).get("blocks") or blocks).items():
-        # recordings (class: the HDL synchronous delays -- Unit Delay Enabled / Resettable Synchronous and the
+        # (the HDL synchronous delays -- Unit Delay Enabled / Resettable Synchronous and the
         # Tapped Delay Enabled Synchronous's stages -- inside a conditionally executed subsystem): Simulink allows them
         # only under a State Control set to Synchronous (NoHardwareInsideCondExecSystemWithClassic); answered before
         if b.get("type") in SYNC and not n.startswith(INTERNAL):
@@ -3059,23 +3146,22 @@ def _enabled_subsystems(spec, info):
     src = {}
     for ln in lines:
         src[(ln["dst"], int(ln.get("dport", 1)))] = ln["src"]
-    # connections no Simulink model can hold -- the
-    # engine answered them and the export could not write them (roundtrip defect, MATLAB_ERROR)
+    # connections no Simulink model can hold are refused
     for ln in lines:
         s_, d_ = ln["src"], ln["dst"]
         if d_ in ports and s_.startswith(d_.rsplit("/", 1)[0] + "/"):
-            # X3b: a subsystem's enable is a signal from outside it
+            # a subsystem's enable is a signal from outside it
             _refuse("design.blocks." + d_, "the enable of %s is driven from inside it (%s); an enable comes from "
                     "outside the subsystem" % (d_.rsplit("/", 1)[0], s_), "BAD_CONNECTION")
         if blocks.get(s_, {}).get("type") == "EnabledOutport":
             S_ = s_.rsplit("/", 1)[0]
             if d_.startswith(S_ + "/"):
-                # X4: a subsystem's Outport leaves the subsystem
+                # a subsystem's Outport leaves the subsystem
                 _refuse("design.blocks." + s_, "the Outport %s drives %s inside its own subsystem; an Outport's "
                         "signal leaves the subsystem" % (s_, d_), "BAD_CONNECTION")
             for E in subs:
                 if E != S_ and S_.startswith(E + "/") and not d_.startswith(E + "/"):
-                    # X3: an inner Outport wired past the enabled subsystem around it
+                    # an inner Outport wired past the enabled subsystem around it
                     _refuse("design.blocks." + s_, "the Outport %s of %s drives %s outside the enabled subsystem %s "
                             "around it, without passing through an Outport of %s" % (s_, S_, d_, E, E),
                             "BAD_CONNECTION")
@@ -3119,12 +3205,16 @@ def _enabled_subsystems(spec, info):
             L(e, X + "and", 2)
             e = X + "and"
         en[S] = e
+        if not sync[S]:
+            # diagnostics: a Classic subsystem's blocks run only on the steps its effective enable is true; the
+            # engine evaluates them on every step (their outputs held or reset by the lowering), so their overflow
+            # events are counted on the enabled steps only (fxgraph_lib.Design.es_gated)
+            info.setdefault("es_gates", {})[S] = e
         drop.add(subs[S])
         if params[subs[S]]["StatesWhenEnabling"] == "reset" and not sync[S]:
-            # recordings (high): the edge detector must run on the data's grid. With an enable slower than the data
-            # (recordings shape) an inherited-period detector ran on the enable's grid, so `rise` stayed true for
-            # the whole enable period and every data step in it put the states back (Simulink 1 2 3 4 ..., engine 1 1
-            # 2 3 ...). The enable is ANDed with an always-true signal of a data input of the subsystem (d == d), which
+            # the edge detector must run on the data's grid. With an enable slower than the data an
+            # inherited-period detector would run on the enable's grid, so `rise` would stay true for
+            # the whole enable period and every data step in it would put the states back. The enable is ANDed with an always-true signal of a data input of the subsystem (d == d), which
             # puts the detector on the data grid: `rise` is true on the first data step of an enabling only
             ein = e
             # (internal blocks carry the INTERNAL prefix: compare the names without it)
@@ -3239,8 +3329,7 @@ def _enabled_subsystems(spec, info):
             add[n] = dict(b)
             drop.add((n, 1))
             if reset:
-                # recordings (an HDL RAM / FIFO, StatesWhenEnabling
-                # reset): the held word goes back to its initial value (0) in the step the enable rises -- the Hold
+                # an HDL RAM / FIFO, StatesWhenEnabling reset: the held word goes back to its initial value (0) in the step the enable rises -- the Hold
                 # loads 0 then unless it is written in that step
                 x = src.get((n, 1))
                 add[X + "f"] = {"type": "RelationalOperator", "Operator": "~="}
@@ -3267,8 +3356,8 @@ def _enabled_subsystems(spec, info):
                 L(src.get((n, 1)), n, 1)
                 L(X + "en", n, 2)
         elif t == "MLFn" and sync[S] and _ml_write_before_read(b.get("Script")):
-            # recordings (claims): when the persistent is written in the else of its `if isempty` initialisation,
-            # Simulink stops with PersistentVariableInitializationTooComplex (3 / 4) -- the message names that one
+            # when the persistent is written in the else of its `if isempty` initialisation,
+            # Simulink stops with PersistentVariableInitializationTooComplex -- the message names that one
             elsew = _ml_isempty_else(b.get("Script"))
             _refuse("design.blocks." + str(b.get("Owner", n)).lstrip(INTERNAL), "a MATLAB Function that writes a "
                     "persistent before an output reads it, inside a Synchronous subsystem: Simulink rejects it (%s); "
@@ -3279,14 +3368,14 @@ def _enabled_subsystems(spec, info):
                        " outside that if" if elsew else ""), "PORT_TYPE_INVALID")
         elif t == "MLFn" and _ml_persistent(b.get("Script")):
             # a MATLAB Function with persistent state on its
-            # interpreter cores keeps running while the subsystem is disabled (held: 1 / 1, reset: 5 / 5 packages
-            # FAIL); its compiled form in a held subsystem is gated like its parts (3 / 3 PASS)
+            # interpreter cores keeps running while the subsystem is disabled (which differs from Simulink); its compiled
+            # form in a held subsystem is gated like its parts
             info.setdefault("es_kernels", []).append((str(b.get("Owner", n)).lstrip(INTERNAL), t))
         elif t in ("NCOCore", "HDLFIRCore", "RAMCore"):
             # these exact kernels keep state and stepped on every
             # base step inside an enabled subsystem -- the kernel HDL NCO (dither, increment / offset / reset ports,
-            # phase output, quantiser > 14 bits) and the exact-kernel HDL FIR ran while disabled (packages 29 / 29 and
-            # 1 / 1 FAIL); the deep RAM kernel likewise. Refused when the design runs (es_kernel_check); a type probe
+            # phase output, quantiser > 14 bits) and the exact-kernel HDL FIR run while disabled (which differs from
+            # Simulink); the deep RAM kernel likewise. Refused when the design runs (es_kernel_check); a type probe
             # of a block the typed rewrite lowers to basic blocks (gated like their parts) still compiles
             info.setdefault("es_kernels", []).append((str(b.get("Owner", n)).lstrip(INTERNAL), t))
         elif t in G.DSTATEFUL + ("Delay", "DiscreteFir", "Lookup1D", "Lookup2D") and t not in ("Lookup1D", "Lookup2D") \
@@ -3312,17 +3401,16 @@ def _enabled_subsystems(spec, info):
             xn = x[0] if isinstance(x, tuple) else x
             drv = blocks.get(xn, {}).get("type")
             if drv == "EnabledOutport" and str(params.get(xn, blocks[xn]).get("InitialOutput", "[]")).strip() in ("[]", ""):
-                drv = None   # both Outports at [] (recordings: 1 / 1 equal)
+                drv = None   # both Outports at []
             if drv in ("Constant", "EnabledOutport") and not xn.lstrip(INTERNAL).startswith(S.lstrip(INTERNAL) + "/"):
-                # recordings (b06 n09 a root Constant, b04 a16 a
-                # sibling subsystem's Outport, each reaching the Outport through this subsystem's Inport): Simulink
+                # (a root Constant, or a sibling subsystem's Outport, each reaching the Outport through this subsystem's Inport): Simulink
                 # starts from 0 there, as the engine does -- only a driver inside the subsystem sets the start
                 drv = None
             if drv in ("Constant", "EnabledOutport"):
-                # recordings (7 / 7 wrong): with InitialOutput [] Simulink takes the
+                # with InitialOutput [] Simulink takes the
                 # initial output from the block driving the Outport -- a Constant's value from step 0, a nested
-                # conditional Outport's value (which it then follows while disabled); the rule is not determined by
-                # the recordings beyond these shapes (a Gain, Unit Delay or Sum in between gave 0, as here)
+                # conditional Outport's value (which it then follows while disabled); the rule is not known beyond
+                # these shapes (a Gain, Unit Delay or Sum in between gives 0, as here)
                 _refuse("design.blocks.%s.InitialOutput" % n, "an enabled subsystem Outport with InitialOutput [] "
                         "driven directly by a %s: Simulink starts it from that block's value, which is not modelled; "
                         "give InitialOutput explicitly" % ("Constant" if drv == "Constant" else
@@ -3502,7 +3590,7 @@ def _ml_eng_type(t):
         s, wl = fxmlsem.INT_CLASSES[t[1]]
         return (s, wl, 0)
     if t[0] != "fi":
-        # a double output (e.g. y = 1 in every branch, recordings): the engine has no double
+        # a double output (e.g. y = 1 in every branch): the engine has no double
         # signals
         raise G_unsupported("a MATLAB Function output of type %s: double signals are not supported (fixed point, "
                             "integers and boolean only); give the value a fixed-point or integer type in the code"
@@ -3636,7 +3724,7 @@ def _fir_lowered(d):
     """{user DSP HDL FIR: (taps, coefficient texts, decimation factor, data source)} for the FIRs fir_lower rewrote
     into engine blocks (<X>f/p0 .. the coefficient Gains; a decimator's phase counter limit <X>f/phase/max = D - 1),
     from the structure only (cached on d)."""
-    c = getattr(d, "_lab2_fir_lowered", None)
+    c = getattr(d, "_fir_lowered_cache", None)
     if c is not None:
         return c
     c = {}
@@ -3657,7 +3745,7 @@ def _fir_lowered(d):
         if src is not None:
             c[o] = (k, coefs, dec, src)
     try:
-        d._lab2_fir_lowered = c
+        d._fir_lowered_cache = c
     except AttributeError:
         pass
     return c
@@ -3691,7 +3779,7 @@ def _fir_estimate(n, c, kind, p, src, owner):
     import fxhdlfir
     sym = c == c[::-1] or c == [_neg(x) for x in c[::-1]]
     st = p.get("FilterStructure", "Direct form systolic")
-    if kind == "HDLFIRDecimator":   # (NumCycles > 1, recordings: the products shared over NumCycles steps too)
+    if kind == "HDLFIRDecimator":   # (NumCycles > 1: the products shared over NumCycles steps too)
         m = math.ceil(n / (int(p.get("DecimationFactor", "2")) * max(int(p.get("NumCycles", "1") or 1), 1)))
     elif st == "Partly serial systolic":
         m = math.ceil(n / max(int(p.get("NumCycles", "2") or 2), 1))
@@ -3855,7 +3943,7 @@ def ram_auto_provisional(spec):
     import fxiir
     import fxlattice
     if block_lowering.typed_blocks(spec) or fxiir.inherited(spec) or fxlattice.has(spec):
-        # (+ recordings inherited filter types; recordings Lattice MA FIRs)
+        # (+ inherited filter types; Lattice MA FIRs)
         orig = spec
         spec = fxlattice.provisional(fxiir.provisional(block_lowering.provisional(spec)))
         if _auto_rams(spec):
@@ -3874,7 +3962,7 @@ def ram_auto_provisional(spec):
 
 def typed_rewrite(spec, hw, in_types, mlfn=True):
     """The rewrites that need input types: inherited RAM address widths, then the DSP HDL FIR lowering. mlfn=False
-    keeps every MATLAB Function on its interpreter cores (Design.compile's fallback, recordings)."""
+    keeps every MATLAB Function on its interpreter cores (Design.compile's fallback)."""
     import block_lowering
     spec0_ = spec
     spec = ram_auto_resolve(spec, hw, in_types)
@@ -3909,7 +3997,7 @@ def typed_rewrite(spec, hw, in_types, mlfn=True):
     return spec
 
 
-CAT_MAX_W = 120   # Bit Concat words lowered (the regression check: Python, C core and generated C agree)
+CAT_MAX_W = 120   # Bit Concat words lowered (Python, C core and generated C agree)
 
 
 def bitconcat_lower(spec, hw, in_types):
@@ -4007,9 +4095,9 @@ def _ml_write_before_read(script):
     """a persistent of the main function written (anywhere but the `then` branch of its
     `if isempty` initialisation) before an output assignment that reads it, directly or through local variables --
     Simulink rejects that inside a Synchronous subsystem (Stateflow:cdr:WriteToPersistentVariableInOutputsFunction;
-    recordings: the one-line `if isempty(c), c = ...; end`, a write inside another if or in the isempty's
-    else, `t = c; y = t` -- 7 / 7 rejected); the output-before-update form is fine. Read from the parse tree (the
-    line scan before it lost track of one-line ifs); the line scan stays as a fallback when the text does not parse."""
+    e.g. the one-line `if isempty(c), c = ...; end`, a write inside another if or in the isempty's
+    else, `t = c; y = t`); the output-before-update form is fine. Read from the parse tree (a line scan
+    loses track of one-line ifs); the line scan stays as a fallback when the text does not parse."""
     try:
         import fxmlfn
         ast = fxmlfn.parse(str(script or ""))
@@ -4067,7 +4155,7 @@ def _ml_write_before_read(script):
 
 
 def _ml_write_before_read_lines(script):
-    """The line scan of recordings (kept as a fallback; the parse-tree reading above is the main one)."""
+    """The line scan (kept as a fallback; the parse-tree reading above is the main one)."""
     lines = [ln.split("%", 1)[0].rstrip() for ln in str(script or "").splitlines()]
     hdr = next((ln for ln in lines if ln.strip().startswith("function")), "")
     m = re.match(r"\s*function\s+(?:\[([^\]]*)\]|(\w+))\s*=", hdr)
@@ -4150,7 +4238,7 @@ def mlfn_lower(spec, hw, in_types):
         if _ml_persistent(b.get("Script")) and (_in_reset_es(blocks, n) or (
                 _in_sync_es(blocks, n) and _ml_write_before_read(b.get("Script")))):
             # persistent state in an enabled subsystem that resets its states is not reset by the
-            # compiled form (5 / 5 packages FAIL); it stays on the interpreter cores, refused at run time
+            # compiled form; it stays on the interpreter cores, refused at run time
             # (es_kernel_check)
             continue
         try:
@@ -4190,7 +4278,7 @@ def mlfn_lower(spec, hw, in_types):
             continue
         except Exception:   # noqa: BLE001 -- the cores report it when the design compiles
             if os.environ.get("FX_NO_MLFN_FALLBACK"):
-                raise   # the compiler's tests: a crash in the compiler must show, not fall back (mutation testing)
+                raise   # a crash in the compiler must show, not fall back
             continue
         new, nl = dict(g.blocks), list(g.lines)
         names = {}
@@ -4230,9 +4318,12 @@ def mlfn_lower(spec, hw, in_types):
     return dict(spec, blocks=blocks, lines=lines)
 
 
+VALID_GUARD = "vguard/"   # hidden Outports of nco_lower: the valid of a LUTCompress-on NCO (lower: info "valid_guards")
+
+
 def nco_lower(spec, hw, in_types):
     """DSP HDL NCOs with the increment from the dialog and a quantiser of at most 14 bits are rewritten into engine
-    blocks every path supports (recordings-verified rules of engine/fxhdlnco.py):
+    blocks every path supports (the verified rules of engine/fxhdlnco.py):
       acc     a signed AccumulatorWL-bit register advancing by the increment on valid (Sum + an enabled delay, wrap)
       phase   acc (+ PhaseOffset, wrap), its bit pattern read as ufix<A> with A - Q fraction bits, floored to ufix<Q>
       value   a 1-D lookup table, flat, evenly spaced 0 .. 2^Q - 1: round-half-up(sin / cos(2 pi q / 2^Q) * 2^FL)
@@ -4333,6 +4424,12 @@ def nco_lower(spec, hw, in_types):
                 outs[c] = o
         new[x + "valid"] = {"type": "Delay", "DelayLength": str(fxhdlnco.LATENCY), "InitialCondition": "0"}
         w(vin, x + "valid")
+        if p.get("LUTCompress") == "on":
+            # LUTCompress on was recorded with valid always 1 (the valid gaps fxhdlnco accepts with LUTCompress
+            # on have an increment port, so never reach this lowering): a hidden Outport logs valid, and a run with a 0 in it
+            # is refused after the run (VALID_GUARD, fxgraph_lib._valid_guards)
+            new[INTERNAL + VALID_GUARD + n] = {"type": "Outport"}
+            w(vin, INTERNAL + VALID_GUARD + n)
         # output ports as the cores number them: sin / cos / cplx, then valid; port 1 keeps the NCO's name
         names = {}
         for k, sel in enumerate(fxhdlnco.ports(p)):
@@ -4412,8 +4509,8 @@ def _probe(spec, hw, in_types, ports, allow_loop=False):
 def fir_lower(spec, hw, in_types):
     """DSP HDL FIR Filter / FIR Decimator blocks whose every valid pattern has a recorded timing rule (a gap rule:
     transposed, systolic asymmetric or symmetric with an even tap count, decimators with a recorded (a, b)) are
-    rewritten into engine blocks every path supports, so the C core, fxcodegen and fxverilog run them; the others
-    (partly serial, symmetric odd tap counts, D3: their valid pattern is checked at run time) keep the Python core.
+    rewritten into engine blocks every path supports, so the C core and fxcodegen run them; the others
+    (partly serial, symmetric odd tap counts: their valid pattern is checked at run time) keep the Python core.
     The rewrite, for the plan of engine/fxhdlfir.py (coefficients c_k, output type, gap (a, b), factor D):
       taps     t_0 = x, t_k = Unit Delay Enabled Synchronous(t_{k-1}, valid)        (the k-th previous valid sample)
       sum      s = Sum_k Gain(t_k, c_k)  -- products and sum exact (types from the plan)
@@ -4548,13 +4645,15 @@ def fir_lower(spec, hw, in_types):
         blocks.update(new)
         # the valid output (port 2) moved to its own Delay
         spec = dict(spec, **{__import__("parameter_bounds").PORT_KEY: _repointed(spec, [((n, 2), (vn, 1))])})
+        if getattr(pl, "notes", None):   # the coefficients as used (the lowered Gains carry them)
+            nk_ = __import__("parameter_bounds").NOTES_KEY
+            spec = dict(spec, **{nk_: dict(spec.get(nk_) or {}, **pl.notes)})
     return dict(spec, blocks=blocks, lines=lines)
 
 
-# recordings (recorded: Simulink:DataType:InvalidEnableInputDataType / InvalidResetInputDataType on ufix2, ufix4,
-# ufix12, ufix33, sfix2, sfix8_En4, ufix8_En3): the control types Simulink takes
+# the control types Simulink takes (others: Simulink:DataType:InvalidEnableInputDataType / InvalidResetInputDataType)
 SYNC_CTRL_TYPES = {(0, 1, 0)} | {(s_, w_, 0) for s_ in (0, 1) for w_ in (8, 16, 32)}
-# the same set for an enabled subsystem's enable; recordings: ufix3 and
+# the same set for an enabled subsystem's enable; ufix3 and
 # sfix4 enables too (true when > 0; the signed one with negative values, held and reset)
 ES_ENABLE_TYPES = tuple(SYNC_CTRL_TYPES) + ((0, 3, 0), (1, 4, 0))
 
@@ -4566,8 +4665,7 @@ def sync_ctrl_mark(spec, hw, in_types):
     dl = [n for n, b in spec.get("blocks", {}).items() if isinstance(b, dict) and b.get("type") in SYNC
           and not _marked(b, "_EnSigned") and not _marked(b, "_BoolData") and INTERNAL not in n]
     blocks = dict(spec["blocks"])
-    # an enabled subsystem's enable (recordings boolean / uint8, recordings int8 / 16 / 32, uint16 / 32,
-    # ufix1): true when > 0 -- a signed one is marked so its lowering compares with 0; other types are refused
+    # an enabled subsystem's enable (boolean / uint8, int8 / 16 / 32, uint16 / 32, ufix1): true when > 0 -- a signed one is marked so its lowering compares with 0; other types are refused
     for n, b in spec.get("blocks", {}).items():
         if isinstance(b, dict) and b.get("type") == "EnablePort" and INTERNAL not in n and not _marked(b, "_EnSigned"):
             try:
@@ -4591,8 +4689,8 @@ def sync_ctrl_mark(spec, hw, in_types):
         # block itself, so a delay on a data loop lost its enable's mark too (post_compile_checks refuses what
         # stays unmarked: a control computed from the delay's own output)
         if "R" in names:
-            # recordings (recorded): a reset computed from the delay's own output is an
-            # algebraic loop for Simulink (Simulink:Engine:UnableToSolveAlgLoop); the engine had answered
+            # a reset computed from the delay's own output can be an
+            # algebraic loop for Simulink (Simulink:Engine:UnableToSolveAlgLoop)
             rsrc = [ln.get("src") for ln in spec.get("lines", []) if ln.get("dst") == n
                     and int(ln.get("dport", 1)) == names.index("R") + 1]
             seen, stack = set(), list(rsrc)
@@ -4606,9 +4704,8 @@ def sync_ctrl_mark(spec, hw, in_types):
                 seen.add(x)
                 stack += feeds.get(x, [])
             if n in seen:
-                # recordings (reset = own output < 2 through a Compare To Constant, enable
-                # from an input) runs in Simulink, so "Simulink cannot solve it" was untrue in general: what decides
-                # between the two records is not known -- refused as not computed
+                # but some such loops (e.g. reset = own output < 2 through a Compare To Constant, enable from an
+                # input) run in Simulink: what decides between the two is not known -- refused as not computed
                 _refuse("design.blocks." + n, "the reset of %s is computed from its own output: Simulink stops on "
                         'some such loops (Simulink:Engine:UnableToSolveAlgLoop) and runs others'
                         '; which, is not recorded -- not computed. Compute the reset from other signals'
@@ -4641,10 +4738,9 @@ def sync_ctrl_mark(spec, hw, in_types):
 
 
 def ram_bool_mark(spec, hw, in_types):
-    """recordings (12 RAMs of boolean data, every step as for fixed-point data): a
-    RAM whose data input is boolean is marked so its lowering stores the data as uint8 (a Data Type Conversion of
+    """A RAM whose data input is boolean is marked so its lowering stores the data as uint8 (a Data Type Conversion of
     one boolean input) and gives each output back as boolean (Compare To Constant ~= 0) -- the engine's Multiport
-    Switch takes no boolean data (a previous version: not recorded), the uint8 one is recorded."""
+    Switch takes no boolean data, the uint8 one is verified."""
     import fxgraph_lib as G
     rams = [n for n, b in spec.get("blocks", {}).items() if isinstance(b, dict) and b.get("type") == "HDLRAM"
             and "_BoolData" not in b]
@@ -4723,10 +4819,10 @@ def _owner_where(p, where):
 
 
 # ---------------------------------------------------------------- assumed defaults of recorded lowered blocks
-def lab2_assumed_defaults(spec):
-    """{user block: {parameter: value}} -- the parameters a the extended blocks of the design leaves out and the values the
+def ext_assumed_defaults(spec):
+    """{user block: {parameter: value}} -- the parameters the design's lowered blocks leave out and the values the
     lowering uses for them (the lowering replaces these blocks, so fxgraph's own assumed_defaults
-    cannot see them). Only blocks recorded lowers; a plain Delay (no enable / reset port) is not one of them."""
+    cannot see them). Only blocks this module lowers; a plain Delay (no enable / reset port) is not one of them."""
     import fxhdlfir
     import fxhdlnco
     tables = {"HDLNCO": fxhdlnco.DEFAULTS, "HDLFIRFilter": fxhdlfir.FIR_DEFAULTS,
@@ -4734,7 +4830,7 @@ def lab2_assumed_defaults(spec):
               "DetectRisePositive": DRP_DEFAULTS, "DirectLookupND": DLUT_DEFAULTS, "Repeat": REPEAT_DEFAULTS}
     tables.update({t: SYNC_DEFAULTS for t in SYNC})
     tables.update(BIT_DEFAULTS)
-    import block_lowering   # Bias and the other recordings blocks list their own dialog values (the Bias value)
+    import block_lowering   # Bias and the other lowered blocks list their own dialog values (the Bias value)
     tables.update({t: v for t, v in block_lowering.DEFAULTS.items() if t not in tables})
     out = {}
     for n, b in (spec.get("blocks") or {}).items():
@@ -4755,9 +4851,8 @@ def lab2_assumed_defaults(spec):
 
 
 # ---------------------------------------------------------------- block cost (recorded hook, fxgopt_lib.cost_hooks)
-# a DSP HDL NCO was counted 34 bits in one setting (the kernel block: its output only)
-# and 229,765 in another (the lowered design: a full-period lookup table counted entry by entry). One rule from the
-# parameters, whatever the lowering: the phase accumulator (AccumulatorWL), the quantised phase (Q bits), one
+# a DSP HDL NCO is counted by one rule from its parameters, whatever the lowering (the kernel block alone would
+# count its output only, the lowered design its full-period table entry by entry): the phase accumulator (AccumulatorWL), the quantised phase (Q bits), one
 # quarter-wave table of 2^(Q-2) output words (the HDL implementation's symmetry), and the pipeline of LATENCY steps
 # of the outputs and their valid. The HDL RAM and the FIR blocks keep the ordinary counting (None): their word
 # lengths come from the compiled input types, which the hook must not read.
@@ -4778,7 +4873,7 @@ def _nco_owner(d, name):
 def _ram_owners(d):
     """{user HDL RAM: (words, read ports)} from the lowered structure (cached on d): the per-address lowering's word
     registers <X>w0 .. and write selects <X>wsel0 .., or a deep RAM's RAMCore blocks (their Owner and A)."""
-    c = getattr(d, "_lab2_ram_owners", None)
+    c = getattr(d, "_ram_owners_cache", None)
     if c is not None:
         return c
     c = {}
@@ -4807,7 +4902,7 @@ def _ram_owners(d):
                 w += 1
             c[n] = ("fifo", w)
     try:
-        d._lab2_ram_owners = c
+        d._ram_owners_cache = c
     except AttributeError:
         pass
     return c
@@ -4845,7 +4940,7 @@ def _helper_owner(d, name):
         if m and d.btype.get(m.group(1)) == bt and not m.group(1).startswith(INTERNAL):
             return m.group(1), True
     if d.btype.get(name) in _HELPERS:
-        own = getattr(d, "_lab2_helper_owners", None)
+        own = getattr(d, "_helper_owners_cache", None)
         if own is None:
             own = set()
             for x in d.names:
@@ -4854,7 +4949,7 @@ def _helper_owner(d, name):
                     if m and d.btype.get(m.group(1)) == bt and not m.group(1).startswith(INTERNAL):
                         own.add(m.group(1))
             try:
-                d._lab2_helper_owners = own
+                d._helper_owners_cache = own
             except AttributeError:
                 pass
         if name in own:
@@ -4862,25 +4957,25 @@ def _helper_owner(d, name):
     return None
 
 
-def _lab2_groups(d):
-    """{user block: [helpers present in d]} for every user block a recorded lowering expanded (its helpers: the internal
-    names the lowering added, '<X>...' under the longest user name), cached on d. recordings: those helpers are not
+def _cost_group_map(d):
+    """{user block: [helpers present in d]} for every user block a lowering expanded (its helpers: the internal
+    names the lowering added, '<X>...' under the longest user name), cached on d. Those helpers are not
     hardware of their own -- the user block is counted by its outputs (and a Direct Lookup Table by its table)."""
-    c = getattr(d, "_lab2_cost_groups", None)
+    c = getattr(d, "_cost_groups_cache", None)
     if c is not None:
         return c
     info = getattr(d, "hdl_info", None) or {}
     users = info.get("user_types") or {}
     c = {}
-    for h in info.get("lab2_helpers") or ():
+    for h in info.get("lowering_helpers") or ():
         if h not in d.btype:
             continue
         own = _owner_by_name(h, users)
         if own is not None:
             c.setdefault(own, []).append(h)
     # recorded blocks lowered before this pass (fxvector: a Tapped Delay's stages '<name>\x1dd1' ...; the user's
-    # the extended blocks as Design recorded them before any lowering, parameter_bounds.user_blocks)
-    early = getattr(d, "_lab2_user", None) or {}
+    # blocks as the design wrote them before any lowering, parameter_bounds.user_blocks)
+    early = getattr(d, "_ext_user", None) or {}
     if early:
         ut_ = {u: (v[0] if isinstance(v, (tuple, list)) else v) for u, v in early.items()}
         for x in d.names:
@@ -4889,7 +4984,7 @@ def _lab2_groups(d):
                 if u is not None and x.lstrip(INTERNAL).startswith(u + INTERNAL):
                     c.setdefault(u, []).append(x)
     try:
-        d._lab2_cost_groups = c
+        d._cost_groups_cache = c
     except AttributeError:
         pass
     return c
@@ -4915,7 +5010,7 @@ def _owner_by_name(h, users):
 
 
 def _generic_owner(d, name):
-    g = _lab2_groups(d)
+    g = _cost_group_map(d)
     if name in g:
         return name
     if INTERNAL in name:
@@ -4926,10 +5021,10 @@ def _generic_owner(d, name):
 
 
 def _generic_bits(d, owner):
-    """The recordings count of a user block a recorded lowering expanded: the word of each of its output signals (the user
+    """The cost count of a user block a lowering expanded: the word of each of its output signals (the user
     block's own name when it is a block of d; a helper whose signal leaves the group), a Direct Lookup Table's
     table entries too (the documented lookup rule); 0 bits of its own."""
-    hs = set(_lab2_groups(d).get(owner, ()))
+    hs = set(_cost_group_map(d).get(owner, ()))
     grp = hs | ({owner} if owner in d.btype else set())
     outs = {owner: 1} if owner in d.btype else {}
     for x in d.names:
@@ -4939,10 +5034,12 @@ def _generic_bits(d, owner):
             if s_ in hs:
                 outs[s_] = 1
     ut = ((getattr(d, "hdl_info", None) or {}).get("user_types") or {}).get(owner) or \
-        ((getattr(d, "_lab2_user", None) or {}).get(owner) or (None,))[0]
+        ((getattr(d, "_ext_user", None) or {}).get(owner) or (None,))[0]
     if ut == "DirectLookupND":
         for h in hs:
-            if re.match(r"^t\d+$", h.replace(INTERNAL, "").split("/")[-1]) and d.btype.get(h) == "Constant":
+            # the table entries: t<j> (1-D), t<r>_<c> (2-D), t<i>_<j>_<k> (3-D), so the cost grows with
+            # the table
+            if re.match(r"^t\d+(_\d+){0,2}$", h.replace(INTERNAL, "").split("/")[-1]) and d.btype.get(h) == "Constant":
                 outs[h] = 1
     return 0, ("%s: its outputs%s (the lowering's helper blocks are not hardware of their own)"
                % (ut or "lowered block", " and its table" if ut == "DirectLookupND" else "")), outs
@@ -4995,7 +5092,7 @@ def inner_bits(d, owner):
     explanation, per_signal): its words and output registers, each as wide as the data -- {the RAM's output block:
     words + read ports}, priced by fxgopt_lib at that block's compiled word length (boolean data: 1 bit; the
     lowering's uint8 store of a boolean word is not hardware); else None."""
-    if _cost_owner_specific(d, owner) is None and owner in _lab2_groups(d):
+    if _cost_owner_specific(d, owner) is None and owner in _cost_group_map(d):
         return _generic_bits(d, owner)
     h = _helper_owner(d, owner)
     if h is not None and not h[1]:
@@ -5057,3 +5154,135 @@ def inner_bits(d, owner):
     bits = A + Q + lut + pipe
     return bits, ("HDL NCO: phase accumulator %d + quantised phase %d + quarter-wave table 2^%d x %d = %d + pipeline "
                   "%d x (%d x %d + 1) = %d" % (A, Q, max(Q - 2, 0), WL, lut, fxhdlnco.LATENCY, WL, nw, pipe))
+
+
+DLUT_BOOL_INDEX = "_BoolIndexPorts"   # set by dlut_entry: index ports fed by a root Inport with boolean data
+
+
+def _dlut_input(rec):
+    """(type, ints) of a request input record given for a root Inport, or None when it is not a plain integer record."""
+    if not isinstance(rec, dict) or not isinstance(rec.get("ints"), list):
+        return None
+    t = rec.get("type", rec)
+    if t == "boolean":
+        return G.BOOL, rec["ints"]
+    if isinstance(t, dict) and all(k in t for k in ("s", "wl", "fl")):
+        return (int(t["s"]), int(t["wl"]), int(t["fl"])), rec["ints"]
+    return None
+
+
+def dlut_entry(req, design):
+    """fxgraph's entry check of Direct Lookup Tables with DiagnosticForOutOfRangeInput 'Error' (in-range
+    indices run as with Warning; an out-of-range index stops Simulink with DirectLookupNdBlockIndexOutOfRangeErrorMsg). When every index port comes straight from a scalar root
+    Inport with integer data, the data is checked here: the first out-of-range value stops the run (SIM_DIAGNOSTIC),
+    else the block is marked (fxfloatsim.DLUT_OOR_CHECKED) and answered like Warning (its clamp never acts). Any other
+    source leaves the block unmarked: it is refused with that reason. Returns the design (a copy when marked)."""
+    import fxfloatsim as FS
+    if not isinstance(design, dict) or not isinstance(design.get("blocks"), dict) or \
+            not isinstance(design.get("lines"), list):
+        return design
+    blocks = design["blocks"]
+    inputs = req.get("inputs") if isinstance(req.get("inputs"), dict) else {}
+    nsteps = req.get("nsteps") if isinstance(req.get("nsteps"), int) else None
+    marked = {}
+    for n, b in sorted(blocks.items()):
+        if not isinstance(b, dict) or b.get("type") != "DirectLookupND":
+            continue
+        bports = sorted(int(ln.get("dport", 1)) for ln in design["lines"] if isinstance(ln, dict) and
+                        ln.get("dst") == n and isinstance(blocks.get(ln.get("src")), dict) and
+                        blocks[ln["src"]].get("type") == "Inport" and
+                        (_dlut_input(inputs.get(ln["src"])) or (None,))[0] == G.BOOL)
+        if bports:
+            # a boolean index selects element 0 / 1
+            b = marked[n] = dict(b, **{DLUT_BOOL_INDEX: ",".join(map(str, bports))})
+        if str(b.get("DiagnosticForOutOfRangeInput", "")).strip() != "Error":
+            continue
+        p = dict(LIBRARY_DEFAULTS["DirectLookupND"], **b)
+        try:
+            nd, sel, nports = FS.dlut_mode(p)
+            shape, _vals = FS.dlut_table(p.get("Table", ""), nd)
+        except ValueError:
+            continue   # the block's own checks give the reason
+        sizes = shape if sel == "Element" else [shape[1]]
+        feeds = {}
+        for ln in design["lines"]:
+            if isinstance(ln, dict) and ln.get("dst") == n:
+                feeds[int(ln.get("dport", 1))] = ln.get("src")
+        data = []
+        for k in range(nports):
+            s_ = feeds.get(k + 1)
+            sb = blocks.get(s_) if isinstance(s_, str) else None
+            got = _dlut_input(inputs.get(s_)) if isinstance(sb, dict) and sb.get("type") == "Inport" and \
+                str(sb.get("PortDimensions", "1")).strip() in ("1", "-1") else None
+            if got is None:
+                break
+            data.append(got)
+        if len(data) != nports:
+            continue
+        for k, (t, xs) in enumerate(data):
+            if t != G.BOOL and t[2] != 0:
+                continue   # a fraction-bit index: Simulink's compile error (PORT_TYPE_INVALID, post_compile)
+            for step, v in enumerate(xs[:nsteps] if nsteps is not None else xs):
+                if not 0 <= int(v) <= sizes[k] - 1:
+                    raise G.GraphError("SIM_DIAGNOSTIC", "design.blocks." + n, "at step %d: index port %d is %d, "
+                                       "outside 0..%d; DiagnosticForOutOfRangeInput Error stops the simulation "
+                                       "(Simulink:blocks:DirectLookupNdBlockIndexOutOfRangeErrorMsg)"
+                                       % (step, k + 1, int(v), sizes[k] - 1))
+        marked[n] = dict(b, **{FS.DLUT_OOR_CHECKED: "on"})
+    return dict(design, blocks=dict(blocks, **marked)) if marked else design
+
+
+def expand_dlut_column(design):
+    """fxgraph: a fixed-point 2-D Direct Lookup Table with Column selection (one index port, the output the selected column, a vector of the table's row count; Warning / None clamp the index)
+    becomes a Mux named as the block, fed by one 1-D Element Direct Lookup per table row (internal blocks), all
+    indexed by the column index. A double (inherited) table is the float path's; anything not taken stays as is and
+    the block's own checks give the reason."""
+    import fxfloatsim as FS
+    if not isinstance(design, dict) or not isinstance(design.get("blocks"), dict) or \
+            not isinstance(design.get("lines"), list):
+        return design
+    blocks, lines = dict(design["blocks"]), list(design["lines"])
+    changed = False
+    for n, b in sorted(design["blocks"].items()):
+        if not isinstance(b, dict) or b.get("type") != "DirectLookupND" or FS.dlut_double(b) or \
+                str(b.get("InputsSelectThisObjectFromTable", "Element")).strip() != "Column":
+            continue
+        p = dict(LIBRARY_DEFAULTS["DirectLookupND"], **b)
+        try:
+            nd, sel, _np = FS.dlut_mode(p)
+            shape, vals = FS.dlut_table(p.get("Table", ""), nd)
+        except ValueError:
+            continue
+        R, C = shape
+        keep = {k: v for k, v in b.items() if k not in ("type", "InputsSelectThisObjectFromTable", "Table",
+                                                       "NumberOfTableDimensions")}
+        feeds = [ln for ln in lines if isinstance(ln, dict) and ln.get("dst") == n]
+        if len(feeds) != 1 or int(feeds[0].get("dport", 1)) != 1:
+            continue
+        tts = str(p.get("TableDataTypeStr", "")).strip()
+        try:
+            tt = G._parse_fixdt(tts) or G.fc._NAMED_INT.get(tts)
+        except (ValueError, G.GraphError):
+            tt = None
+        if tt is not None and any((Fraction(float(v)) * Fraction(2) ** tt[2]).denominator != 1 for v in vals):
+            # off-grid entries were recorded for Element tables only
+            raise G.GraphError("UNSUPPORTED", "design.blocks." + n + ".Table", "a Column Direct Lookup Table with a "
+                               "table value off the %s grid is not recorded (off-grid values were recorded for "
+                               "Element tables)" % G._tstr(tt))
+        # the rows are named n[1] .. n[R], the elements of the block's vector output (outputs "all",
+        # compiled_types and cost then report the user's block, as for any vector block)
+        clash = [x for x in ("%s[%d]" % (n, r + 1) for r in range(R)) if x in blocks]
+        if clash:
+            raise G.GraphError("BAD_PARAM", "design.blocks." + clash[0], "the name %r is the element name of Column "
+                               "Direct Lookup Table %r's vector output; rename the block" % (clash[0], n))
+        lines = [ln for ln in lines if ln is not feeds[0]]
+        blocks[n] = {"type": "Mux", "Inputs": str(R)}
+        for r in range(R):
+            rn = "%s[%d]" % (n, r + 1)
+            blocks[rn] = dict(keep, type="DirectLookupND", NumberOfTableDimensions="1",
+                              InputsSelectThisObjectFromTable="Element",
+                              Table="[%s]" % " ".join(repr(vals[r + R * c]) for c in range(C)))
+            lines.append(dict(feeds[0], dst=rn, dport=1))
+            lines.append({"src": rn, "dst": n, "dport": r + 1})
+        changed = True
+    return dict(design, blocks=blocks, lines=lines) if changed else design

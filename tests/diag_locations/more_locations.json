@@ -1,0 +1,828 @@
+{
+"D1_dlut2d_table_index": {
+"design": {
+"blocks": {
+"B": {
+"DiagnosticForOutOfRangeInput": "None",
+"NumberOfTableDimensions": "2",
+"Table": "[0.25 0.1 7 3; 0.3 2 0.7 1; 5 6 0.9 8]",
+"TableDataTypeStr": "fixdt(1,16,8)",
+"type": "DirectLookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dst": "y",
+"src": "B"
+}
+]
+},
+"inputs": {
+"x1": {
+"fl": 0,
+"ints": [
+0,
+1,
+2,
+1
+],
+"s": 0,
+"wl": 8
+},
+"x2": {
+"fl": 0,
+"ints": [
+1,
+0,
+2,
+2
+],
+"s": 0,
+"wl": 8
+}
+}
+},
+"D2_dlut_column_cost": {
+"cost": true,
+"design": {
+"blocks": {
+"B": {
+"DiagnosticForOutOfRangeInput": "None",
+"InputsSelectThisObjectFromTable": "Column",
+"NumberOfTableDimensions": "2",
+"Table": "[1.25 1 7; 3 2 5]",
+"TableDataTypeStr": "fixdt(1,16,8)",
+"type": "DirectLookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dst": "y",
+"src": "B"
+}
+]
+},
+"diagnostics": true,
+"inputs": {
+"x1": {
+"fl": 0,
+"ints": [
+0,
+1,
+2,
+1
+],
+"s": 0,
+"wl": 8
+}
+},
+"outputs": "all"
+},
+"D2_dlut_column_outputs_B": {
+"design": {
+"blocks": {
+"B": {
+"DiagnosticForOutOfRangeInput": "None",
+"InputsSelectThisObjectFromTable": "Column",
+"NumberOfTableDimensions": "2",
+"Table": "[1 2 3;4 5 6]",
+"TableDataTypeStr": "fixdt(1,16,8)",
+"type": "DirectLookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dst": "y",
+"src": "B"
+}
+]
+},
+"inputs": {
+"x1": {
+"fl": 0,
+"ints": [
+0,
+1,
+2,
+1
+],
+"s": 0,
+"wl": 8
+}
+},
+"outputs": [
+"B"
+]
+},
+"D2_dlut_column_outputs_all": {
+"design": {
+"blocks": {
+"B": {
+"DiagnosticForOutOfRangeInput": "None",
+"InputsSelectThisObjectFromTable": "Column",
+"NumberOfTableDimensions": "2",
+"Table": "[1 2 3;4 5 6]",
+"TableDataTypeStr": "fixdt(1,16,8)",
+"type": "DirectLookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dst": "y",
+"src": "B"
+}
+]
+},
+"inputs": {
+"x1": {
+"fl": 0,
+"ints": [
+0,
+1,
+2,
+1
+],
+"s": 0,
+"wl": 8
+}
+},
+"outputs": "all"
+},
+"D2_ref_dlut_element_cost": {
+"cost": true,
+"design": {
+"blocks": {
+"B": {
+"DiagnosticForOutOfRangeInput": "None",
+"InputsSelectThisObjectFromTable": "Element",
+"NumberOfTableDimensions": "2",
+"Table": "[1.25 1 7; 3 2 5]",
+"TableDataTypeStr": "fixdt(1,16,8)",
+"type": "DirectLookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dst": "y",
+"src": "B"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+}
+]
+},
+"diagnostics": true,
+"inputs": {
+"x1": {
+"fl": 0,
+"ints": [
+0,
+1,
+2,
+1
+],
+"s": 0,
+"wl": 8
+},
+"x2": {
+"fl": 0,
+"ints": [
+0,
+1,
+1,
+0
+],
+"s": 0,
+"wl": 8
+}
+},
+"outputs": "all"
+},
+"D3_datastore": {
+"design": {
+"blocks": {
+"C": {
+"OutDataTypeStr": "fixdt(1,16,8)",
+"type": "DataTypeConversion"
+},
+"M": {
+"DataStoreName": "A",
+"InitialValue": "0.1",
+"OutDataTypeStr": "fixdt(1,16,8)",
+"type": "DataStoreMemory"
+},
+"Rd": {
+"DataStoreName": "A",
+"Priority": "1",
+"type": "DataStoreRead"
+},
+"W": {
+"DataStoreName": "A",
+"Priority": "2",
+"type": "DataStoreWrite"
+},
+"u": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dst": "C",
+"src": "u"
+},
+{
+"dst": "W",
+"src": "C"
+},
+{
+"dst": "y",
+"src": "Rd"
+}
+]
+},
+"diagnostics": true,
+"inputs": {
+"u": {
+"fl": 4,
+"ints": [
+1,
+2,
+3,
+4
+],
+"s": 1,
+"wl": 8
+}
+},
+"outputs": "all"
+},
+"D3_hdlram_Dualp": {
+"cost": true,
+"design": {
+"blocks": {
+"R": {
+"AddressBits": "3",
+"RAMInitialValue": "0.1",
+"RAMType": "Dual port",
+"type": "HDLRAM"
+},
+"din": {
+"type": "Inport"
+},
+"ra": {
+"type": "Inport"
+},
+"wa": {
+"type": "Inport"
+},
+"we": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+},
+"y2": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "R",
+"src": "din"
+},
+{
+"dport": 2,
+"dst": "R",
+"src": "wa"
+},
+{
+"dport": 3,
+"dst": "R",
+"src": "we"
+},
+{
+"dst": "y",
+"sport": 1,
+"src": "R"
+},
+{
+"dport": 4,
+"dst": "R",
+"src": "ra"
+},
+{
+"dst": "y2",
+"sport": 2,
+"src": "R"
+}
+]
+},
+"diagnostics": true,
+"inputs": {
+"din": {
+"fl": 8,
+"ints": [
+0,
+7,
+14,
+21,
+28,
+35,
+42,
+49,
+6,
+13,
+20,
+27
+],
+"s": 1,
+"wl": 16
+},
+"ra": {
+"fl": 0,
+"ints": [
+3,
+4,
+5,
+6,
+7,
+0,
+1,
+2,
+3,
+4,
+5,
+6
+],
+"s": 0,
+"wl": 3
+},
+"wa": {
+"fl": 0,
+"ints": [
+0,
+1,
+2,
+3,
+4,
+5,
+6,
+7,
+0,
+1,
+2,
+3
+],
+"s": 0,
+"wl": 3
+},
+"we": {
+"ints": [
+1,
+1,
+0,
+1,
+1,
+1,
+0,
+1,
+1,
+1,
+0,
+1
+],
+"type": "boolean"
+}
+},
+"outputs": "all"
+},
+"D3_hdlram_Simple": {
+"cost": true,
+"design": {
+"blocks": {
+"R": {
+"AddressBits": "3",
+"RAMInitialValue": "0.1",
+"RAMType": "Simple dual port",
+"type": "HDLRAM"
+},
+"din": {
+"type": "Inport"
+},
+"ra": {
+"type": "Inport"
+},
+"wa": {
+"type": "Inport"
+},
+"we": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "R",
+"src": "din"
+},
+{
+"dport": 2,
+"dst": "R",
+"src": "wa"
+},
+{
+"dport": 3,
+"dst": "R",
+"src": "we"
+},
+{
+"dst": "y",
+"sport": 1,
+"src": "R"
+},
+{
+"dport": 4,
+"dst": "R",
+"src": "ra"
+}
+]
+},
+"diagnostics": true,
+"inputs": {
+"din": {
+"fl": 8,
+"ints": [
+0,
+7,
+14,
+21,
+28,
+35,
+42,
+49,
+6,
+13,
+20,
+27
+],
+"s": 1,
+"wl": 16
+},
+"ra": {
+"fl": 0,
+"ints": [
+3,
+4,
+5,
+6,
+7,
+0,
+1,
+2,
+3,
+4,
+5,
+6
+],
+"s": 0,
+"wl": 3
+},
+"wa": {
+"fl": 0,
+"ints": [
+0,
+1,
+2,
+3,
+4,
+5,
+6,
+7,
+0,
+1,
+2,
+3
+],
+"s": 0,
+"wl": 3
+},
+"we": {
+"ints": [
+1,
+1,
+0,
+1,
+1,
+1,
+0,
+1,
+1,
+1,
+0,
+1
+],
+"type": "boolean"
+}
+},
+"outputs": "all"
+},
+"D3_hdlram_Single": {
+"cost": true,
+"design": {
+"blocks": {
+"R": {
+"AddressBits": "3",
+"RAMInitialValue": "0.1",
+"RAMType": "Single port",
+"type": "HDLRAM"
+},
+"din": {
+"type": "Inport"
+},
+"wa": {
+"type": "Inport"
+},
+"we": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "R",
+"src": "din"
+},
+{
+"dport": 2,
+"dst": "R",
+"src": "wa"
+},
+{
+"dport": 3,
+"dst": "R",
+"src": "we"
+},
+{
+"dst": "y",
+"sport": 1,
+"src": "R"
+}
+]
+},
+"diagnostics": true,
+"inputs": {
+"din": {
+"fl": 8,
+"ints": [
+0,
+7,
+14,
+21,
+28,
+35,
+42,
+49,
+6,
+13,
+20,
+27
+],
+"s": 1,
+"wl": 16
+},
+"wa": {
+"fl": 0,
+"ints": [
+0,
+1,
+2,
+3,
+4,
+5,
+6,
+7,
+0,
+1,
+2,
+3
+],
+"s": 0,
+"wl": 3
+},
+"we": {
+"ints": [
+1,
+1,
+0,
+1,
+1,
+1,
+0,
+1,
+1,
+1,
+0,
+1
+],
+"type": "boolean"
+}
+},
+"outputs": "all"
+},
+"D4_float_no_diagnostics": {
+"cost": true,
+"design": {
+"blocks": {
+"C": {
+"OutDataTypeStr": "fixdt(1,16,8)",
+"RndMeth": "Floor",
+"SaturateOnIntegerOverflow": "on",
+"type": "DataTypeConversion"
+},
+"u1": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dst": "C",
+"src": "u1"
+},
+{
+"dst": "y",
+"src": "C"
+}
+]
+},
+"diagnostics": true,
+"inputs": {
+"u1": {
+"type": "double",
+"vals": [
+1.5,
+300.0,
+-1000.0,
+2.0
+]
+}
+},
+"outputs": "all"
+},
+"D6_zD6_s_FE_ic_01": {
+"design": {
+"blocks": {
+"S": {
+"InitialCondition": "0.1",
+"type": "DiscreteIntegrator"
+},
+"u1": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dst": "S",
+"src": "u1"
+},
+{
+"dst": "y",
+"src": "S"
+}
+]
+},
+"inputs": {
+"u1": {
+"hex": [
+"3f800000",
+"40000000",
+"3f000000",
+"bf800000"
+],
+"type": "single"
+}
+}
+},
+"D6_zD6_s_FE_lim_01": {
+"design": {
+"blocks": {
+"S": {
+"LimitOutput": "on",
+"LowerSaturationLimit": "-0.1",
+"UpperSaturationLimit": "0.1",
+"type": "DiscreteIntegrator"
+},
+"u1": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dst": "S",
+"src": "u1"
+},
+{
+"dst": "y",
+"src": "S"
+}
+]
+},
+"inputs": {
+"u1": {
+"hex": [
+"3f800000",
+"40000000",
+"3f000000",
+"bf800000"
+],
+"type": "single"
+}
+}
+}
+}

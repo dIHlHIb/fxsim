@@ -2,6 +2,11 @@
   "CICDecimation": {
     "RateOptions": "Enforce single-rate processing"
   },
+  "CompareToConstant": {
+    "OutDataTypeStr": "boolean",
+    "const": "3.0",
+    "relop": "<="
+  },
   "Constant": {
     "OutDataTypeStr": "Inherit: Inherit from 'Constant value'",
     "SampleTime": "inf",
@@ -69,6 +74,11 @@
     "OutDataTypeStr": "Inherit: auto",
     "SampleTime": "-1"
   },
+  "LogicalOperator": {
+    "Inputs": "2",
+    "Operator": "AND",
+    "OutDataTypeStr": "boolean"
+  },
   "Lookup1D": {
     "BreakpointsForDimension1": "[-5:5]",
     "BreakpointsForDimension1DataTypeStr": "Inherit: Same as corresponding input",
@@ -108,6 +118,11 @@
   },
   "RateTransition": {
     "OutPortSampleTimeOpt": "Specify"
+  },
+  "RelationalOperator": {
+    "Operator": "<=",
+    "OutDataTypeStr": "boolean",
+    "RndMeth": "Simplest"
   },
   "Repeat": {
     "FactorSource": "Dialog parameter",

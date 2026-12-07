@@ -1,6 +1,6 @@
 """Shared command-line guard for the tools that read their request from standard input only (fxgraph, fxslx,
-fxcert, fxcodegen, fxchain). recordings: given a request path as an argument they used to wait on
-stdin forever without a word; now any argument is a structured BAD_PARAM error (exit 2), like every other error.
+fxcert, fxcodegen, fxchain): any command-line argument is a structured BAD_PARAM error (exit 2), like every
+other error, rather than a silent wait on stdin.
 fxopt is different: it takes the request path as its one optional argument."""
 import hashlib
 import json

@@ -2,7 +2,7 @@
  "design": {
   "blocks": {
    "x": {
-    "type": "Inport"
+    "type": "Inport", "SampleTime": "1"
    },
    "F": {
     "type": "DiscreteFir",
@@ -76,7 +76,7 @@
    16
   ]
  },
- "time_budget_s": 2,
+ "time_budget_s": 60,
  "workers": 2,
- "time_limit_s": 2.5
+ "max_reoptimisations": 0
 }

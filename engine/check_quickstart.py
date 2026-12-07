@@ -190,9 +190,9 @@ def check_out(label, what, o, q=None):
             expect("%s: %s prints the FXSIM_VERDICT line, no exit()" % (label, k),
                    "fprintf('FXSIM_VERDICT %s\\n', r.verdict)" in c and "exit(" not in c, c)
     elif "read" in what:
-        ws = (o.get("info") or {}).get("workspace_sources") or {}
-        expect("%s: fxslx reads the From Workspace source as an Inport" % label,
-               ws and all(o["design"]["blocks"].get(b, {}).get("type") == "Inport" for b in ws), ws)
+        inputs = [n for n, block in o["design"]["blocks"].items() if block["type"] == "Inport"]
+        expect("%s: fxslx reads native root Inports" % label,
+               bool(inputs) and not o["info"].get("workspace_sources"), inputs)
     elif "sim" in what:
         expect("%s: fxgraph summary present" % label, isinstance(o.get("summary"), dict))
         expect("%s: the simulated request was saved by a json-run block" % label, q is not None)

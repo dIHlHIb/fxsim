@@ -1,4 +1,4 @@
-"""fxopt for general block diagrams : word-length search on the fxgraph engine.
+"""fxopt for general block diagrams: word-length search on the fxgraph engine.
 
 Decision variables: OutDataTypeStr of every non-fixed Gain / Sum / Product / DataTypeConversion / Saturation / Abs /
 MinMax block, ParamDataTypeStr of every Gain, AccumDataTypeStr of every Sum. Signedness and fraction
@@ -159,21 +159,22 @@ def _ints_from_spec(name, spec, prefix="inputs"):
 
 
 
-_PDELAY = "Delay with an enable / reset port"   # recordings (engine/fxhdl.py _port_delay): not checked in fxopt
-_LAB2_NOT_OPTIMISED = {"HDLRAM", "DetectRisePositive", "HDLCounter", "Repeat", _PDELAY,
-                       # recordings (recorded): lowered under the user's name into a Gain / Sum, fxopt wrote that block's
+_PDELAY = "Delay with an enable / reset port"   # not checked in fxopt
+_EXT_NOT_OPTIMISED = {"HDLRAM", "DetectRisePositive", "HDLCounter", "Repeat", _PDELAY,
+                       # lowered under the user's name into a Gain / Sum, fxopt wrote that block's
                        # ParamDataTypeStr onto them (BAD_PARAM); their output type is their input's anyway
                        "Bias", "IncrementRealWorld", "DecrementRealWorld", "IncrementStoredInteger",
                        "DecrementStoredInteger",
-                       # recordings (engine/fxiir.py, fxzoh.py): lowered into internal blocks under the user's
+                       # lowered into internal blocks under the user's
                        # name; their types stay as the design gives them (not decision variables: only two explicit
-                       # type sets are recorded). Biquad Filter was missing: fxopt wrote OutDataTypeStr onto it and
+                       # type sets are supported). Biquad Filter was missing: fxopt wrote OutDataTypeStr onto it and
                        # blamed the request (BAD_PARAM)
                        "DiscreteFilter", "DiscreteTransferFcn", "BiquadFilter", "ZeroOrderHold"}
 
 
-def _lab2_types(spec):
-    """the extended blocks types of a design (fxhdl / block_lowering / the vector pass's the extended blocks), 'Math' excepted."""
+def _ext_types(spec):
+    """The block types of a design that come from the extended block set (fxhdl, block_lowering and the blocks the
+    vector pass replaces), plus the port-delay marker."""
     import fxhdl
     import block_lowering
     kinds = set(fxhdl.TYPES + fxhdl.ES_TYPES + fxhdl.CPLX_TYPES + fxhdl.CORDIC_TYPES + ("HDLNCO",) + block_lowering.UNTYPED + block_lowering.TYPED +
@@ -182,23 +183,23 @@ def _lab2_types(spec):
                  "DiscreteFilter", "DiscreteTransferFcn", "BiquadFilter", "ZeroOrderHold"))
     blocks = spec.get("blocks") if isinstance(spec, dict) else None
     out = {b.get("type") for b in (blocks or {}).values() if isinstance(b, dict) and b.get("type") in kinds}
-    if any(fxhdl.port_delay(b) for b in (blocks or {}).values()):
+    if any(fxhdl.port_delay_shown(b) for b in (blocks or {}).values()):
         out.add(_PDELAY)
     return out
 
 
 def _with_vec_key(spec, base):
     """a candidate design keeps the vector pass's record of the extended blocks it replaced
-    (parameter_bounds.VEC_KEY), so their recorded word lengths are checked on every candidate as in fxgraph."""
+    (parameter_bounds.VEC_KEY), so their supported word lengths are checked on every candidate as in fxgraph."""
     import parameter_bounds
-    # and the rows it found fed by a vector (VEC_ROWS_KEY: the boolean-vector rule of recordings)
+    # and the rows it found fed by a vector (VEC_ROWS_KEY: the boolean-vector rule)
     for key in (parameter_bounds.VEC_KEY, parameter_bounds.VEC_ROWS_KEY):
         if isinstance(base, dict) and key in base:
             spec[key] = base[key]
     return spec
 
 def _variant(kind, ints, types):
-    """A cheap variant of one input set (G9): every Inport negated (saturating; unsigned: mirrored inside the type,
+    """A cheap variant of one input set: every Inport negated (saturating; unsigned: mirrored inside the type,
     lo + hi - x) or time-reversed."""
     out = {}
     for name, xs in ints.items():
@@ -209,8 +210,8 @@ def _variant(kind, ints, types):
         elif s:
             out[name] = [min(hi, -x) for x in xs]
         else:
-            # mirrored inside the set's own envelope (lo + hi - x of the type widened the range
-            # of a 0..100 uint16 input to the whole type, +43 % hwbits)
+            # mirrored inside the set's own envelope (lo + hi - x of the type would widen the range
+            # of a narrow input to the whole type and inflate the hardware cost)
             mn, mx = (min(xs), max(xs)) if xs else (lo, hi)
             out[name] = [mn + mx - x for x in xs]
     return out
@@ -245,7 +246,7 @@ def hook_cost(d, v):
 
 
 def cost_hooks(d):
-    """The block-cost hook for blocks a lowering replaces (recorded HDL blocks, including lowering): an optional
+    """The block-cost hook for blocks a lowering replaces (supported HDL blocks, including lowering): an optional
     engine/fxhdl.py may define
       cost_owner(d, name) -> the user block an internal block of the lowered design belongs to, or None;
       inner_bits(d, owner) -> (bits, explanation) for that user block's whole count (its output registers and every
@@ -255,7 +256,7 @@ def cost_hooks(d):
     per_signal {block of d: count}: the owner then costs bits + sum(count x that block's output word length), linear
     in fxopt's decision variables (the signal's weight grows by count). Returns ({internal block: owner} skipped by the counter,
     {owner: (bits, explanation)}); a block whose owner's inner_bits is None stays counted as before. Without fxhdl
-    (main) both are empty."""
+    both are empty."""
     try:
         import fxhdl
     except ImportError:
@@ -271,7 +272,7 @@ def cost_hooks(d):
         if o not in owners:
             r = bits_of(d, o)
             # (bits, explanation[, per_signal]): per_signal = {block of d: count} adds count x the word length of that
-            # block's output signal (recorded: a RAM / HDL FIR whose words follow its input type)
+            # block's output signal (supported: a RAM / HDL FIR whose words follow its input type)
             owners[o] = None if r is None else (int(r[0]), str(r[1]),
                                                 {str(k): int(v) for k, v in (r[2] if len(r) > 2 and r[2] else {}).items()})
         if owners[o] is not None:
@@ -352,19 +353,19 @@ class GraphProblem:
         d0 = self.d0
         self._hook_skip, self._hook_bits = cost_hooks(d0)
         self.mr_info = None
-        lab2_types = _lab2_types(getattr(self, "spec_vec", None) or self.spec)
-        if d0.multirate and lab2_types:
-            # the multirate lowering removes the extended blocks before their recorded word lengths are
+        ext_types = _ext_types(getattr(self, "spec_vec", None) or self.spec)
+        if d0.multirate and ext_types:
+            # the multirate lowering removes the extended blocks before their supported word lengths are
             # checked (a 24-bit Gain into a 16-bit Reshape / DTD / Manual Switch row was accepted); not supported
             raise OptError("UNSUPPORTED", "design", "the extended blocks (%s) in a design with several sample rates are "
-                           "not optimised (fxgraph runs it)" % ", ".join(sorted(lab2_types)))
-        if lab2_types & _LAB2_NOT_OPTIMISED:
-            # recordings (asides): these ended in INTERNAL errors in fxopt
+                           "not optimised (fxgraph runs it)" % ", ".join(sorted(ext_types)))
+        if ext_types & _EXT_NOT_OPTIMISED:
+            # these would end in INTERNAL errors in fxopt
             raise OptError("UNSUPPORTED", "design", "%s is not optimised by fxopt (fxgraph runs it)"
-                           % ", ".join(sorted(lab2_types & _LAB2_NOT_OPTIMISED)))
+                           % ", ".join(sorted(ext_types & _EXT_NOT_OPTIMISED)))
         if d0.multirate and self.vec_info is not None:
-            # recordings (aside): the multirate lowering of a scalarised vector design ended in INTERNAL 'D' (a
-            # Tapped Delay / Concatenate next to a Downsample); not supported here
+            # the multirate lowering of a scalarised vector design (a Tapped Delay / Concatenate next to a
+            # Downsample) is not supported here
             raise OptError("UNSUPPORTED", "design", "a design with vector signals and several sample rates is not "
                            "optimised (fxgraph runs it)")
         if d0.multirate:
@@ -486,7 +487,7 @@ class GraphProblem:
                 if label != where and any(self._same(sc["ints"], vints) for sc in self.scenarios):
                     continue   # e.g. a symmetric signal: its variant is already judged
                 self.scenarios.append({"label": label, "ints": vints, "nsteps": vn, "scale": scale})
-        if isinstance(self.range_spec, dict):   # G9 variants stay inside explicitly given input ranges (saturated)
+        if isinstance(self.range_spec, dict):   # the variants stay inside explicitly given input ranges (saturated)
             for sc in self.scenarios:
                 if "~" not in sc["label"]:
                     continue
@@ -574,7 +575,7 @@ class GraphProblem:
             if b in self.fixed:
                 continue
             if any(ch in b for ch in G.RESERVED_CHARS) and b not in self.spec["blocks"]:
-                # recordings (recorded): an internal block a recorded lowering created (a synchronous delay's reset
+                # an internal block a supported lowering created (a synchronous delay's reset
                 # select '\x1dD/rst') is not in the user's design -- its type follows the lowering, as the
                 # cost-hook owners' internals do; it was a variable and fxopt stopped with KeyError
                 continue
@@ -682,7 +683,7 @@ class GraphProblem:
         self.incr = G.IncrementalCompiler(self.spec, self.hw, self.in_types)
 
     def guarantees(self, proof=None):
-        """What the result guarantees : overflow and error are reported separately, each with a status
+        """What the result guarantees: overflow and error are reported separately, each with a status
         bounded | sampled | unknown | unsupported; passing tests never upgrades a status to bounded."""
         # a set judged against a relaxed tolerance (tolerance_scale / stress_tolerance_scale) says so
         sets = [dict({"label": sc["label"], "samples": sc["nsteps"]},
@@ -739,7 +740,7 @@ class GraphProblem:
         self.cur_scale = sc.get("scale", 1.0)   # the set's tolerance multiple (tolerance_scale)
 
     def _add_range_scenarios(self, req):
-        """Range mode : set up input_ranges; implemented in fxrange (bounds) and here (stress sets)."""
+        """Range mode: set up input_ranges; implemented in fxrange (bounds) and here (stress sets)."""
         import fxrange as R
         R.add_range_scenarios(self, req)
 
@@ -835,8 +836,7 @@ class GraphProblem:
             if b in self.fixed:
                 # only costed blocks: the lowering's internal blocks of a multirate FIR / CIC filter (Gains, Sums,
                 # conversions) are not counted by compiled_hwbits either -- counting their inner word lengths here
-                # ended every fxopt run on such a design INTERNAL "structural cost != compiled cost" (multirate
-                # recordings)
+                # would end every fxopt run on such a design INTERNAL "structural cost != compiled cost" (multirate)
                 if self.costed(b):
                     c += self.fixed_inner_wl.get(b, 0)
             elif d0.btype[b] in LUTS and (b, LUT1D_TAB) not in self.vindex and not _lut_table_follows_output(d0.params[b]):
@@ -891,8 +891,7 @@ class GraphProblem:
                 q[base] = (min(a0, a1), max(b0, b1))
             if base:
                 # ... and so do the copies' hidden slots (a Discrete FIR's per-tap products): sized from element 1
-                # alone, a vector FIR whose first element has the smaller range came out INFEASIBLE (overflow
-                # recordings)
+                # alone, a vector FIR whose first element has the smaller range would come out INFEASIBLE (overflow)
                 pre = b + "\x1f"
                 for hk in [k for k in q if k.startswith(pre)]:
                     bk = base + "\x1f" + hk[len(pre):]
@@ -1065,7 +1064,7 @@ class GraphProblem:
 
     def reference_waveforms(self):
         """Judged outputs as floats: ideal double simulation, or the bit-exact output of the design with the
-        data types given in the request (fxpopt's yardstick when it starts from an existing fixed-point design)."""
+        data types given in the request (the usual yardstick when starting from an existing fixed-point design)."""
         d0 = self.d0
         if self.reference == "ideal":
             return d0.run_double({n: [math.ldexp(v, -self.in_types[n][2]) for v in self.in_ints[n]]
@@ -1399,7 +1398,7 @@ class GraphProblem:
                     continue
                 fs_ = d0.params[b].get("FilterStructure", "Direct form")
                 if fs_ in ("Direct form symmetric", "Direct form antisymmetric"):
-                    # recordings (pre-existing): one multiplier per coefficient pair, fed by the tap sum (an explicit
+                    # one multiplier per coefficient pair, fed by the tap sum (an explicit
                     # tap-sum type has its own word; an inherited one follows the input), plus the centre tap
                     tts = str(d0.params[b].get("TapSumDataTypeStr", "Inherit: Same as input"))
                     tw = G._fixdt(tts, "") if not tts.startswith("Inherit") else None
@@ -1694,7 +1693,7 @@ def prove_and_repair(pb, pool, wl, max_rounds=24):
 
 
 class MultiPool:
-    """One GraphPool per input set . A candidate's error is its worst (tolerance-normalised) error over all
+    """One GraphPool per input set. A candidate's error is its worst (tolerance-normalised) error over all
     sets; ranges are the hull over all sets, widened by the proven bounds in range mode."""
 
     def __init__(self, pb, nworkers):
@@ -1801,14 +1800,12 @@ def uniform(pb, F, pw):
 MULTISTART = int(os.environ.get("FXOPT_MULTISTART", "2"))
 
 
-# Warm re-optimisation starts from the preceding solution.
-# It can reduce search time at the expense of hardware cost.
-# Cold re-optimisation remains the default.
+# Warm re-optimisation starts from the preceding solution. It can reduce search time; the hardware cost may come
+# out higher or lower than a cold run's. Cold re-optimisation remains the default.
 
 WARM_REOPT = os.environ.get("FXOPT_WARM_REOPT", "0") != "0"
 WARM_REOPT_ENV = WARM_REOPT   # the process setting; a request's "reoptimisation" sets WARM_REOPT for that request
-# Warm re-optimisation can also improve both time and hardware cost.
-# Select it per request with "reoptimisation": "warm".
+# Select warm re-optimisation per request with "reoptimisation": "warm".
 
 WARM_WIDEN_STEPS = 4
 

@@ -1,0 +1,20 @@
+[
+  [false, ["fixdt(1,16,0)", "fixdt(1,16,0)", "fixdt(1,16,0)", "boolean"], "+++-", "Inherit: Inherit via internal rule", "Inherit: Inherit via internal rule", "Floor", "off"],
+  [false, ["fixdt(1,16,0)", "fixdt(1,16,0)", "fixdt(1,16,0)", "boolean"], "+++-", "Inherit: Inherit via internal rule", "fixdt(1,16,8)", "Floor", "on"],
+  [false, ["fixdt(1,16,14)", "fixdt(1,16,14)", "fixdt(1,16,14)", "boolean"], "+++-", "Inherit: Inherit via internal rule", "Inherit: Inherit via internal rule", "Floor", "off"],
+  [false, ["fixdt(1,16,14)", "fixdt(1,16,14)", "fixdt(1,16,14)", "boolean"], "+++-", "Inherit: Inherit via internal rule", "fixdt(1,16,8)", "Floor", "on"],
+  [false, ["boolean", "fixdt(1,16,8)", "fixdt(1,16,8)", "fixdt(1,16,8)"], "-+++", "Inherit: Inherit via internal rule", "Inherit: Inherit via internal rule", "Floor", "off"],
+  [false, ["fixdt(1,16,8)", "boolean", "fixdt(1,16,8)", "fixdt(1,16,8)"], "+-++", "Inherit: Inherit via internal rule", "Inherit: Inherit via internal rule", "Floor", "off"],
+  [false, ["fixdt(0,8,0)", "fixdt(0,8,0)", "boolean"], "+++", "Inherit: Inherit via internal rule", "Inherit: Inherit via internal rule", "Floor", "off"],
+  [false, ["fixdt(0,8,0)", "fixdt(0,8,0)", "boolean"], "+++", "Inherit: Inherit via internal rule", "uint16", "Floor", "on"],
+  [false, ["fixdt(1,32,0)", "fixdt(1,32,0)", "boolean"], "+++", "Inherit: Inherit via internal rule", "Inherit: Inherit via internal rule", "Floor", "off"],
+  [false, ["fixdt(1,32,0)", "fixdt(1,32,0)", "boolean"], "+++", "Inherit: Inherit via internal rule", "int32", "Floor", "on"],
+  [false, ["fixdt(0,8,8)", "fixdt(0,8,8)", "boolean"], "+++", "Inherit: Inherit via internal rule", "Inherit: Inherit via internal rule", "Floor", "off"],
+  [false, ["fixdt(1,16,0)", "fixdt(1,16,0)", "boolean"], "+--", "Inherit: Inherit via internal rule", "Inherit: Inherit via internal rule", "Floor", "off"],
+  [false, ["fixdt(1,16,0)", "fixdt(1,16,0)", "boolean"], "---", "Inherit: Inherit via internal rule", "Inherit: Inherit via internal rule", "Floor", "off"],
+  [false, ["fixdt(1,16,0)", "fixdt(1,16,8)", "boolean"], "+++", "int32", "fixdt(1,16,8)", "Nearest", "off"],
+  [false, ["fixdt(1,16,0)", "fixdt(1,16,8)", "fixdt(1,16,8)", "boolean"], "++++", "int32", "fixdt(1,16,8)", "Nearest", "off"],
+  [true, ["fixdt(1,16,0)", "fixdt(1,16,0)", "boolean"], "+++", "Inherit: Inherit via internal rule", "Inherit: Inherit via internal rule", "Floor", "off"],
+  [true, ["fixdt(1,16,14)", "fixdt(1,16,14)", "fixdt(1,16,14)", "boolean"], "++++", "Inherit: Inherit via internal rule", "Inherit: Inherit via internal rule", "Floor", "off"],
+  [false, ["fixdt(1,16,0)", "fixdt(1,16,0)", "fixdt(1,16,0)", "fixdt(1,16,0)", "boolean"], "++++-", "Inherit: Inherit via internal rule", "Inherit: Inherit via internal rule", "Floor", "off"]
+]

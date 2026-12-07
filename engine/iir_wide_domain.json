@@ -1,5 +1,5 @@
 {
-"source": "Native fixed-point simulation records",
+"source": "Simulink fixed-point simulations",
 "coef_int_bits": {
 "BiquadFilter|biquad": {
 "den": [

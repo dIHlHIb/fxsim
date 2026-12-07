@@ -1,0 +1,621 @@
+{
+ "about": "Public designs for alternate clock spellings. Source and solver grid are one unless source_period is given. The clocked Constant / Downsample cases have explicitly numbered root outputs.",
+ "designs": [
+  {
+   "design": {
+    "blocks": {
+     "B": {
+      "DenAccumDataTypeStr": "Inherit: Inherit via internal rule",
+      "DenCoefDataTypeStr": "Inherit: Inherit via internal rule",
+      "DenProductDataTypeStr": "Inherit: Inherit via internal rule",
+      "Denominator": "[1 -0.5 0.25]",
+      "FilterStructure": "Direct form II",
+      "InitialStates": "0.25",
+      "NumAccumDataTypeStr": "Inherit: Inherit via internal rule",
+      "NumCoefDataTypeStr": "Inherit: Inherit via internal rule",
+      "NumProductDataTypeStr": "Inherit: Inherit via internal rule",
+      "Numerator": "[1.9 1.9 1.9]",
+      "OutDataTypeStr": "Inherit: Inherit via internal rule",
+      "RndMeth": "Floor",
+      "SaturateOnIntegerOverflow": "off",
+      "StateDataTypeStr": "Inherit: Same as input",
+      "type": "DiscreteFilter"
+     },
+     "x": {
+      "type": "Inport"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "dport": 1,
+      "dst": "B",
+      "src": "x"
+     },
+     {
+      "dport": 1,
+      "dst": "y",
+      "src": "B"
+     }
+    ]
+   },
+   "hw": "Intel->x86-64 (Windows64)",
+   "inputs": {
+    "x": "fixdt(1,16,8)"
+   },
+   "steps": 4096
+  },
+  {
+   "design": {
+    "blocks": {
+     "B": {
+      "DenAccumDataTypeStr": "Inherit: Inherit via internal rule",
+      "DenCoefDataTypeStr": "Inherit: Inherit via internal rule",
+      "DenProductDataTypeStr": "Inherit: Inherit via internal rule",
+      "Denominator": "[1 -0.5 0.25]",
+      "FilterStructure": "Direct form II",
+      "InitialStates": "0.3",
+      "NumAccumDataTypeStr": "Inherit: Inherit via internal rule",
+      "NumCoefDataTypeStr": "Inherit: Inherit via internal rule",
+      "NumProductDataTypeStr": "Inherit: Inherit via internal rule",
+      "Numerator": "[0.5 0.25 0.125]",
+      "OutDataTypeStr": "Inherit: Inherit via internal rule",
+      "RndMeth": "Floor",
+      "SaturateOnIntegerOverflow": "off",
+      "StateDataTypeStr": "Inherit: Same as input",
+      "type": "DiscreteFilter"
+     },
+     "x": {
+      "type": "Inport"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "dport": 1,
+      "dst": "B",
+      "src": "x"
+     },
+     {
+      "dport": 1,
+      "dst": "y",
+      "src": "B"
+     }
+    ]
+   },
+   "hw": "Intel->x86-64 (Windows64)",
+   "inputs": {
+    "x": "fixdt(1,16,8)"
+   },
+   "steps": 256
+  },
+  {
+   "design": {
+    "blocks": {
+     "B": {
+      "DenAccumDataTypeStr": "Inherit: Inherit via internal rule",
+      "DenCoefDataTypeStr": "Inherit: Inherit via internal rule",
+      "DenProductDataTypeStr": "Inherit: Inherit via internal rule",
+      "Denominator": "[1 -0.5 0.25]",
+      "FilterStructure": "Direct form II",
+      "InitialStates": "-0.3",
+      "NumAccumDataTypeStr": "Inherit: Inherit via internal rule",
+      "NumCoefDataTypeStr": "Inherit: Inherit via internal rule",
+      "NumProductDataTypeStr": "Inherit: Inherit via internal rule",
+      "Numerator": "[0.5 0.25 0.125]",
+      "OutDataTypeStr": "Inherit: Inherit via internal rule",
+      "RndMeth": "Nearest",
+      "SaturateOnIntegerOverflow": "off",
+      "StateDataTypeStr": "Inherit: Same as input",
+      "type": "DiscreteFilter"
+     },
+     "x": {
+      "type": "Inport"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "dport": 1,
+      "dst": "B",
+      "src": "x"
+     },
+     {
+      "dport": 1,
+      "dst": "y",
+      "src": "B"
+     }
+    ]
+   },
+   "hw": "Intel->x86-64 (Windows64)",
+   "inputs": {
+    "x": "fixdt(1,16,8)"
+   },
+   "steps": 256
+  },
+  {
+   "design": {
+    "blocks": {
+     "B": {
+      "DenAccumDataTypeStr": "Inherit: Inherit via internal rule",
+      "DenCoefDataTypeStr": "Inherit: Inherit via internal rule",
+      "DenProductDataTypeStr": "Inherit: Inherit via internal rule",
+      "Denominator": "[1 -0.5 0.25]",
+      "FilterStructure": "Direct form II",
+      "InitialStates": "0.1",
+      "NumAccumDataTypeStr": "Inherit: Inherit via internal rule",
+      "NumCoefDataTypeStr": "Inherit: Inherit via internal rule",
+      "NumProductDataTypeStr": "Inherit: Inherit via internal rule",
+      "Numerator": "[0.5 0.25 0.125]",
+      "OutDataTypeStr": "Inherit: Inherit via internal rule",
+      "RndMeth": "Floor",
+      "SaturateOnIntegerOverflow": "off",
+      "StateDataTypeStr": "Inherit: Same as input",
+      "type": "DiscreteFilter"
+     },
+     "x": {
+      "type": "Inport"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "dport": 1,
+      "dst": "B",
+      "src": "x"
+     },
+     {
+      "dport": 1,
+      "dst": "y",
+      "src": "B"
+     }
+    ]
+   },
+   "hw": "Intel->x86-64 (Windows64)",
+   "inputs": {
+    "x": "fixdt(1,16,8)"
+   },
+   "steps": 256
+  },
+  {
+   "design": {
+    "blocks": {
+     "a": {
+      "type": "Inport",
+      "SampleTime": "1"
+     },
+     "B": {
+      "type": "UnaryMinus",
+      "SampleTime": "2"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "src": "a",
+      "sport": 1,
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "B",
+      "sport": 1,
+      "dst": "y",
+      "dport": 1
+     }
+    ]
+   },
+   "hw": "Intel->x86-64 (Windows64)",
+   "inputs": {
+    "a": "double"
+   },
+   "steps": 8
+  },
+  {
+   "design": {
+    "blocks": {
+     "a": {
+      "type": "Inport",
+      "SampleTime": "1"
+     },
+     "b": {
+      "type": "Inport",
+      "SampleTime": "1"
+     },
+     "B": {
+      "type": "Sum",
+      "Inputs": "++",
+      "SampleTime": "2"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "src": "a",
+      "sport": 1,
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "b",
+      "sport": 1,
+      "dst": "B",
+      "dport": 2
+     },
+     {
+      "src": "B",
+      "sport": 1,
+      "dst": "y",
+      "dport": 1
+     }
+    ]
+   },
+   "hw": "Intel->x86-64 (Windows64)",
+   "inputs": {
+    "a": "double",
+    "b": "double"
+   },
+   "steps": 8
+  },
+  {
+   "design": {
+    "blocks": {
+     "a": {
+      "type": "Inport",
+      "SampleTime": "1"
+     },
+     "B": {
+      "type": "Gain",
+      "Gain": "2",
+      "SampleTime": "2"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "src": "a",
+      "sport": 1,
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "B",
+      "sport": 1,
+      "dst": "y",
+      "dport": 1
+     }
+    ]
+   },
+   "hw": "Intel->x86-64 (Windows64)",
+   "inputs": {
+    "a": "double"
+   },
+   "steps": 8
+  },
+  {
+   "design": {
+    "blocks": {
+     "x": {
+      "type": "Inport",
+      "SampleTime": "1"
+     },
+     "y": {
+      "type": "Outport",
+      "Port": "1"
+     },
+     "c": {
+      "type": "Constant",
+      "Value": "-3",
+      "OutDataTypeStr": "int16",
+      "SampleTime": "1"
+     },
+     "select": {
+      "type": "Downsample",
+      "InputProcessing": "Elements as channels (sample based)",
+      "RateOptions": "Allow multirate processing",
+      "DownsamplingFactor": "2",
+      "SampleOffset": "0"
+     },
+     "delay": {
+      "type": "UnitDelay",
+      "InitialCondition": "7",
+      "SampleTime": "-1"
+     },
+     "src_clock": {
+      "type": "Outport",
+      "Port": "2"
+     },
+     "x_copy": {
+      "type": "Outport",
+      "Port": "3"
+     }
+    },
+    "lines": [
+     {
+      "src": "c",
+      "dst": "select"
+     },
+     {
+      "src": "select",
+      "dst": "delay"
+     },
+     {
+      "src": "delay",
+      "dst": "y"
+     },
+     {
+      "src": "c",
+      "dst": "src_clock"
+     },
+     {
+      "src": "x",
+      "dst": "x_copy"
+     }
+    ]
+   },
+   "hw": "Intel->x86-64 (Windows64)",
+   "inputs": {
+    "x": "fixdt(1,16,8)"
+   },
+   "steps": 25,
+   "source_period": "1"
+  },
+  {
+   "design": {
+    "blocks": {
+     "x": {
+      "type": "Inport",
+      "SampleTime": "2"
+     },
+     "y": {
+      "type": "Outport",
+      "Port": "1"
+     },
+     "c": {
+      "type": "Constant",
+      "Value": "-3",
+      "OutDataTypeStr": "int16",
+      "SampleTime": "2"
+     },
+     "select": {
+      "type": "Downsample",
+      "InputProcessing": "Elements as channels (sample based)",
+      "RateOptions": "Allow multirate processing",
+      "DownsamplingFactor": "3",
+      "SampleOffset": "1"
+     },
+     "delay": {
+      "type": "UnitDelay",
+      "InitialCondition": "7",
+      "SampleTime": "-1"
+     },
+     "src_clock": {
+      "type": "Outport",
+      "Port": "2"
+     },
+     "x_copy": {
+      "type": "Outport",
+      "Port": "3"
+     }
+    },
+    "lines": [
+     {
+      "src": "c",
+      "dst": "select"
+     },
+     {
+      "src": "select",
+      "dst": "delay"
+     },
+     {
+      "src": "delay",
+      "dst": "y"
+     },
+     {
+      "src": "c",
+      "dst": "src_clock"
+     },
+     {
+      "src": "x",
+      "dst": "x_copy"
+     }
+    ]
+   },
+   "hw": "Intel->x86-64 (Windows64)",
+   "inputs": {
+    "x": "fixdt(1,16,8)"
+   },
+   "steps": 25,
+   "source_period": "2"
+  },
+  {
+   "design": {
+    "blocks": {
+     "x": {
+      "type": "Inport",
+      "SampleTime": "1/48000"
+     },
+     "y": {
+      "type": "Outport",
+      "Port": "1"
+     },
+     "c": {
+      "type": "Constant",
+      "Value": "-3",
+      "OutDataTypeStr": "int16",
+      "SampleTime": "1/48000"
+     },
+     "select": {
+      "type": "Downsample",
+      "InputProcessing": "Elements as channels (sample based)",
+      "RateOptions": "Allow multirate processing",
+      "DownsamplingFactor": "4",
+      "SampleOffset": "2"
+     },
+     "delay": {
+      "type": "UnitDelay",
+      "InitialCondition": "7",
+      "SampleTime": "-1"
+     },
+     "src_clock": {
+      "type": "Outport",
+      "Port": "2"
+     },
+     "x_copy": {
+      "type": "Outport",
+      "Port": "3"
+     }
+    },
+    "lines": [
+     {
+      "src": "c",
+      "dst": "select"
+     },
+     {
+      "src": "select",
+      "dst": "delay"
+     },
+     {
+      "src": "delay",
+      "dst": "y"
+     },
+     {
+      "src": "c",
+      "dst": "src_clock"
+     },
+     {
+      "src": "x",
+      "dst": "x_copy"
+     }
+    ]
+   },
+   "hw": "Intel->x86-64 (Windows64)",
+   "inputs": {
+    "x": "fixdt(1,16,8)"
+   },
+   "steps": 25,
+   "source_period": "1/48000"
+  },
+  {
+   "design": {
+    "blocks": {
+     "x": {
+      "type": "Inport",
+      "SampleTime": "0.001"
+     },
+     "y": {
+      "type": "Outport",
+      "Port": "1"
+     },
+     "c": {
+      "type": "Constant",
+      "Value": "-3",
+      "OutDataTypeStr": "int16",
+      "SampleTime": "0.001"
+     },
+     "select": {
+      "type": "Downsample",
+      "InputProcessing": "Elements as channels (sample based)",
+      "RateOptions": "Allow multirate processing",
+      "DownsamplingFactor": "3",
+      "SampleOffset": "0"
+     },
+     "delay": {
+      "type": "UnitDelay",
+      "InitialCondition": "7",
+      "SampleTime": "-1"
+     },
+     "src_clock": {
+      "type": "Outport",
+      "Port": "2"
+     },
+     "x_copy": {
+      "type": "Outport",
+      "Port": "3"
+     }
+    },
+    "lines": [
+     {
+      "src": "c",
+      "dst": "select"
+     },
+     {
+      "src": "select",
+      "dst": "delay"
+     },
+     {
+      "src": "delay",
+      "dst": "y"
+     },
+     {
+      "src": "c",
+      "dst": "src_clock"
+     },
+     {
+      "src": "x",
+      "dst": "x_copy"
+     }
+    ]
+   },
+   "hw": "Intel->x86-64 (Windows64)",
+   "inputs": {
+    "x": "fixdt(1,16,8)"
+   },
+   "steps": 25,
+   "source_period": "0.001"
+  }
+ ],
+ "baseline_edge_comma": [
+  {
+   "design": {
+    "blocks": {
+     "a": {
+      "type": "Inport",
+      "SampleTime": "1"
+     },
+     "B": {
+      "type": "Gain",
+      "Gain": "3",
+      "SampleTime": "2"
+     },
+     "y": {
+      "type": "Outport"
+     }
+    },
+    "lines": [
+     {
+      "src": "a",
+      "sport": 1,
+      "dst": "B",
+      "dport": 1
+     },
+     {
+      "src": "B",
+      "sport": 1,
+      "dst": "y",
+      "dport": 1
+     }
+    ]
+   },
+   "hw": "Intel->x86-64 (Windows64)",
+   "inputs": {
+    "a": "double"
+   },
+   "steps": 8
+  }
+ ]
+}

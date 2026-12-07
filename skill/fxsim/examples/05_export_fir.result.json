@@ -1,15 +1,16 @@
 {
  "command": "cd <fxsim tree root> && python3 -I engine/fxexport < <skill dir>/examples/05_export_fir.json",
  "exit_code": 0,
- "note": "Output captured from this example. Absolute paths use <fxsim tree root>.",
+ "wall_s": 0.34,
+ "note": "Example output captured from fxsim. Long lists are trimmed to their first items.",
  "stdout": {
   "status": "ok",
   "model": "fir8_opt",
   "files": {
-   "check_fir8_opt.m": "b4698e79d96fc0c34c2cebc79f1b66aa9cca841bd5af9cb72f6ffa2c414c80ca",
-   "fir8_opt.slx": "ef614c91189972e91dac30fa6365f7f835b56ad0820ffcda681d4f52f245e336",
-   "fir8_opt_io.json": "00186173e248e91130994ec89623f581b797b58f317390e2ef26a6160520d3e1",
-   "manifest.json": "60523c861030136b3188cff2b3f0bde40529345fc417eca5817aa97b6b8a2d9d"
+   "check_fir8_opt.m": "a244f4b4f5bc914b8cba975149997506c80f7c76fce543580023fd677f08389b",
+   "fir8_opt.slx": "840ea7775c6560106ba6b09038eb2b1bde12574ae0511743378fa7863f1358fb",
+   "fir8_opt_io.json": "740e7c6764271de3b7ac9f4a54984b3a1def227d7d83eec1a9602205feea7697",
+   "manifest.json": "e28b5bb4f914a7d640ed528b61689a7449e0a833321d6008cf550ca905ac859a"
   },
   "blocks": 3,
   "multirate": false,
@@ -57,7 +58,7 @@
   "check_command": "cd('<fxsim tree root>/runs/export/fir8_opt'); r = check_fir8_opt; fprintf('FXSIM_VERDICT %s\\n', r.verdict)",
   "check_batch_command": "matlab -batch \"cd('<fxsim tree root>/runs/export/fir8_opt'); r = check_fir8_opt; fprintf('FXSIM_VERDICT %s\\n', r.verdict)\"",
   "check_batch_command_here": "matlab -batch \"r = check_fir8_opt; fprintf('FXSIM_VERDICT %s\\n', r.verdict)\"",
-  "verdicts": "PASS: every sample and every compiled type equal; FAIL: a difference (first_diff says where); INCOMPLETE: every compared sample equal but something could not be compared (reason says what) -- only PASS verifies the package. The script prints one JSON line and returns it as r; the commands then print 'FXSIM_VERDICT <verdict>'. Read that line: the process status can be 0 after a failed model check on macOS with MATLAB R2026b",
-  "input_sha256": "8d0b71a7fe86f51798b089c34f45e2a17f4559fa6315c30363a1472f4c820f74"
+  "verdicts": "PASS: every sample and every compiled type equal; FAIL: a difference (first_diff says where); INCOMPLETE: every compared sample equal but something could not be compared (reason says what) -- only PASS verifies the package. The script prints one JSON line and returns it as r; the commands then print 'FXSIM_VERDICT <verdict>'. Read that line: the process status can be 0 after a failed model check (MATLAB on macOS)",
+  "input_sha256": "b839f4b2d66b2ad870644918b546bbc2c08225f5b1c632af7ebd5e197f7009c6"
  }
 }

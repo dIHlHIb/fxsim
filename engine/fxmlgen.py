@@ -1,4 +1,4 @@
-"""MATLAB Function v1 subset compiled into engine blocks (the C core, fxcodegen and fxverilog then run it), from the
+"""MATLAB Function v1 subset compiled into engine blocks (the C core, fxcodegen and the HDL generator then run it), from the
 type-annotated syntax tree of engine/fxmlsem.py -- the verified semantics, which stays the reference: every block
 below computes exactly what the interpreter computes.
 
@@ -120,7 +120,7 @@ class Gen:
             # the decimal value: the blocks below either use it where it gives the double's results for every
             # input (comparisons, fixed-point constants: a value of the grid never lies between a short decimal and
             # its double) or check that first (an integer op a constant: fxmlsem.int_dbl_same_as_exact against
-            # MATLAB's double rule, recordings)
+            # MATLAB's double rule)
             return ("const", Fraction(e["text"]))
         if op == "var":
             if e["name"] in ("true", "false"):
@@ -515,7 +515,7 @@ class Gen:
                 merged = self.stmts(f, s["else"], env) if s["else"] is not None else dict(env)
                 for c, benv in reversed(arms):
                     out = {}
-                    for k in set(benv) & set(merged):
+                    for k in [x for x in benv if x in merged]:   # benv's order, not a set's (hash-seeded)
                         a, b = benv[k], merged[k]
                         if a[0] == "vec" or b[0] == "vec":
                             if a[0] != b[0] or len(a[1]) != len(b[1]):
@@ -543,9 +543,9 @@ class Gen:
 def _plain_persistent(main):
     """persistent is compiled only in its plain form: at the top level of the function (not inside an if or a loop),
     each variable declared once, and not read or assigned before its declaration. Anything else keeps the
-    interpreter until MATLAB's behaviour for those placements is recorded (the recordings: a
-    declaration inside an if lost its value at the merge -- a silent wrong value; recordings 's loop case is one of
-    these too). recordings: an unrelated statement before the declaration (b = a + 1; y = int8(0)) and a second
+    interpreter until MATLAB's behaviour for those placements is supported (a
+    declaration inside an if loses its value at the merge -- a silent wrong value; the loop case is one of
+    these too). An unrelated statement before the declaration (b = a + 1; y = int8(0)) and a second
     persistent after the first one's initialisation are plain."""
     body = main["body"]
     declared, used = set(), set()

@@ -1,7 +1,8 @@
 """multirate simulation of a compiled design (Python reference path).
 
-Timing rules: recordings, fitted to recordings (recordings*_dev):
-  * every signal has a discrete period (a Fraction of seconds) and offset 0; the base step is the gcd of all
+Timing rules (fitted to MATLAB behaviour):
+  * every signal has a discrete period (a Fraction of seconds) and an offset (0 unless a supported sample-time
+    relation gives one, engine/offset_domain.json); the base step is the gcd of all
     periods; a block executes on the base steps that are multiples of its period and holds its output between;
   * single-input blocks inherit their input's period, multi-input blocks the gcd of their inputs' periods;
   * within a base step blocks execute in the data-dependency order; delays advance on their own hits;
@@ -11,7 +12,8 @@ Timing rules: recordings, fitted to recordings (recordings*_dev):
   * Rate Transition fast -> slow: the current input; slow -> fast (out = in / K): Integrity on and Deterministic on:
     y[j] = IC for j < K, else x[j div K - 1]; Integrity on, Deterministic off: y[0] = IC, y[j] = x[(j-1) div K];
     Integrity off: y[j] = x[j div K]; a period ratio that is not an integer is refused (as Simulink does).
-Anything else (non-zero offsets, Enforce single-rate Upsample, explicit periods that clash) is refused."""
+Anything else (offsets outside the supported relations, a frame-based Enforce single-rate Upsample, explicit periods
+that clash) is refused."""
 import os
 import re
 import collections
@@ -21,15 +23,171 @@ from fractions import Fraction
 import fxgraph_lib as G
 
 
-def _frac(text, where):
+_NUM = r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+_RATIO = r"[+-]?[0-9]+/[1-9][0-9]*"
+
+
+def _number(text, where):
+    """Reject non-finite and underflowing operands before exact rational arithmetic."""
+    x = float(text)
+    if not math.isfinite(x):
+        raise G.GraphError("UNSUPPORTED", where, "%r evaluates to %s in binary64; this clock spelling "
+                           "requires finite numeric operands" % (text, x))
+    if x == 0:
+        if any(c in "123456789" for c in re.split("[eE]", text)[0]):
+            raise G.GraphError("UNSUPPORTED", where, "%r underflows to zero in binary64" % text)
+        return Fraction(0), x
+    return Fraction(text), x
+
+
+def _frac(text, where, receipt=False):
     t = str(text).strip()
+    ratio = re.fullmatch(r"(%s)\s*/\s*(%s)" % (_NUM, _NUM), t)
+    if ratio and (receipt or re.fullmatch(_RATIO, t)):
+        a, x = _number(ratio[1], where)
+        b, y = _number(ratio[2], where)
+        if y == 0:
+            raise G.GraphError("BAD_PARAM", where, "zero divisor in sample-time ratio %r" % t)
+        result = x / y
+        if not math.isfinite(result) or (result == 0 and a):
+            raise G.GraphError("UNSUPPORTED", where, "ratio %r overflows or underflows in binary64" % t)
+        value = a / b
+        _binary64_guard(value, result, t, where)
+        if (a.denominator == 1 and Fraction(x) != a) or (b.denominator == 1 and Fraction(y) != b):
+            raise G.GraphError("UNSUPPORTED_RATE", where, "integer operands in %r are not exactly representable "
+                               "as binary64; write the reduced clock" % t)
+        # A spelled-out ratio must evaluate to that very clock.
+        # Never infer its value by dividing the pre-rounding decimal operands.
+        if Fraction(x) / Fraction(y) != value or float(value) != result:
+            raise G.GraphError("UNSUPPORTED", where, "ratio %r has different values from its decimal and "
+                               "binary64 operands; write the evaluated period %r" % (t, result))
+        if not re.fullmatch(_RATIO, t):
+            # The supported extension is a quotient of whole numbers spelled with
+            # an optional decimal point / trailing zeros, or blanks around '/'.
+            whole = r"[+-]?[0-9]+(?:\.0*)?"
+            if not (re.fullmatch(whole, ratio[1]) and re.fullmatch(whole, ratio[2])):
+                raise G.GraphError("UNSUPPORTED", where, "the operand spelling in %r is outside the supported "
+                                   "whole-number sample-time ratios" % t)
+        return Fraction(result)
+    if re.fullmatch(r"(?:%s)\s*[-+*/^]\s*(?:%s)" % (_NUM, _NUM), t):
+        raise G.GraphError("UNSUPPORTED", where, "a sample-time expression (%r) is not evaluated here; write the "
+                           "value as a numeric literal or a ratio of two whole numbers" % text)
+    if not re.fullmatch(_NUM, t):
+        raise G.GraphError("BAD_PARAM", where, "rational sample-time value required, got %r (a MATLAB numeric "
+                           "literal or a ratio of two whole numbers)" % text)
+    v, x = _number(t, where)
+    _binary64_guard(v, x, t, where)
+    return Fraction(x)
+
+
+def stop_value(raw):
+    """Read the public stop-time grammar before passing the horizon to any planner."""
+    text = str(raw).strip()
+    if not (re.fullmatch(_NUM, text) or re.fullmatch(_RATIO, text)):
+        raise G.GraphError("BAD_PARAM", "stop_time", "number or rational string required")
+    if "/" in text:
+        a, b = text.split("/")
+        _, x = _number(a, "stop_time")
+        _, y = _number(b, "stop_time")
+        value = x / y
+        if not math.isfinite(value) or (value == 0 and x != 0):
+            raise G.GraphError("UNSUPPORTED", "stop_time", "time ratio overflows or underflows in binary64")
+    else:
+        _, value = _number(text, "stop_time")
+    if value < 0:
+        raise G.GraphError("BAD_PARAM", "stop_time", "must be >= 0")
+    return Fraction(value)
+
+
+def grid_stop(stop, period, offset=0):
+    """Include a hit whose native binary64 timestamp equals the requested stop."""
+    if stop <= offset or (stop - offset) % period == 0:
+        return stop
+    next_hit = offset + ((stop - offset) // period + 1) * period
     try:
-        if "/" in t:
-            a, b = t.split("/")
-            return Fraction(int(a), int(b))
-        return Fraction(t)
-    except (ValueError, ZeroDivisionError):
-        raise G.GraphError("BAD_PARAM", where, "rational sample-time value required, got %r" % text)
+        native_hit = float(next_hit)
+        if Fraction(native_hit) == stop:
+            return next_hit
+        if stop < next_hit and next_hit - stop <= Fraction(math.ulp(native_hit)):
+            raise G.GraphError("UNSUPPORTED_RATE", "stop_time", "stop_time is just below a signal hit; its "
+                               "inclusion under the solver tolerance is not resolved")
+    except OverflowError:
+        pass  # A finite stop never includes an unrepresentably late next hit.
+    return stop
+
+
+def edge_comma(text):
+    return bool(re.fullmatch(r"\[\s*,.*\]|\[.*,\s*\]", str(text).strip()))
+
+
+def receipt_expression(original):
+    """Spellings that need full evaluation before the ordinary planner sees a literal."""
+    text = str(original).strip()
+    return edge_comma(text) or ("/" in text and not all(
+        re.fullmatch(_NUM, part) or re.fullmatch(_RATIO, part)
+        for part in text.strip("[]").replace(",", " ").split()))
+
+
+def _binary64_guard(exact, double, text, where):
+    """A period written with more digits than binary64 holds, whose double MATLAB reads is a whole number of seconds
+    (1.0000000000000001 is 1.0 there): the clock count at the boundary depends on which value is used -- refused."""
+    if Fraction(double) != exact and Fraction(double).denominator == 1:
+        raise G.GraphError("UNSUPPORTED", where, "sample time %r is %s in binary64 (what MATLAB reads) but not "
+                           "exactly; the step count at the end of the run is not determined here -- write %s"
+                           % (text, int(double), int(double)))
+
+
+def _multiple(text, where):
+    """A Rate Transition's OutPortSampleTimeMultiple: a dimensionless multiple, read as before -- a numeric literal
+    or a ratio of two numeric literals ('2', '2/1', '2.0/1.0', '2 / 1')."""
+    t = str(text).strip()
+    m = re.fullmatch(r"(%s)\s*/\s*(%s)" % (_NUM, _NUM), t)
+    if m:
+        _, x = _number(m[1], where)
+        _, y = _number(m[2], where)
+        if y == 0:
+            raise G.GraphError("BAD_PARAM", where, "zero divisor in sample-time multiple %r" % t)
+        value = x / y
+        if not math.isfinite(value) or (x != 0 and value == 0):
+            raise G.GraphError("UNSUPPORTED", where, "multiple %r overflows or underflows in binary64" % t)
+    elif re.fullmatch(_NUM, t):
+        _, value = _number(t, where)
+    else:
+        raise G.GraphError("BAD_PARAM", where, "rational multiple required, got %r" % text)
+    return Fraction(value)
+
+
+def canonical_sample_time(p, where):
+    """The block's SampleTime written once in canonical form ('-1', 'inf', 'P' or '[P O]' with P, O exact: an
+    integer or a ratio a/b). A malformed clock raises a diagnostic at its own field."""
+    v = str(p.get("SampleTime", "-1")).strip()
+    if v in ("inf", "Inf"):
+        return "inf"
+    t, o = _sample_time(p, where, with_offset=True, receipt=True)
+    if t is None:
+        return "-1"
+    def txt(x):
+        # This is the shortest round-tripping decimal for the evaluated binary64
+        # clock. _frac recovers that same exact dyadic for arithmetic.
+        return str(x.numerator) if x.denominator == 1 else repr(float(x))
+    return txt(t) if o == 0 else "[%s %s]" % (txt(t), txt(o))
+
+
+def decimator_source_period(text):
+    """A finite zero-phase clock whose literal can be written back to the block."""
+    scalar = r"(?:[+]?[0-9]+/[0-9]+|[+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?)"
+    match = re.fullmatch(rf"(?:(?P<plain>{scalar})|\[\s*(?P<vector>{scalar})(?:[\s,]+[+]?0(?:\.0*)?)?\s*\])",
+                         str(text).strip())
+    if match is None:
+        return None
+    value = match["plain"] or match["vector"]
+    try:
+        if "/" in value and any(int(part) > 2**53 for part in value.split("/")):
+            return None
+        period = _frac(value, "SampleTime")
+        return period if 0 < float(period) < math.inf else None
+    except (G.GraphError, OverflowError, ValueError, ZeroDivisionError):
+        return None
 
 
 def _gcd(a, b):
@@ -46,35 +204,73 @@ def _int_param(p, key, where, lo=1):
     return v
 
 
-def _sample_time(p, where, with_offset=False):
+def _sample_time(p, where, with_offset=False, key="SampleTime", receipt=False):
+    loc_ = where + "." + key if key else where   # the field the value came from
     v = str(p.get("SampleTime", "-1")).strip()
     off = Fraction(0)
-    if v in ("-1", "inf", "Inf"):
+    if v in ("inf", "Inf"):
         return (None, off) if with_offset else None
-    if v.startswith("["):
-        parts = v.strip("[]").replace(",", " ").split()
+    if "[" in v or "]" in v:
+        depth_, ok_, top_, maxd_ = 0, True, 0, 0
+        for ch_ in v:
+            if ch_ == "[":
+                depth_ += 1
+                top_ += depth_ == 1
+                maxd_ = max(maxd_, depth_)
+            elif ch_ == "]":
+                depth_ -= 1
+            ok_ = ok_ and depth_ >= 0
+        if not ok_ or depth_ != 0:
+            # '[2 0' / '2 0]' / '[2] 0]': MATLAB cannot evaluate the text (unbalanced brackets)
+            raise G.GraphError("BAD_PARAM", loc_, "%r is not a valid MATLAB expression (unbalanced "
+                               "brackets); Simulink rejects it" % v)
+        if maxd_ > 1:
+            # '[[2 0]]' is a valid MATLAB expression (the same vector); nested brackets in a sample time are not
+            # supported
+            raise G.GraphError("UNSUPPORTED", loc_, "a sample time written with nested brackets "
+                               "(%r) is not supported yet; write it as [period offset]" % v)
+        if top_ != 1 or not (v.startswith("[") and v.endswith("]")):
+            # '[2] + 0', '[2]+[0]': an arithmetic expression around a bracketed vector
+            raise G.GraphError("UNSUPPORTED", loc_, "a sample-time expression (%r) is not "
+                               "evaluated here; write the value as a period or [period offset]" % v)
+        inner_ = v[1:-1].strip()
+        if re.search(r",\s*,", inner_):
+            # '[-1,,0]': an empty element is a MATLAB syntax error
+            raise G.GraphError("BAD_PARAM", loc_, "%r has an empty vector element: MATLAB cannot "
+                               "evaluate it; Simulink rejects it" % v)
+        inner_ = inner_.strip(",").strip()
+        parts = re.split(r"\s*,\s*|\s+", inner_) if inner_ else []
+        if any(not (re.fullmatch(_NUM, x_) or re.fullmatch(_RATIO, x_)) for x_ in parts):
+            # '[2 / 1]', '[2 + 0]': an expression inside the brackets (MATLAB may evaluate it to a scalar)
+            raise G.GraphError("UNSUPPORTED", loc_, "a sample-time expression (%r) is not evaluated "
+                               "here; write the value as a period or [period offset] of numeric literals" % v)
         if len(parts) not in (1, 2):
             # '[2 1 3]' was read as period 2 (Simulink:SampleTime:InvTsParamSetting_Vector)
-            raise G.GraphError("BAD_PARAM", where + ".SampleTime", "a sample time is a period or [period offset]; "
+            raise G.GraphError("BAD_PARAM", loc_, "a sample time is a period or [period offset]; "
                                "%r is rejected by Simulink" % v)
         if len(parts) == 2:
-            off = _frac(parts[1], where + ".SampleTime")
+            off = _frac(parts[1], loc_, receipt)
             if off != 0 and not with_offset:
-                raise G.GraphError("UNSUPPORTED_RATE", where + ".SampleTime", "sample time offset only on Inports")
+                raise G.GraphError("UNSUPPORTED_RATE", loc_, "this sample-time offset is outside the supported simulation domain")
         v = parts[0]
-    t = _frac(v, where + ".SampleTime")
+    t = _frac(v, loc_, receipt)
+    if t == -1 and off == 0:
+        if not receipt and str(p.get("SampleTime", "-1")).strip() != "-1":
+            raise G.GraphError("UNSUPPORTED", loc_, "this spelling of the inherited clock is outside the supported range")
+        # -1 in any spelling ('-1', '-1.0', '[-1]', '[-1 0]'): inherited
+        return (None, off) if with_offset else None
     if t <= 0:
-        raise G.GraphError("UNSUPPORTED_RATE", where + ".SampleTime", "only discrete positive periods")
+        raise G.GraphError("UNSUPPORTED_RATE", loc_, "only discrete positive periods")
     if not (0 <= off < t):
-        # recordings (72 records, both solver modes): [P P], [P P+1], [P -1] -- Simulink rejects
+        # [P P], [P P+1], [P -1] -- Simulink rejects
         # them before compiling (Simulink:SampleTime:InvTsParamSetting_Vector)
-        raise G.GraphError("BAD_PARAM", where + ".SampleTime", "sample time offset %s outside [0, %s): Simulink "
+        raise G.GraphError("BAD_PARAM", loc_, "sample time offset %s outside [0, %s): Simulink "
                            "rejects it (InvTsParamSetting_Vector)" % (off, t))
     return (t, off) if with_offset else t
 
 
 # ---------------------------------------------------------------- FIR Decimation / Interpolation (dspmlti4)
-# Rules fitted to recordings:
+# Rules fitted to MATLAB behaviour:
 #   coefficients: explicit fixdt, or 'Same word length as input' = signed, best precision; quantised to nearest,
 #   saturated. Inherited product / accumulator / output types are signed; 'Same as input' = signed version of the
 #   input type; product 'Inherit via internal rule' = full precision (w_x + w_c, also for an unsigned input),
@@ -84,7 +280,7 @@ def _sample_time(p, where, with_offset=False):
 #   summed in the accumulator (wrap or saturate), the sum cast to the output type, all with the block's rounding
 #   ('Simplest' behaves as Floor). Decimation sums the polyphase branches from the last phase to the first;
 #   interpolation sums the taps of the active phase in coefficient order. The transposed structure with saturation
-#   is refused (its partial-sum order is not established).
+#   is supported only when every partial sum fits in the accumulator.
 FIR_RM = {"Floor": "Floor", "Ceiling": "Ceiling", "Zero": "Zero", "Nearest": "Nearest", "Round": "Round",
           "Convergent": "Convergent", "Simplest": "Floor"}
 
@@ -96,7 +292,48 @@ def _native(w):
     return w
 
 
+# designMultirateFIR(1, R). The interpolation prototype is exactly R times these taps.
+_AUTO_FIR = {
+    2: (
+        0.0, -0.00010053834454252405, 0.0, 0.00038703770665648166, 0.0,
+        -0.0010214027642620218, 0.0, 0.002228554058301237, 0.0, -0.00430901373957743,
+        0.0, 0.007661071732386223, 0.0, -0.012841319952087772, 0.0,
+        0.02073559373844956, 0.0, -0.03306917127680294, 0.0, 0.05420190659115471,
+        0.0, -0.10017100235034436, 0.0, 0.3162880483256238, 0.5,
+        0.3162880483256238, 0.0, -0.10017100235034436, 0.0, 0.05420190659115471,
+        0.0, -0.03306917127680294, 0.0, 0.02073559373844956, 0.0,
+        -0.012841319952087772, 0.0, 0.007661071732386223, 0.0, -0.00430901373957743,
+        0.0, 0.002228554058301237, 0.0, -0.0010214027642620218, 0.0,
+        0.00038703770665648166, 0.0, -0.00010053834454252405,
+    ),
+    3: (
+        0.0, -4.302049539998711e-05, -7.601343876031612e-05, 0.0, 0.00018487124619081226,
+        0.0002675358100890188, 0.0, -0.0005097078342630062, -0.0006787959355852994, 0.0,
+        0.0011407690199314669, 0.0014464278234642173, 0.0, -0.0022436979078414862, -0.0027521260481395654,
+        0.0, 0.004037513419562271, 0.0048376681337442655, 0.0, -0.006824052783861,
+        -0.008046417641326242, 0.0, 0.011070838087278451, 0.012941029950154346, 0.0,
+        -0.017654667293030092, -0.020661234151834813, 0.0, 0.028687013916059156, 0.03423759136970103,
+        0.0, -0.05134950515085673, -0.06585567533935248, 0.0, 0.1362791750483513,
+        0.2748850383817785, 0.3333333333333333, 0.2748850383817785, 0.1362791750483513, 0.0,
+        -0.06585567533935248, -0.05134950515085673, 0.0, 0.03423759136970103, 0.028687013916059156,
+        0.0, -0.020661234151834813, -0.017654667293030092, 0.0, 0.012941029950154346,
+        0.011070838087278451, 0.0, -0.008046417641326242, -0.006824052783861, 0.0,
+        0.0048376681337442655, 0.004037513419562271, 0.0, -0.0027521260481395654, -0.0022436979078414862,
+        0.0, 0.0014464278234642173, 0.0011407690199314669, 0.0, -0.0006787959355852994,
+        -0.0005097078342630062, 0.0, 0.0002675358100890188, 0.00018487124619081226, 0.0,
+        -7.601343876031612e-05, -4.302049539998711e-05,
+    ),
+}
+
+
 def _coefs(p, where):
+    if p.get("FilterSource") == "Auto":
+        dec = "D" in p and "L" not in p
+        factor = _factor(p, dec, where)
+        if factor not in _AUTO_FIR:
+            raise G.GraphError("UNSUPPORTED", where + ".FilterSource", "Automatic FIR coefficients are supported for factors 2 and 3.")
+        taps = _AUTO_FIR[factor]
+        return taps if dec else [factor * x for x in taps]
     try:
         return [float(x) for x in str(p["h"]).strip().strip("[]").replace(",", " ").split()]
     except ValueError:   # the shared rule: a MATLAB expression is UNSUPPORTED, anything else BAD_PARAM
@@ -141,8 +378,16 @@ def fir_types(p, xt, where, asic=False):
     hardware is ASIC/FPGA (the internal-rule product / accumulator words differ)."""
     if xt == G.BOOL:
         raise G.GraphError("UNSUPPORTED", where, "boolean input to a multirate FIR")
-    # only the recorded multirate settings are modelled (the .slx path checks them in the regression check)
+    # only the supported multirate settings are modelled
     for k, ok in (("FilterSource", "Dialog parameters"), ("framing", "Allow multirate processing")):
+        if k == "FilterSource" and p.get(k) == "Auto":
+            supported = (not asic and xt == (1, 16, 14) and p["roundingMode"] == "Nearest" and p["overflowMode"] == "off"
+                         and p["firstCoeffMode"] == "Same word length as input" and p["outputMode"] == "Same as input"
+                         and p["prodOutputMode"] == p["accumMode"] == "Inherit via internal rule"
+                         and p.get("filtStruct", "Direct form") == "Direct form"
+                         and str(p.get("outputBufInitCond", "0")) in ("0", "0.125"))
+            if supported:
+                continue
         if str(p.get(k, ok)) != ok:
             raise G.GraphError("UNSUPPORTED", "%s.%s" % (where, k), "%s=%r is not supported (only %r)" % (k, p[k], ok))
     h = _coefs(p, where)
@@ -151,8 +396,16 @@ def fir_types(p, xt, where, asic=False):
     if p["roundingMode"] not in FIR_RM:
         raise G.GraphError("UNSUPPORTED", where + ".roundingMode", "rounding %r" % p["roundingMode"])
     if dec and p.get("filtStruct") == "Direct form transposed" and p["overflowMode"] == "on":
-        raise G.GraphError("UNSUPPORTED", where + ".filtStruct", "FIR Decimation: transposed structure with saturation "
-                           "is not supported (direct form, or wrap-around)")
+        # In this common Q format even a full-scale input cannot saturate any partial sum.
+        # At most five products are rounded, with half an LSB of error per product.
+        exact = all(p.get(prefix + "Mode") == "Binary point scaling" and
+                    p.get(prefix + "DataTypeStr") == "fixdt(1,16,14)" for prefix in ("firstCoeff", "prodOutput", "accum"))
+        bounded = (not asic and R in (2, 3) and xt == (1, 16, 14) and exact and p["outputMode"] == "Same as input"
+                   and p["roundingMode"] == "Nearest" and len(h) <= 5 and sum(abs(x) for x in h) <= 0.5
+                   and all((16 * x).is_integer() for x in h) and str(p.get("outputBufInitCond", "0")) == "0")
+        if not bounded:
+            raise G.GraphError("UNSUPPORTED", where + ".filtStruct", "FIR Decimation: transposed structure with saturation "
+                               "is not supported (direct form, or wrap-around)")
     if dec and p.get("filtStruct", "Direct form") not in ("Direct form", "Direct form transposed"):
         raise G.GraphError("UNSUPPORTED", where + ".filtStruct", "%r" % p["filtStruct"])
     if p["firstCoeffMode"] == "Binary point scaling":
@@ -162,21 +415,18 @@ def fir_types(p, xt, where, asic=False):
         raise G.GraphError("UNSUPPORTED", where + ".h", "every coefficient is 0 with the inherited coefficient type, "
                            "whose type Simulink chooses by a rule not modelled; give an explicit coefficient type")
     elif p["firstCoeffMode"] == "Same word length as input":
-        # the Gain parameter's rule per coefficient, as Discrete FIR -- recordings: -1 fits En15
-        # on sfix16 (the |h|-symmetric _best_fl gave En14)
-        # recordings (neighbourhood probe): the fraction is the largest at
+        # the fraction is the largest at
         # which each coefficient lies inside [-2^(w-1), 2^(w-1)) LSB before rounding -- 0.9476 on 4 bits is sfix4_En3
         # (saturated to 0.875, a precision-loss warning, inside the one LSB Simulink accepts), where the Gain
-        # parameter's rule (nearest-rounded value must fit) gave En2: 122 of 125 values wrong. the recorded
-        # -1 -> En15 on sfix16 holds under both
+        # parameter's rule (nearest-rounded value must fit) would give En2. -1 -> En15 on sfix16 holds under both
         fls = [_fir_coef_fl(c, xt[1]) for c in h if c != 0]
         ct = (1, xt[1], min(fls) if fls else xt[1] - 1)
         if xt[1] < 2:
             # a one-bit input gives a signed one-bit coefficient type, which Simulink does not allow
-            # (as the Sum); what it picks instead is not recorded
+            # (as the Sum); what it picks instead is not known
             raise G.GraphError("UNSUPPORTED_WIDTH", where + ".firstCoeffMode", "the coefficient type 'Same word length "
                                "as input' of a one-bit input is a signed one-bit type, which Simulink does not allow; "
-                               "its choice here is not recorded")
+                               "the type it uses instead is not supported yet")
     else:
         raise G.GraphError("UNSUPPORTED", where + ".firstCoeffMode", "%r" % p["firstCoeffMode"])
     xs = (1, xt[1], xt[2])
@@ -191,8 +441,7 @@ def fir_types(p, xt, where, asic=False):
         if pw > 32 and not asic:
             raise G.GraphError("PORT_TYPE_INVALID", where, "full-precision product of %d bits exceeds the 32-bit host "
                                "word (Simulink dspshared:block:outProdWdLenUnsupHdwr)" % pw)
-        # on ASIC/FPGA the product word is exact (w_x + w_c, and
-        # Simulink accepts it above 32 bits: recordings, 11 of 11); on the host the native container (recorded clean)
+        # on ASIC/FPGA the product word is exact (w_x + w_c, and Simulink accepts it above 32 bits); on the host the native container
         pt, pw_ideal = (1, pw if asic else _native(pw), xt[2] + ct[2]), pw
     else:
         raise G.GraphError("UNSUPPORTED", where + ".prodOutputMode", "%r" % pm)
@@ -205,11 +454,8 @@ def fir_types(p, xt, where, asic=False):
     elif am == "Same as product output":
         at = pt
     elif am == "Inherit via internal rule":
-        # recordings (b06 recordings, the re-check of recordings): ASIC/FPGA
-        # the exact word, product + ceil(log2(taps per phase)); host one tap per phase the exact product word, more
-        # taps the native container of product + guard bits, at most 32 (recordings 4032 / 4035 / 4075
-        # / 4109: 11..12 bits -> sfix16; recordings: 5..8 bits -> sfix8, sfix7 x 4 taps -> sfix16;
-        # above 32 the engine took 64 -- silent wrong values)
+        # ASIC/FPGA: the exact word, product + ceil(log2(taps per phase)); host: one tap per phase the exact product word,
+        # more taps the native container of product + guard bits, at most 32 (11..12 bits -> sfix16; 5..8 bits -> sfix8)
         guard = math.ceil(math.log2(nphase)) if nphase > 1 else 0
         if asic:
             at = (1, pw_ideal + guard, pt[2])
@@ -255,9 +501,8 @@ def _fir_setup(d, n):
     xt = d.otype[d.src[n][0]]
     ct, pt, at, ot = fir_types(p, xt, where, G.fc._asic(d.hw))
     h = _coefs(p, where)
-    # recordingsb (b02 ri085 / ri089): a coefficient
-    # outside the coefficient type, or outputBufInitCond outside the output type, stops Simulink (fxpParameterOverflow,
-    # default diagnostics); the engine had saturated them. Same line as every other parameter (fxgraph_lib)
+    # a coefficient outside the coefficient type, or outputBufInitCond outside the output type, stops Simulink
+    # (fxpParameterOverflow, default diagnostics). Same line as every other parameter (fxgraph_lib)
     pom, notes = getattr(d, "pom", "error"), getattr(d, "param_notes", None)
     for j, c in enumerate(h):   # (element j of a vector h as h[j], as every other list parameter)
         G._param_overflow(c, ct, where + ".h", "%s %s: a coefficient" % (d.btype[n], n), mode=pom, notes=notes,
@@ -268,9 +513,8 @@ def _fir_setup(d, n):
         ic_ = None
     if ic_ is not None and isinstance(ot, tuple):
         # Decimation: the value itself. Interpolation: Simulink checks outputBufInitCond / L against the output type on
-        # the same line (20 / 20 beyond the line and recordings
-        # stop with fxpParameterOverflow, 104 inside run); the recorded three designs were inside that line (IC / L in the
-        # type although IC itself was not) -- an earlier version omitted the Interpolation check altogether
+        # the same line (beyond the line the run stops with fxpParameterOverflow); a value inside that line (IC / L in the
+        # type although IC itself is not) runs -- an earlier version omitted the Interpolation check altogether
         L_ = 1
         if d.btype[n] == "FIRInterpolation":
             try:
@@ -346,7 +590,7 @@ def _fir_output(st, m):
 
 
 # ---------------------------------------------------------------- CIC Decimation / Interpolation (dspmlti4)
-# Rules fitted to recordings: Hogenauer structure with registered integrators (each integrator outputs
+# Rules fitted to MATLAB behaviour: Hogenauer structure with registered integrators (each integrator outputs
 # its state before adding), wrap-around arithmetic, Floor when a section drops LSBs.
 #   decimation: N integrators at the input rate, sample every R-th input (offset 0), N combs (delay M) at the output
 #     rate; full precision B = w_in + ceil(N log2(RM)) in every section, fraction length of the input.
@@ -355,7 +599,7 @@ def _fir_output(st, m):
 #   'Specify word lengths': section j keeps its full-precision integer bits (fl_j = w_j - (B_j - f_in)), likewise the
 #     output; 'Binary point scaling': explicit (w, f) per section and output; 'Minimum section word lengths':
 #     decimation prunes LSBs by Hogenauer's rule for the given output word length, interpolation keeps full
-#     precision sections. Signed input only (Simulink rejects unsigned); zero-latency CIC is refused (removed in R2026b).
+#     precision sections. Signed input only (Simulink rejects unsigned); zero-latency CIC is refused (not available in Simulink).
 
 
 def _ivec(text, where):
@@ -405,19 +649,17 @@ def _cic_types(p, xt, dec, where):
         raise G.GraphError("PORT_TYPE_INVALID", where, "CIC needs a signed input (Simulink "
                            "dspshared:block:inDataTypeNotSupported2)")
     if "ero" in str(p.get("ftype", "")).lower() and "latency" in str(p.get("ftype", "")).lower():
-        raise G.GraphError("UNSUPPORTED", where + ".ftype", "zero-latency CIC is not available in R2026b "
+        raise G.GraphError("UNSUPPORTED", where + ".ftype", "zero-latency CIC is not available "
                            "(dsp:block:zeroLatCICNotSupport)")
     if dec and str(p.get("RateOptions", "Allow multirate processing")) != "Allow multirate processing":
-        # recordings (recordings as given, without the setting) and the library default
-        # (Enforce single-rate processing): Simulink rejects a scalar sample-based input
+        # the library default (Enforce single-rate processing): Simulink rejects a scalar sample-based input
         # (dsp:block:inputNotMultDecFac); only multirate processing is modelled
         raise G.GraphError("UNSUPPORTED", where + ".RateOptions", "CIC Decimation with RateOptions=%r is not "
                            "supported (only 'Allow multirate processing'; Simulink rejects a scalar sample-based "
                            "input with single-rate processing)" % p["RateOptions"])
     R, M, N = (_int_param(p, k, where) for k in ("R", "M", "N"))
     if R < 2:
-        # Simulink rejects R = 1 ("the resample factor (R) parameter
-        # must be an integer greater than 1")
+        # Simulink rejects R = 1 (its resample factor has to be an integer of at least 2)
         raise G.GraphError("BAD_PARAM", where + ".R", "CIC resample factor R = %d: Simulink requires an integer "
                            "greater than 1" % R)
     win, fin = xt[1], xt[2]
@@ -442,13 +684,11 @@ def _cic_types(p, xt, dec, where):
         raise G.GraphError("BAD_PARAM", where + ".BPS", "%d section word lengths required" % (2 * N))
     if mode == "Specify word lengths":
         if not dec and any(w < fw for w, fw in zip(bps, full)):
-            # interpolation with a section narrower than its full-precision word: recordings (targeted
-            # recording) 18 of 21 such graphs match, 3 do not and no rule
-            # explains which -- refused. Every section at least full precision:
-            # 5 of 5 match.
+            # interpolation with a section narrower than its full-precision word: some designs match and some do not,
+            # and no rule explains which -- refused. Every section at least full precision is supported.
             raise G.GraphError("UNSUPPORTED", where + ".BPS",
                                "CIC interpolation with 'Specify word lengths' and a section narrower than full "
-                               "precision: how Simulink drops the bits is not established (recorded counterexamples); use "
+                               "precision: how Simulink drops the bits is not established; use "
                                "full-precision sections")
         return [(w, w - (fw - fin)) for w, fw in zip(bps, full)], (1, ow, ow - (full[-1] - fin))
     if mode == "Binary point scaling":
@@ -460,7 +700,7 @@ def _cic_types(p, xt, dec, where):
 
 
 def _cic_words_ok(secs, ot, where):
-    """recordings: Simulink takes section and output word lengths of 2..128 bits; a design
+    """Simulink takes section and output word lengths of 2..128 bits; a design
     that needs more (R 4096, N 6 on a 53-bit input: 131 bits) is rejected at data-type propagation."""
     for w in [x[0] for x in secs] + [ot[1]]:
         if not 2 <= w <= 128:
@@ -512,7 +752,7 @@ _OFFSET_DOMAIN = None
 
 
 def _offset_domain():
-    """engine/offset_domain.json (the regression check): the recorded [relation, block type, P, o] of explicit
+    """engine/offset_domain.json: the supported [relation, block type, P, o] of explicit
     sample times on non-Inport blocks (SingleTasking)."""
     global _OFFSET_DOMAIN
     if _OFFSET_DOMAIN is None:
@@ -524,23 +764,24 @@ def _offset_domain():
 
 def _explicit_rate(d, n, bt, pe, oe, new, new_off, where):
     """An explicit SampleTime (pe, oe) on block n against the inherited (new, new_off), SingleTasking: the written
-    sample time when it is one of the recorded relations (engine/offset_domain.json), else None."""
+    sample time when it is one of the supported relations (engine/offset_domain.json), else None."""
     if oe and any(ch in str(n) for ch in G.RESERVED_CHARS):
-        # recorded lowerings (enabled / resettable Unit Delays, ...) hand the user block's SampleTime to hidden plain
-        # blocks; the offset relations were recorded on the plain blocks themselves only (an
+        # lowerings (enabled / resettable Unit Delays, ...) hand the user block's SampleTime to hidden plain
+        # blocks; the offset relations are verified on the plain blocks themselves only (an
         # UnitDelayEnabledSynchronous with SampleTime [2 1] answered wrongly) -- refused
         return False
     if (pe, oe) == (new, new_off):
         rel = "same" if oe else None
     elif new is not None and pe == new and new_off and oe == 0:
         rel = "to0"   # same period, the source on an offset grid: the block reads its last hit
-    elif (new, new_off) == (1, 0) and pe > 1 and pe.denominator == 1:
-        rel = "base"  # a base-rate source sampled by a slower block at o + kP (recordings direct, recordings Outport, ST)
+    elif new and new_off == 0 and pe > new and (pe / new).denominator == 1:
+        rel = "base"  # a base-rate source sampled by a slower block at o + kP
     else:
         rel = None
     if rel is None:
         return None
-    if (rel, bt, str(pe), str(oe)) in _offset_domain():
+    unit = new if rel == "base" else Fraction(1)
+    if (rel, bt, str(pe / unit), str(oe / unit)) in _offset_domain():
         return (pe, oe)
     return False
 
@@ -565,17 +806,13 @@ def rates(d):
     """{block: period (Fraction) or None for constant-only signals}."""
     mode = str((getattr(d, "hw", None) or {}).get("SolverMode", "SingleTasking")).strip()
     if mode not in ("SingleTasking", "Auto"):
-        # recordings (80 designs, both modes): the engine simulates Simulink's SingleTasking mode;
-        # under Auto / MultiTasking (Auto is multitasking for a multirate model) Simulink delays an Upsample's output
-        # by one slow period (25 of 28 designs differ) and rejects loops with two different explicit periods
-        # (IllegalIPortRateTrans); MultiTasking is not simulated -- refused rather than answered in the wrong mode
-        # SingleTasking and Auto are
-        # recorded (Auto below: an Upsample's one-slow-period delay, direct connections between rates rejected);
-        # MultiTasking is not recorded
-        raise G.GraphError("UNSUPPORTED", "hw.SolverMode", "SolverMode %r in a multirate design is not recorded "
-                           "(SingleTasking and Auto are)" % mode)
-    # parameter checks shared by simulation, lowering (fxopt, fxcodegen) and Verilog (an offset outside
-    # 0 .. factor-1 used to be checked only when simulating, so the lowering accepted it)
+        # SingleTasking and Auto are supported (Auto below: Simulink delays an Upsample's output by one slow period
+        # and rejects direct connections between rates); MultiTasking is not simulated -- refused rather than
+        # answered in the wrong mode
+        raise G.GraphError("UNSUPPORTED", "hw.SolverMode", "SolverMode %r in a multirate design is not supported "
+                           "(SingleTasking and Auto are supported)" % mode)
+    # parameter checks shared by simulation and lowering (fxopt, fxcodegen): an offset outside
+    # 0 .. factor-1 must be refused on both paths
     for n in d.names:
         # an infinite sample time on anything but a Constant is refused in multirate designs too
         # (Simulink rejects it at set_param, InvTsParamSetting_Constant; the single-rate check had it, this path not)
@@ -606,19 +843,27 @@ def rates(d):
             st_ = str(d.params[n].get("SampleTime", "inf")).strip()
             if st_ not in ("inf", "Inf", "-1"):
                 # Constant (SingleTasking): a Constant with its own [P o] outputs at
-                # o + kP -- answered for the recorded (P, o) where nothing reads it but Outports
+                # o + kP -- answered for the supported (P, o) where nothing reads it but Outports
                 t_, o_ = _sample_time(d.params[n], "design.blocks." + n, with_offset=True)
                 users_ = [x for x in d.names if n in d.src[x]]
-                if ("const", "Constant", str(t_), str(o_)) in _offset_domain() and \
-                        all(d.btype[x] == "Outport" for x in users_):
+                sinks = {d.btype[x] for x in users_}
+                # A periodic Constant is a clock source for sample-based decimation.
+                # Each decimator consumes its own hits; direct monitors see the source grid.
+                decimates = (mode == "SingleTasking" and o_ == 0 and "Downsample" in sinks
+                             and sinks <= {"Downsample", "Outport"}
+                             and all(d.params[x]["InputProcessing"] == "Elements as channels (sample based)"
+                                     and d.params[x]["RateOptions"] == "Allow multirate processing"
+                                     for x in users_ if d.btype[x] == "Downsample"))
+                observed_monitor = (sinks <= {"Outport"}
+                                    and ("const", "Constant", str(t_), str(o_)) in _offset_domain())
+                if (decimates and decimator_source_period(st_) == t_) or observed_monitor:
                     per[n], off[n] = t_, o_
                     continue
-            # a Constant with a period of its own would clock the stateful blocks it
-            # feeds; the engine gives every Constant no period -- an explicit one is refused (not recorded)
-            if st_ not in ("inf", "Inf", "-1"):
-                raise G.GraphError("UNSUPPORTED_RATE", "design.blocks.%s.SampleTime" % n, "a Constant with its own "
-                                   "sample time %r in a multirate design is not supported (inf / inherited only)"
-                                   % d.params[n].get("SampleTime"))
+                raise G.GraphError("UNSUPPORTED_RATE", "design.blocks.%s.SampleTime" % n,
+                                   "Constant clock %r is outside the verified domain for its connected blocks "
+                                   "in %s mode. Sample-based multirate Downsample consumers require a finite "
+                                   "zero-phase clock in SingleTasking; only Outports may share the source."
+                                   % (st_, mode))
             per[n] = None
     for _pass in range(2):
         for _ in range(len(d.names) + 2):
@@ -660,7 +905,7 @@ def rates(d):
                         new_off = offs[0]
                         if not new_off < pin:
                             raise G.GraphError("UNSUPPORTED_RATE", where, "inputs with offset %s and periods whose "
-                                               "gcd is %s: not recorded" % (new_off, pin))
+                                               "gcd is %s: not supported yet" % (new_off, pin))
                     elif len(set(zip(known, offs))) > 1:
                         # inputs on different grids: the block runs on their common base period, offset 0
                         for o in offs:
@@ -683,7 +928,7 @@ def rates(d):
                         L = _int_param(p, "UpsamplingFactor", where)
                         if p["RateOptions"] != "Allow multirate processing" and \
                                 str(p.get("InputProcessing", "")).strip() != "Elements as channels (sample based)":
-                            # recordings (findings/recordings = 2 / 3 / 4): sample based, Simulink gives the multirate
+                            # sample based, Simulink gives the multirate
                             # result whatever RateOptions says; frame based single rate stays refused
                             raise G.GraphError("UNSUPPORTED_RATE", where + ".RateOptions",
                                                "Upsample frame based with single-rate processing is not supported")
@@ -695,7 +940,7 @@ def rates(d):
                                                "with a sample-time offset")
                         new_off = Fraction(0)
                         def _from_dst():
-                            # recordings (findings/recordings): OutPortSampleTime -1 (the library default) or the Inherit
+                            # OutPortSampleTime -1 (the library default) or the Inherit
                             # option -- Simulink takes the period of the block the output feeds (a Unit Delay /
                             # Gain with its own SampleTime; equal to an explicit Rate Transition of that period).
                             # One destination with an explicit period only; otherwise still refused
@@ -710,16 +955,30 @@ def rates(d):
                                                    "(destinations %s); give OutPortSampleTime" % sorted(dsts))
                             return ts_.pop()
                         if p["OutPortSampleTimeOpt"] == "Multiple of input port sample time":
-                            m_ = _frac(p["OutPortSampleTimeMultiple"], where + ".OutPortSampleTimeMultiple")
+                            m_ = _multiple(p["OutPortSampleTimeMultiple"], where + ".OutPortSampleTimeMultiple")
                             if m_ <= 0:
                                 # a multiple of 0 / -2 ended INTERNAL (modulo by zero); Simulink
                                 # refuses a non-positive multiple
                                 raise G.GraphError("BAD_PARAM", where + ".OutPortSampleTimeMultiple", "Rate Transition "
                                                    "OutPortSampleTimeMultiple %s: Simulink needs a positive multiple"
                                                    % p["OutPortSampleTimeMultiple"])
-                            new = pin * m_
+                            # Simulink forms the output period from two binary64 operands.
+                            product = float(pin) * float(m_)
+                            if not math.isfinite(product) or product == 0:
+                                raise G.GraphError("UNSUPPORTED_RATE", where + ".OutPortSampleTimeMultiple",
+                                                   "output period overflows or underflows in binary64")
+                            new = Fraction(product)
                         elif p["OutPortSampleTimeOpt"] == "Specify":
-                            new = _sample_time({"SampleTime": p["OutPortSampleTime"]}, where)
+                            new, phase = _sample_time({"SampleTime": p["OutPortSampleTime"]}, where + ".OutPortSampleTime",
+                                                      with_offset=True, key=None)
+                            if phase:
+                                relation = (new / pin, phase / pin)
+                                if not (mode == "SingleTasking" and not o_in and p["Integrity"] == "off"
+                                        and p["Deterministic"] == "off" and relation in ((2,1), (3,1), (4,2))):
+                                    raise G.GraphError("UNSUPPORTED_RATE", where + ".OutPortSampleTime",
+                                                       "This Rate Transition output offset and tasking configuration "
+                                                       "is outside the supported domain.")
+                                new_off = phase
                             if new is None:
                                 new = _from_dst()
                         elif p["OutPortSampleTimeOpt"] == "Inherit" and mode == "SingleTasking" and not o_in and \
@@ -727,11 +986,11 @@ def rates(d):
                                 any(n in d.src[m] for m in d.names) and \
                                 not any("SampleTime" in getattr(d, "user_keys", {}).get(m, set())
                                         for m in d.names if n in d.src[m]):
-                            # recordings (16 designs, SingleTasking): a Rate
+                            # SingleTasking: a Rate
                             # Transition with an inherited output sample time feeding Outports only runs at its input's
                             # period and passes the input through (every Integrity / Deterministic setting, input
                             # periods 1 / 2 / 3); other destinations and SolverMode Auto are not answered here (an
-                            # Outport with its own SampleTime goes to the recordings rule below)
+                            # Outport with its own SampleTime goes to the rule below)
                             new = pin
                         elif p["OutPortSampleTimeOpt"] == "Inherit":
                             new = _from_dst()
@@ -761,9 +1020,7 @@ def rates(d):
                                 raise G.GraphError("UNSUPPORTED_RATE", where + ".SampleTime", "explicit sample time "
                                                    "[%s %s] with the inherited [%s %s]: %s" % (
                                                        pe, oe, new, new_off,
-                                                       "this combination is not recorded (insert a Rate Transition, or "
-                                                       "use a recorded sample time)" if got is False else
-                                                       "not supported (insert a Rate Transition)"))
+                                                       "this combination is outside the supported period/offset ratios"))
                 if per.get(n, "?") != new or off.get(n, Fraction(0)) != new_off:
                     per[n] = new
                     off[n] = new_off
@@ -783,10 +1040,10 @@ def rates(d):
         srcs = [n for n in d.names if n not in per and not d.src[n] and d.btype[n] not in ("Inport", "Constant")]
         known_p = [x for x in per.values() if x is not None]
         if not known_p:
-            # recorded / recordings (a counter -> Downsample, no Inport): with no Inport no rate was known, so even a
+            # (a counter -> Downsample, no Inport): with no Inport no rate was known, so even a
             # counter with an explicit tsamp / SampleTime stayed unresolved ("sample time could not be resolved");
             # those explicit periods are now taken first, and propagation continues from them. The same for a block
-            # with inputs and an explicit SampleTime (recorded HDL Counter lowering: a Unit Delay with SampleTime 1 in
+            # with inputs and an explicit SampleTime (HDL Counter lowering: a Unit Delay with SampleTime 1 in
             # a loop with inf-period Constants): its period is the one written; the propagation pass then checks
             # every other explicit period against what it inherits
             got = False
@@ -807,7 +1064,7 @@ def rates(d):
         else:
             # with an Inport fixing some rates, a block with inputs and an explicit SampleTime that no
             # propagation reached (the HDL Counter's lowered Unit Delay loop with inf-period Constants) stayed unresolved
-            # and the design was refused; its written period seeds it too (Simulink runs these: findings/recordings.json)
+            # and the design was refused; its written period seeds it too
             got = False
             for n in d.order:
                 if n in per or not d.src[n] or d.btype[n] in ("Inport", "Constant", "RateTransition"):
@@ -833,10 +1090,10 @@ def rates(d):
                 user = user | {"SampleTime"}
             if "SampleTime" not in user and d.btype[n] in ("CounterLimited", "CounterFreeRunning"):
                 # a counter without tsamp in a multirate design -- the engine took the gcd of every
-                # period, Simulink's default (-1) differs in three recorded shapes; refused, give tsamp
+                # period, Simulink's default (-1) differs in some shapes; refused, give tsamp
                 raise G.GraphError("UNSUPPORTED_RATE", "design.blocks.%s.tsamp" % n, "a counter without an explicit "
                                    "sample time (tsamp) in a multirate design: Simulink's inherited rate here is not "
-                                   "recorded; give tsamp")
+                                   "supported yet; give tsamp")
             per[n] = (_sample_time(pn, "design.blocks." + n) if "SampleTime" in user else None) or fast
             off[n] = Fraction(0)
     missing = [n for n in d.names if n not in per]
@@ -871,10 +1128,10 @@ def rates(d):
             per[n], o_ = rates_.pop()
             off[n] = o_
             d.mr_offsets[n] = o_
-    for n in d.names:   # see fxgraph_lib.dti_period_check
+    for n in d.names:   # see fxgraph_lib.DTI_PERIOD_MSG
         if d.btype[n] == "DiscreteIntegrator" and per.get(n) not in (None, Fraction(1)):
             raise G.GraphError("UNSUPPORTED_RATE", "design.blocks." + n, G.DTI_PERIOD_MSG % per[n])
-    # recordings (silent wrong, recorded vector pass): a Mux of signals at different periods is one signal Simulink
+    # a Mux of signals at different periods is one signal Simulink
     # runs at the fastest of them (a Unit Delay after it steps at 1); the element copies took each its own rate. A
     # vector whose elements run at different periods is refused
     import re as _re
@@ -889,7 +1146,7 @@ def rates(d):
                            "different sample periods (a Mux of signals at different rates): Simulink runs it at the "
                            "fastest period; not supported -- bring the signals to one rate before the Mux (Rate "
                            "Transition / Zero-Order Hold)")
-    # recordings (class: complex signals in a multirate design): a Real-Imag to Complex whose parts run at
+    # complex signals in a multirate design: a Real-Imag to Complex whose parts run at
     # different periods -- Simulink runs it (and the blocks after it) at the fastest period, one sample per base step;
     # the parts kept their own periods here
     import fxhdl as _H
@@ -905,8 +1162,8 @@ def rates(d):
                                "period %s and the imaginary part at %s: Simulink runs the complex signal at the "
                                "fastest period; not supported -- bring both parts to one rate first" % (n_, pr_, pi_))
     if mode == "Auto":
-        # the Auto support domain (engine/auto_domain.json, the regression check): the block types and Upsample
-        # (factor, offset) pairs of the Auto recordings Simulink ran
+        # the Auto support domain (engine/auto_domain.json): the block types and Upsample
+        # (factor, offset) pairs supported under Auto
         dom = _auto_domain()
         for n in d.names:
             bt = d.btype[n]
@@ -914,38 +1171,37 @@ def rates(d):
                 continue
             if bt not in dom["blocks"]:
                 raise G.GraphError("UNSUPPORTED_RATE", "design.blocks." + n, "SolverMode Auto with a %s in a multirate "
-                                   "design is not recorded (recorded with Auto: %s)" % (bt, ", ".join(dom["blocks"])))
+                                   "design is not supported yet (supported with Auto: %s)" % (bt, ", ".join(dom["blocks"])))
             if "modes" in dom:
                 import auto_rules as _mad
                 if [bt, _mad.mode_sig(bt, d.params[n])] not in dom["modes"]:
                     raise G.GraphError("UNSUPPORTED_RATE", "design.blocks." + n, "SolverMode Auto with this %s "
-                                       "parameter setting in a multirate design is not recorded" % bt)
+                                       "parameter setting in a multirate design is not supported yet" % bt)
             if bt == "RateTransition":
-                # under Auto only the recorded (Integrity,
+                # under Auto only the supported (Integrity,
                 # Deterministic, direction, factor) combinations (auto_domain.json rate_transitions), and the
-                # fast-to-slow Integrity on / Deterministic on setting of recordings
+                # fast-to-slow Integrity on / Deterministic on setting
                 pin_ = [per.get(s_) for s_ in d.src[n] if per.get(s_) is not None]
                 import auto_rules as _mad
                 t_ = _mad.rt_tuple(d.params[n], pin_[0] if pin_ else None, per.get(n))
-                # the recordings designs: fast to slow by 2 / 4 / 16 only (native tests: K = 5 was
-                # answered beyond the declaration); a Rate Transition fed by another one was not recorded
+                # fast to slow by 2 / 4 / 16 only (K = 5 was answered beyond the declaration);
+                # a Rate Transition fed by another one is not supported
                 ok_ = t_ is not None and (t_ in dom.get("rate_transitions", []) or
                                           (t_[:2] == ["on", "on"] and t_[2] == "f2s" and t_[3] in (2, 4, 16)))
                 if ok_ and any(d.btype.get(s_) == "RateTransition" for s_ in d.src[n] if s_ is not None):
                     raise G.GraphError("UNSUPPORTED_RATE", "design.blocks." + n, "SolverMode Auto with a Rate "
-                                       "Transition fed by another Rate Transition is not recorded")
+                                       "Transition fed by another Rate Transition is not supported yet")
                 if not ok_:
                     raise G.GraphError("UNSUPPORTED_RATE", "design.blocks." + n, "SolverMode Auto with this Rate "
-                                       "Transition (Integrity %s, Deterministic %s, %s) is not recorded" % (
+                                       "Transition (Integrity %s, Deterministic %s, %s) is not supported yet" % (
                                            d.params[n].get("Integrity"), d.params[n].get("Deterministic"),
                                            "%s by %s" % (t_[2], t_[3]) if t_ else "periods not known"))
             if bt == "Upsample" and [int(d.params[n]["UpsamplingFactor"]), int(d.params[n]["SampleOffset"])] \
                     not in dom["upsample"]:
                 raise G.GraphError("UNSUPPORTED_RATE", "design.blocks." + n, "SolverMode Auto: an Upsample with "
-                                   "factor %s and offset %s is not recorded" % (d.params[n]["UpsamplingFactor"],
+                                   "factor %s and offset %s is not supported yet" % (d.params[n]["UpsamplingFactor"],
                                                                                d.params[n]["SampleOffset"]))
-        # SolverMode Auto (multitasking for a multirate model; recordings, 26 designs, and
-        # recordings): a line joining two blocks of different sample times (period or offset), the
+        # SolverMode Auto (multitasking for a multirate model): a line joining two blocks of different sample times (period or offset), the
         # destination not a rate-changing block, is rejected -- Simulink:DataTransfer:IllegalIPortRateTrans
         for n in d.names:
             if d.btype[n] in AUTO_RATE_CHANGERS or per.get(n) is None:
@@ -969,6 +1225,10 @@ def precheck(d, inputs, t_stop):
         raise G.GraphError("UNSUPPORTED", "design.blocks." + d.dti_split[0], "a feedback loop closed through a "
                            "Discrete-Time Integrator in a multirate design is not supported (single-rate designs "
                            "run it); put a Unit Delay in the loop")
+    if getattr(d, "dp_split", None):
+        # the accumulator loop through a Delay with its initial condition from a port is supported single-rate only
+        raise G.GraphError("UNSUPPORTED", "design.blocks." + d.dp_split[0], "a feedback loop through a Delay with its "
+                           "initial condition from a port in a multirate design is not supported")
     per = rates(d)
     offs = d.mr_offsets
     periods = [p for p in per.values() if p is not None] + [o for o in offs.values() if o]
@@ -977,7 +1237,7 @@ def precheck(d, inputs, t_stop):
         base = _gcd(base, p)
     step = {n: (int(p / base) if p is not None else 1) for n, p in per.items()}
     ost = {n: int(offs[n] / base) for n in d.names}
-    nsteps = int(Fraction(t_stop) / base) + 1
+    nsteps = int(grid_stop(t_stop, base) / base) + 1
     if nsteps > MAX_BASE_STEPS:
         raise G.GraphError("LIMIT_EXCEEDED", "stop_time", "%d base steps (base step %s) exceed the limit of %d for one "
                            "multirate simulation" % (nsteps, base, MAX_BASE_STEPS))
@@ -1009,6 +1269,10 @@ def run(d, inputs, t_stop, record, hook=None):
         raise G.GraphError("UNSUPPORTED", "design.blocks." + d.dti_split[0], "a feedback loop closed through a "
                            "Discrete-Time Integrator in a multirate design is not supported (single-rate designs "
                            "run it); put a Unit Delay in the loop")
+    if getattr(d, "dp_split", None):
+        # the accumulator loop through a Delay with its initial condition from a port is supported single-rate only
+        raise G.GraphError("UNSUPPORTED", "design.blocks." + d.dp_split[0], "a feedback loop through a Delay with its "
+                           "initial condition from a port in a multirate design is not supported")
     per = rates(d)
     offs = d.mr_offsets
     periods = [p for p in per.values() if p is not None] + [o for o in offs.values() if o]
@@ -1017,7 +1281,7 @@ def run(d, inputs, t_stop, record, hook=None):
         base = _gcd(base, p)
     step = {n: (int(p / base) if p is not None else 1) for n, p in per.items()}
     ost = {n: int(offs[n] / base) for n in d.names}
-    nsteps = int(Fraction(t_stop) / base) + 1
+    nsteps = int(grid_stop(t_stop, base) / base) + 1
     if nsteps > MAX_BASE_STEPS:   # a 2^-22 base step made a short run take hours (stall, no answer)
         raise G.GraphError("LIMIT_EXCEEDED", "stop_time", "%d base steps (base step %s) exceed the limit of %d for one "
                            "multirate simulation" % (nsteps, base, MAX_BASE_STEPS))
@@ -1098,7 +1362,7 @@ def run(d, inputs, t_stop, record, hook=None):
                 if hit[n]:
                     j = idx[n]
                     if auto_:
-                        # SolverMode Auto (28 Upsample designs): the output at
+                        # SolverMode Auto: the output at
                         # o + kL is the PREVIOUS slow input sample (one slow period later than SingleTasking), the
                         # initial condition before the first
                         if (hit[src[0]] if per[src[0]] is not None else j % st["L"] == 0):
@@ -1153,7 +1417,7 @@ def run(d, inputs, t_stop, record, hook=None):
                         K = int(per[s0] / per[n])
                         # Keep the rate-transition index separate from per-block hit counters.
                         if not st["integ"] and st["auto"]:
-                            # recordings (SolverMode Auto, Integrity off,
+                            # (SolverMode Auto, Integrity off,
                             # Deterministic either way, K 2..4): the fast output runs one fast step behind its
                             # SingleTasking timing and starts from 0, not the InitialCondition
                             if j == 0:

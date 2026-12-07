@@ -1,7 +1,7 @@
 """MATLAB Function blocks in a saved .slx: the SubSystem with SFBlockType 'MATLAB Function' becomes one
 MATLABFunction design block (engine/fxhdl.py, semantics engine/fxmlsem.py).
 
-Format (76 R2026b files): simulink/stateflow/machine.xml lists the charts and one instance per
+Format: simulink/stateflow/machine.xml lists the charts and one instance per
 block (instance name = the block's path in the model, chart = the chart id); simulink/stateflow/chart_<id>.xml holds
 the script (state/eml/script), the block's fimath settings (eml: emlDefaultFimath, fimathString, treatAsFi,
 saturateOnIntegerOverflow -- absent when they have the default value) and one data object per argument
@@ -9,7 +9,7 @@ saturateOnIntegerOverflow -- absent when they have the default value) and one da
 plus the generated S-Function, Demux and Terminator, which the reader does not use.
 
 Anything else in these parts (other chart types, parameters, data scopes, explicit input types, sizes, a property
-not seen in the 76 files) is refused: an unknown setting could change the function's arithmetic."""
+not listed here) is refused: an unknown setting could change the function's arithmetic."""
 CHART_P = {"name", "screen", "viewObj", "toolbarMode", "ssIdHighWaterMark", "decomposition", "type", "chartFileNumber",
            "disableImplicitCasting", "supportVariableSizing",
            # the editor window's screen position, like screen / viewObj --
@@ -22,12 +22,12 @@ CHART_P = {"name", "screen", "viewObj", "toolbarMode", "ssIdHighWaterMark", "dec
 CHART_MUST = {"type": "EML_CHART", "decomposition": "CLUSTER_CHART", "disableImplicitCasting": "1"}
 EML_P = {"isEML", "script", "editorLayout", "fimathString", "emlDefaultFimath", "treatAsFi",
          "saturateOnIntegerOverflow", "vectorOutputs1D", "fimathForFiConstructors"}
-# recordings (mf/): supportVariableSizing (chart; written only when 0) and vectorOutputs1D (eml; written only
+# supportVariableSizing (chart; written only when 0) and vectorOutputs1D (eml; written only
 # when 1) change no value, type or element -- vectorOutputs1D = 1 makes a vector output 1-D N instead of N x 1, and
-# the engine's vectors are 1-D; both accepted with the recorded values 0 / 1 only
+# the engine's vectors are 1-D; both accepted with the values 0 / 1 only
 PROP_VALUES = {"supportVariableSizing": ("0", "1"), "vectorOutputs1D": ("0", "1"),
-               # recordings (15 models): written only for 'MATLAB factory default'; neither setting
-               # changed any recorded value (fi of a fixed-point operand keeps its fimath, fi of a constant or an
+               # written only for 'MATLAB factory default'; neither setting
+               # changes any value (fi of a fixed-point operand keeps its fimath, fi of a constant or an
                # integer rounds Nearest / Saturate either way -- fxmlsem)
                "fimathForFiConstructors": ("FimathMatlabFactoryDefault",)}
 DEFAULT_FIMATH = {None: "Same as MATLAB Default", "FimathUserSpecified": "Other:UserSpecified"}

@@ -1,9 +1,8 @@
 """Model Reference blocks in a saved .slx.
 
 A Model block is read as the referenced model's content placed under the block's name (like a subsystem): Simulink
-gives the same results bit for bit as the subsystem with the same content (recordings vs
-recordings), every instance keeps its own state (two instances, two accumulators, two counters from 0), and
-model arguments take the instance's value (k = 0.5 / 0.25, same as the subsystem with the literals).
+gives the same results bit for bit as the subsystem with the same content, every instance keeps its own state, and
+model arguments take the instance's value (same as the subsystem with the literals).
 
 Differences from a subsystem that the reader enforces:
 - every root Inport of the referenced model must declare its type: the referenced model is compiled on its own, and
@@ -69,7 +68,7 @@ def instance(sys, sid):
         raise _err("BAD_SLX", where + ".ModelNameDialog", "referenced model name %r" % name)
     def _arg_list(key):
         # two or more arguments are saved as an Array of cells (ParameterArgumentNames Array 1*2),
-        # not as one comma text -- the text form only was read, so a two-argument instance was refused
+        # not as one comma text; both forms are read
         for q in b.findall("P"):
             if q.get("Name") == key:
                 arr = q.find("Array")
@@ -80,7 +79,7 @@ def instance(sys, sid):
     names, values = _arg_list("ParameterArgumentNames"), _arg_list("ParameterArgumentValues")
     if len(names) != len(values):
         # an instance leaving an argument at the referenced model's default saves no value for it
-        # (Simulink runs it); not supported -- it was called a malformed file
+        # (Simulink runs it); not supported (refused as UNSUPPORTED_PARAM, not as a malformed file)
         raise _err("UNSUPPORTED_PARAM", where + ".ParameterArgumentValues", "the instance gives %d of %d model "
                    "argument values (%s): an argument left at the referenced model's default is not supported; give "
                    "every argument a value on the Model block" % (len(values), len(names), ", ".join(names)))
@@ -125,8 +124,8 @@ def open_model(refs, name, where, chain):
         raise _err("LIMIT_EXCEEDED", where, "model references nested deeper than %d" % MAX_DEPTH)
     data = refs(name) if refs is not None else None
     if data is None:
-        raise _err("FILE_NOT_FOUND", where, "referenced model %s.slx is not available (put it next to the model, or "
-                   "pass it to the reader)" % name)
+        raise _err("FILE_NOT_FOUND", where, "referenced model %s.slx is not available (put it in the model's "
+                   "directory)" % name)
     m = S.Model(data)
     solver, step = S._solver(m)
     if solver is not None and solver not in S.SUPPORTED_SOLVERS:

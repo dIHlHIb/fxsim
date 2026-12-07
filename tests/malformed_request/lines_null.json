@@ -1,0 +1,1 @@
+{"design": {"blocks": {"x": {"type": "Inport"}, "S": {"type": "DataTypeConversion", "OutDataTypeStr": "double"}, "y": {"type": "Outport"}}, "lines": null}, "inputs": {"x": {"s": 1, "wl": 16, "fl": 4, "ints": [-32768, 0, 5, 32767]}}}

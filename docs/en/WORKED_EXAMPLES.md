@@ -1,6 +1,6 @@
 # Worked examples by design task
 
-Run each block from the directory containing `engine/`. The JSON requests below are in `skill/fxsim/examples/`. For a new design use the [quick reference](../../skill/fxsim/SKILL.md).
+Run each block from the repository root (the directory containing `engine/`). Scratch files go to `runs/`. The JSON requests below are in `skill/fxsim/examples/`. For a new design use the [quick reference](../../skill/fxsim/SKILL.md).
 
 ## Simulate a stateful design with several stimuli
 
@@ -27,7 +27,7 @@ The zero input stays at zero. The impulse produces `[0.5, 0.375, 0.28125]`. Both
 
 ## Bind a native model to external data
 
-Export the quick reference's two-inlet model, then inspect its compact manifest. Match each source signal to its named port. The generated variable belongs to that port for this export.
+Export the quick reference's two-inlet model, then inspect its compact manifest. Match each source signal to its named port. Root port numbers follow declaration order unless the diagram sets them explicitly.
 
 ```python
 import json
@@ -36,20 +36,21 @@ from pathlib import Path
 package = Path("runs/mixdemo")
 manifest = json.loads((package / "manifest.json").read_text())
 for row in manifest["inputs"]:
-    print(row["port"], row["variable"], row["sample_time"])
+    print(row["port"], row["sample_time"])
 for row in manifest["outputs"]:
     print(row["port"], row["root_block"], row["width"])
 ```
 
-Here `a` binds to `mixdemo_in1` and `b` to `mixdemo_in2`. Use the supplied check script to reconstruct the packaged time series. For a vector inlet, the graph request supplies `x[1]`, `x[2]`, … by element, and the export binds the vector to one workspace variable. In `<model>_io.json`, each input row records width, times and samples. Each output row identifies its one-based root `index`, `element` and any complex `part`. Fixed-point `ints` there are exact decimal strings. Convert with `int(v)` before arithmetic. The output rows of this export contain `["4","12","-4"]` at type `1,12,4`. Native verification uses the [verdict command](../../skill/fxsim/SKILL.md#export-bind-and-check).
+Here `a` is input 1 and `b` is input 2. Use the supplied check script to reconstruct the packaged time series. For a vector inlet, the graph request supplies `x[1]`, `x[2]`, … by element, and the checker binds the vector to one root Inport. In `<model>_io.json`, each input row records width, times and samples. Each output row identifies its one-based root `index`, `element` and any complex `part`. Fixed-point `ints` there are exact decimal strings. Convert with `int(v)` before arithmetic. The output rows of this export contain `["4","12","-4"]` at type `1,12,4`. Native verification uses the [verdict command](../../skill/fxsim/SKILL.md#export-bind-and-check).
 
 ## Inspect multirate output on its own clock
 
 ```sh
-python3 -I engine/fxgraph < skill/fxsim/examples/11_multirate_firdec.json > rate.json
-python3 - <<'PY'
+mkdir -p runs
+python3 -I engine/fxgraph < skill/fxsim/examples/11_multirate_firdec.json > runs/rate.json
+python3 -I - <<'PY'
 import json
-r = json.load(open("rate.json"))
+r = json.load(open("runs/rate.json"))
 if r["status"] != "ok":
     raise SystemExit(r)
 y = r["outputs"]["y"]
@@ -64,14 +65,15 @@ This shipped decimator receives 32 samples and returns 16, beginning at times `0
 The shipped FIR request gives fxopt input ranges, a sine stimulus, an error budget and two workers. Inspect the plan's error guarantee and overflow guarantee individually. A sampled error bound covers the tested inputs. A violated bound disqualifies the plan.
 
 ```sh
-python3 -I engine/fxopt < skill/fxsim/examples/03_opt_fir.json > plan.json
-python3 - <<'PY'
+mkdir -p runs
+python3 -I engine/fxopt < skill/fxsim/examples/03_opt_fir.json > runs/plan.json
+python3 -I - <<'PY'
 import json
 from pathlib import Path
 
 examples = Path("skill/fxsim/examples")
 q = json.loads((examples / "03_opt_fir.json").read_text())
-plan = json.loads(Path("plan.json").read_text())
+plan = json.loads(Path("runs/plan.json").read_text())
 if plan["status"] != "ok":
     raise SystemExit(plan)
 s = plan["summary"]
@@ -82,10 +84,10 @@ design = q["design"]
 for name, settings in plan["solution"]["blocks"].items():
     design["blocks"][name].update(settings)
 inputs = {"x": {"s": 1, "wl": 16, "fl": 14, "ints": [0, 4096, -4096, 0]}}
-Path("replay.json").write_text(json.dumps(dict(design=design, inputs=inputs,
+Path("runs/replay.json").write_text(json.dumps(dict(design=design, inputs=inputs,
                                              hw=q.get("hw", {}), cost=True)))
 PY
-python3 -I engine/fxgraph < replay.json > replay-result.json
+python3 -I engine/fxgraph < runs/replay.json > runs/replay-result.json
 ```
 
-Check `replay-result.json` for `status: ok` and compare `summary.hwbits` with the plan. This four-sample replay exercises the assembled design. The original range and error evidence stays in the plan. For an existing model, the [SLX workflow](SLX.md) takes the selected block settings and writes types into a model copy.
+Check `runs/replay-result.json` for `status: ok` and compare `summary.hwbits` with the plan. This four-sample replay exercises the assembled design. The original range and error evidence stays in the plan. For an existing model, the [SLX workflow](SLX.md) takes the selected block settings and writes types into a model copy.

@@ -1,7 +1,6 @@
-"""Complex to Magnitude-Angle and Magnitude-Angle to Complex with ApproximationMethod CORDIC (high-frequency partition
-recordings). Rules from recordings (32 models, every stored input pair of
-sfix8_En5 and 4096 pairs of sfix12_En9 / sfix16_En13, NumberOfIterations 3 / 6 / 11, ScaleReciprocalGainFactor on /
-off; every step equal):
+"""Complex to Magnitude-Angle and Magnitude-Angle to Complex with ApproximationMethod CORDIC. Rules (inputs
+sfix8_En5, sfix12_En9 and sfix16_En13, NumberOfIterations 3 / 6 / 11, ScaleReciprocalGainFactor on / off; every step
+equal to Simulink):
 
 - Complex to Magnitude-Angle (u = re + j im, both parts of one type (1, w, f)):
   - angle = the engine's CORDIC atan2(im, re) (ref/fxcore._blk_trig, output (1, w, w - 3)) -- equal at every step;
@@ -13,8 +12,7 @@ off; every step equal):
   cos from (magnitude, 0) instead of (1/K, 0) -- the angle floored to w - 2 fraction bits, arctangents rounded to
   nearest there; beyond +-pi/2 the reduction of fxcore's candidate (the angle floored to G = max(w, 16) - 4 fraction
   bits, pi and pi/2 rounded to nearest there: beyond +-pi by 2 pi, then beyond +-pi/2 by pi with both results
-  negated); then the gain correction as above; re and im in (1, w + 2, f), wrapping. (The candidate that main keeps
-  off for sin / cos is equal here on every recorded point, angles to +-4 included.)
+  negated); then the gain correction as above; re and im in (1, w + 2, f), wrapping.
 
 Answered only on the recorded input types, iteration counts and options; ApproximationMethod 'None' is refused as
 Simulink refuses it on fixed-point inputs, and NumberOfIterations 11 on an 8-bit input as Simulink refuses it
@@ -35,7 +33,6 @@ PARAMS = {"ComplexToMagnitudeAngle": {"Output": "Magnitude and angle", "Approxim
           "MagnitudeAngleToComplex": {"Input": "Magnitude and angle", "ApproximationMethod": "None",
                                       "NumberOfIterations": "11", "ScaleReciprocalGainFactor": "on",
                                       "SampleTime": "-1"}}
-REC = "recordings"
 
 
 def _refuse(where, msg, code="UNSUPPORTED"):
@@ -53,17 +50,17 @@ def params(n, b):
     p = dict(PARAMS[t], **{k: str(v).strip() for k, v in b.items() if k != "type"})
     io = "Output" if t == "ComplexToMagnitudeAngle" else "Input"
     if p[io] != "Magnitude and angle":
-        _refuse(where + "." + io, "%s %s %r: 'Magnitude and angle' was recorded (%s)" % (t, io, p[io], REC))
+        _refuse(where + "." + io, "%s %s %r: only 'Magnitude and angle' is supported" % (t, io, p[io]))
     if p["ApproximationMethod"] == "None":
         _refuse(where + ".ApproximationMethod", "%s ApproximationMethod 'None' takes double / single inputs only "
-                "(Simulink rejects fixed-point inputs: PortValidityDataTypeErrorMessage, %s); use 'CORDIC'"
-                % (t, REC), "PORT_TYPE_INVALID")
+                "(Simulink rejects fixed-point inputs: PortValidityDataTypeErrorMessage); use 'CORDIC'"
+                % t, "PORT_TYPE_INVALID")
     if p["ApproximationMethod"] != "CORDIC":
         _refuse(where + ".ApproximationMethod", "None or CORDIC", "BAD_PARAM")
     if p["ScaleReciprocalGainFactor"] not in ("on", "off"):
         _refuse(where + ".ScaleReciprocalGainFactor", "on or off", "BAD_PARAM")
     if p["SampleTime"] not in ("-1", ""):
-        _refuse(where + ".SampleTime", "%s SampleTime %s: recorded inherited (-1) only" % (t, p["SampleTime"]))
+        _refuse(where + ".SampleTime", "%s SampleTime %s: only inherited (-1) is supported" % (t, p["SampleTime"]))
     try:
         p["N"] = int(p["NumberOfIterations"])
     except ValueError:
@@ -81,16 +78,16 @@ def out_type(p, ts, where):
     par = json.loads(p["Params"])
     t0, t1 = ts[0], ts[1] if len(ts) > 1 else None
     if not (isinstance(t0, tuple) and t0 == t1 and t0 in REC_IN):
-        _refuse(where, "Complex to Magnitude-Angle / Magnitude-Angle to Complex on inputs %s: recorded with both "
-                "parts (or magnitude and angle) of one of sfix8_En5, sfix12_En9, sfix16_En13 (%s); record this type "
-                "to open it" % (", ".join(G._tstr(t) if isinstance(t, tuple) else str(t) for t in ts), REC))
+        _refuse(where, "Complex to Magnitude-Angle / Magnitude-Angle to Complex on inputs %s: supported with both "
+                "parts (or magnitude and angle) of one of sfix8_En5, sfix12_En9, sfix16_En13 only" % ", ".join(
+                    G._tstr(t) if isinstance(t, tuple) else str(t) for t in ts))
     s, w, f = t0
     if par["N"] not in REC_N[w]:
         if w == 8 and par["N"] > 6:
             _refuse(where, "NumberOfIterations %d on an 8-bit input: Simulink rejects it "
-                    "(CordicIterationsGreaterThanInputWL, %s)" % (par["N"], REC), "BAD_PARAM")
-        _refuse(where, "NumberOfIterations %d on a %d-bit input: recorded %s (%s); record this count to open it"
-                % (par["N"], w, ", ".join(map(str, REC_N[w])), REC))
+                    "(CordicIterationsGreaterThanInputWL)" % par["N"], "BAD_PARAM")
+        _refuse(where, "NumberOfIterations %d on a %d-bit input: supported %s only"
+                % (par["N"], w, ", ".join(map(str, REC_N[w]))))
     if par["op"] == "c2ma" and par["part"] == "ang":
         return (1, w, w - 3)
     return (1, w + 2, f)

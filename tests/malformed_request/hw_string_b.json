@@ -1,0 +1,1 @@
+{"design": {"blocks": {"x": {"type": "Inport"}, "S": {"type": "DataTypeConversion"}, "y": {"type": "Outport"}}, "lines": [{"src": "x", "dst": "S"}, {"src": "S", "dst": "y"}]}, "inputs": {"x": {"s": 1, "wl": 16, "fl": 4, "ints": [-32768, 0, 5, 32767]}}, "hw": "ASIC", "engine": "python"}

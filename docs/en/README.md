@@ -1,6 +1,6 @@
 # fxsim documentation (English)
 
-fxsim simulates discrete, fixed-step, fixed-point block diagrams and chooses word lengths. Its supported domains are based on bit-for-bit comparisons with Simulink R2026b. Every tool reads one JSON request and writes one JSON result. It is meant to be driven by an
+fxsim simulates discrete, fixed-step, fixed-point block diagrams and chooses word lengths. Its supported domains are based on bit-for-bit comparisons with Simulink. Every tool reads one JSON request and writes one JSON result. It is meant to be driven by an
 agent: no GUI, no interaction, stable error codes, the same output for the same input.
 
 | Page | Contents |
@@ -11,7 +11,7 @@ agent: no GUI, no interaction, stable error codes, the same output for the same 
 | this page | ground rules shared by every tool, errors, the usual workflow |
 | [AGENT_GUIDE.md](AGENT_GUIDE.md) | editing an exported FIR model and designing from scratch, choosing inputs, reading results, pitfalls |
 | [GRAPH.md](GRAPH.md) | `engine/fxgraph`: design JSON, simulation, diagnostics, cost, the block catalogue |
-| [BLOCKS.md](BLOCKS.md) | every block type with its parameters and defaults (generated from the engine) |
+| [BLOCKS.md](BLOCKS.md) | the block registry with its parameters and defaults |
 | [HDL_BLOCKS.md](HDL_BLOCKS.md) | the settings accepted for HDL RAM, HDL Counter, Delay with ports, DSP HDL FIR / NCO (generated from the engine) |
 | [MATLAB_FUNCTION.md](MATLAB_FUNCTION.md) | the MATLAB Function subset: statements, calls, fixed-point rules, properties read from a `.slx` |
 | [OPTIMIZER.md](OPTIMIZER.md) | `engine/fxopt` (choose word lengths), `engine/fxcert` (check a given design) and `engine/fxapprox` (design a lookup table for a function) |
@@ -23,8 +23,7 @@ The release includes the engine, reference arithmetic, documentation and agent s
 
 ## Ground rules
 
-- **The tree** is the directory holding `engine/fxgraph`. Run tools from anywhere: `python3 -I engine/<tool>
-  < request.json`. Only the Python standard library and a C core are used; if a result says `CORE_UNAVAILABLE`,
+- **The tree** is the directory holding `engine/fxgraph`. From that directory use `python3 -I engine/<tool> < request.json`. Elsewhere use the absolute tool path. Only the Python standard library and a C core are used; if a result says `CORE_UNAVAILABLE`,
   run `sh engine/build.sh` once (system C compiler).
 - **Requests come on standard input.** fxgraph, fxcert and fxslx take no command-line arguments (any argument is
   a `BAD_PARAM` error at `where: "argv"`, exit code 2). fxopt also accepts the request file path as its one
@@ -33,17 +32,16 @@ The release includes the engine, reference arithmetic, documentation and agent s
 - **Exit code** 0 with `"status": "ok"`, otherwise 1 (2 for argument errors) with `"status": "error"`.
 - **Relative paths** in a request (fxslx `path` / `out`, fxopt `log_dir`) are taken from the tree directory,
   whatever the current directory. Paths in results (`full_result`, `run.run_dir`, `out`) are relative to the tree
-  directory too. Absolute paths work everywhere.
+  directory too. Absolute paths are accepted subject to each tool’s output-directory restrictions.
 - **Output locations.** Use `runs/` for JSON tool outputs. The MATLAB-style batch interface resolves relative file names against the caller’s working directory. Binary file writes and flat model saves use the caller’s filesystem permissions and can write outside the package.
-- **Deterministic**: the same request gives the same result, apart from timing fields (`timing_ms`, `run`). Retrying
-  is safe; processes share no state, so many can run at once.
+- **Deterministic runs** reproduce the design results on the same build; timing and run metadata can change. Check `deterministic` on time-limited fxopt results. Each export needs a fresh destination.
 - **Strict requests**: an unknown request field, an unknown field of the design, of a line or of `error`, an unknown
   block parameter or a malformed value is an error, never silently ignored. Parameters that Simulink accepts but that do not change the result are listed in
   `ignored_parameters`.
 - **Omitted parameters** take the default of a block freshly placed from the Simulink library; every result lists
-  the ones the design relied on in `assumed_defaults`. Read that list: library defaults are sometimes surprising
+  the ones the design relied on in `assumed_defaults`. Read that list: library defaults may differ from what you expect
   (Relational Operator `<=`, Lookup Table extrapolation `Linear`).
-- **Target hardware** (`hw`, the same field in every tool): omitted means the host, `Intel->x86-64 (Windows64)`;
+- **Target hardware** (`hw`, the same field in every tool): omitted means the host profile `Intel->x86-64 (Windows64)` (Simulink's name for the x86-64 production hardware the rules follow, whatever machine fxsim runs on);
   `{"ProdHWDeviceType": "ASIC/FPGA"}` for FPGA / ASIC targets. Inherited types differ between the two, so give the
   same `hw` to every call.
 - **Parameter overflow** (`hw.ParameterOverflowMsg`, Simulink's diagnostic of the same name): `"error"` (default,
@@ -51,12 +49,18 @@ The release includes the engine, reference arithmetic, documentation and agent s
   or more than one LSB above the maximum -- with `PORT_TYPE_INVALID`; `"warning"` / `"none"` saturate it to the
   type's bound instead. Either way, `parameter_quantization` in the result lists every parameter not used as
   written. Exported packages support the default only.
+- **Fixed step** (`hw.FixedStep`): leave it out (or `"auto"`) and the model steps at the design's base sample
+  period -- 1 when no block names a period -- which is also what an exported model writes. A written step must be
+  that base period: a block period that is not a whole multiple of the step is refused as Simulink stops on it
+  (`BAD_PARAM`, FixedStepNEFundStep); a step finer than the base period, or any step other than 1 in a design where
+  no block names a period (every block would then run at the step itself, and a Discrete-Time Integrator would
+  integrate with T = step), is refused as not verified (`UNSUPPORTED`).
 - **Tasking mode** (`hw.SolverMode`): `SingleTasking` (the default here, and what exported packages set) or `Auto`, a
   new Simulink model's default, which runs a multirate model multitasking. Under `Auto` an Upsample's output comes one
   slow period later, and a line joining two different sample times (period or offset) without a rate-changing block
   is rejected as Simulink rejects it; it is answered for the block types recorded with `Auto`
   (`engine/auto_domain.json`). `"MultiTasking"` is refused. Single-rate designs are the same in every mode.
-- **Coverage and refusals.** Some blocks accept exact recorded parameter tuples. Others accept combinations inside swept parameter ranges. A sweep checks selected points and may include combinations that have never been tested together. See [HDL coverage](HDL_BLOCKS.md) for examples. Do not work around a refusal by computing values yourself.
+- **Coverage and refusals.** "Recorded" in these docs means checked against results that MATLAB / Simulink produced for that configuration. Some blocks accept exact recorded parameter tuples. Others accept combinations inside swept parameter ranges. A sweep checks selected points and may include combinations that have never been tested together. See [HDL coverage](HDL_BLOCKS.md) for examples. Do not work around a refusal by computing values yourself.
 
 ## Errors
 
@@ -75,12 +79,12 @@ The release includes the engine, reference arithmetic, documentation and agent s
 | `not_supported` | `UNSUPPORTED`, `UNSUPPORTED_BLOCK`, `UNSUPPORTED_PARAM`, `UNSUPPORTED_RATE`, `UNSUPPORTED_ROUNDING`, `UNSUPPORTED_WIDTH`, `UNSUPPORTED_MATLAB`, `TYPE_UNRESOLVED`, `UNSUPPORTED_EXPORT` | Not verified against Simulink, so not answered. Use a supported form (the message says which); otherwise report `where` and `message` as a limitation. |
 | `defect` | `INTERNAL`, `CORE_FAILED`, `CORE_UNAVAILABLE`, `VERIFY_FAILED`, `UNRELATED_FAILURE` | A defect of fxsim. Do not use any number from that call; report `input_sha256` with the request. After `CORE_FAILED`, `"engine": "python"` usually works. |
 
-Errors are also appended to a log under `runs/` (`graph_errors.jsonl`, `fxopt_errors.jsonl`, `cert_errors.jsonl`, `slx_errors.jsonl`).
+The error is always reported in the JSON result itself; read it there. The tools may also keep diagnostic logs under `runs/` (for example `fxopt_errors.jsonl`, `slx_errors.jsonl` or `graph_runs.jsonl`), but these logs are incomplete: many errors are not logged at all. They are for diagnosis only, and no tool reads them back.
 
 ## The usual workflow
 
 1. Write the design JSON ([GRAPH.md](GRAPH.md)) or read it from a model ([SLX.md](SLX.md)).
-2. Simulate with fxgraph, `"diagnostics": true, "cost": true`; read `summary` first.
+2. Simulate with fxgraph and read `summary` first. Add diagnostics to supported fixed-point designs and cost to supported single-rate designs.
 3. Fix what the diagnostics show (wraps, saturations, defaults you did not mean).
 4. Choose word lengths with fxopt: representative inputs and/or input ranges, an error tolerance, optional per-block
    word-length limits and a hardware cost model ([OPTIMIZER.md](OPTIMIZER.md)).

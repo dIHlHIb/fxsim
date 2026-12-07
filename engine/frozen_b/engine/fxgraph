@@ -1,0 +1,1378 @@
+#!/usr/bin/env -S python3 -I
+import hashlib
+import json
+import os
+import signal
+import sys
+import time
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+import fxgraph_lib as G
+
+ERRLOG = os.environ.get("FXGRAPH_ERRLOG", os.path.join(ROOT, "runs", "graph_errors.jsonl"))
+
+
+RUNLOG = os.environ.get("FXGRAPH_RUNLOG", os.path.join(ROOT, "runs", "graph_runs.jsonl"))
+RESULTS = os.environ.get("FXGRAPH_RESULTS", os.path.join(ROOT, "runs", "graph_results"))
+import fxcli
+
+TIMEOUT_S = float(os.environ.get("FXGRAPH_TIMEOUT_S", "600"))
+MAX_WORK = int(os.environ.get("FXGRAPH_MAX_WORK", str(300_000_000)))
+
+
+
+def _ts_text(d, x, v):
+    if v is None:
+        return "constant"
+    o = getattr(d, "mr_offsets", {}).get(x)
+    return "[%s %s]" % (v, o) if o else str(v)
+
+def _inputs(req, d):
+    data = req.get("inputs")
+    if d.inports and not isinstance(data, dict):
+        raise G.GraphError("MISSING_FIELD", "inputs", "inputs object {Inport: {s, wl, fl, ints}} is required")
+    types, ints, n = {}, {}, None
+    for name in d.inports:
+        v = data.get(name)
+        where = "inputs." + name
+        if isinstance(v, dict) and v.get("type") == "boolean":
+
+            extra = sorted(set(v) - {"type", "ints"})
+            if extra:
+                raise G.GraphError("BAD_INPUT", where + "." + extra[0], "unknown field %s; a boolean input is "
+                                   "{\"type\": \"boolean\", \"ints\": [0, 1, ...]}" % extra[0])
+            xs = v.get("ints")
+            if not isinstance(xs, list) or any(x not in (0, 1) or isinstance(x, bool) for x in xs):
+                raise G.GraphError("BAD_INPUT", where + ".ints", "a boolean input takes the integers 0 and 1")
+            if n is not None and len(xs) != n and not d.multirate:
+                raise G.GraphError("BAD_INPUT", where + ".ints", "all inputs must have the same length")
+            n = len(xs)
+            types[name], ints[name] = G.BOOL, list(xs)
+            continue
+        if isinstance(v, dict) and isinstance(v.get("type"), dict) and not ({"s", "wl", "fl"} & set(v)):
+
+            v = dict({k: x for k, x in v.items() if k != "type"}, **v["type"])
+        if not isinstance(v, dict) or not isinstance(v.get("ints"), list):
+            raise G.GraphError("MISSING_FIELD", where, "{s, wl, fl, ints} required")
+        extra = sorted(set(v) - {"s", "wl", "fl", "ints"})
+        if extra:
+            raise G.GraphError("BAD_INPUT", where + "." + extra[0], "unknown field %s; an input is {\"s\": 1, \"wl\": 16, "
+                               "\"fl\": 14, \"ints\": [...]} or {\"type\": {\"s\": 1, \"wl\": 16, \"fl\": 14}, "
+                               "\"ints\": [...]}, or {\"type\": \"boolean\", \"ints\": [0, 1, ...]}" % extra[0])
+        for k in ("s", "wl", "fl"):
+            if k not in v:
+                raise G.GraphError("MISSING_FIELD", where + "." + k, "{s, wl, fl, ints} required")
+            if not isinstance(v[k], int) or isinstance(v[k], bool):
+                raise G.GraphError("BAD_TYPE", where + "." + k, "%s must be an integer, got %r" % (k, v[k]))
+        if v["s"] not in (0, 1):
+            raise G.GraphError("BAD_TYPE", where + ".s", "s must be 0 or 1, got %r" % v["s"])
+        t = (v["s"], v["wl"], v["fl"])
+        if not (1 <= t[1] <= G.MAX_WL) or (t[0] and t[1] < 2):
+            raise G.GraphError("BAD_TYPE", where, "word length out of range")
+        lo, hi = (-(1 << (t[1] - 1)), (1 << (t[1] - 1)) - 1) if t[0] else (0, (1 << t[1]) - 1)
+        xs = []
+        for x in v["ints"]:
+            if not isinstance(x, int) or isinstance(x, bool) or not (lo <= x <= hi):
+                raise G.GraphError("BAD_INPUT", where + ".ints", "stored integer out of range or not an integer")
+            xs.append(x)
+
+
+        if n is not None and len(xs) != n and not d.multirate:
+            raise G.GraphError("BAD_INPUT", where + ".ints", "all inputs must have the same length")
+        n = len(xs)
+        types[name], ints[name] = t, xs
+    for name in (data or {}):
+        if name not in d.inports:
+            raise G.GraphError("BAD_INPUT", "inputs." + name, "no Inport named %s" % name)
+    return types, ints, n
+
+
+def _value(d, name, vs):
+    t = d.otype[name]
+    if t == G.BOOL:
+        return {"type": "boolean", "bool": vs}
+    return {"type": d.type_str(name), "s": t[0], "wl": t[1], "fl": t[2], "ints": vs}
+
+
+def _compiled_types(d, vinfo=None):
+    out = {x: d.type_str(x) for x in d.names}
+    info = getattr(d, "hdl_info", None) or {}
+    import fxhdl
+
+    def typ(s_, sp, where):
+        try:
+            b = fxhdl._port_block(info, s_, sp, where)
+        except G.GraphError:
+            return None
+        return d.type_str(b) if b in d.otype else None
+    for a in info.get("first") or {}:
+        t = typ(a, 1, "design.blocks." + a)
+        if t is not None:
+            out[a] = t
+    for a, (s_, sp) in (info.get("alias") or {}).items():
+        t = typ(s_, sp, "design.blocks." + a)
+        if t is not None:
+            out[a] = t
+
+
+    for c, prs in (info.get("cplx_parts") or {}).items():
+        ts = {typ(s_, sp, "design.blocks." + c) for s_, sp in prs if s_ is not None}
+        if len(ts) == 1 and None not in ts and c not in out:
+            out[c] = ts.pop()
+    for m, els in ((vinfo or {}).get("struct") or {}).items():
+        ts = {typ(s_, sp, "design.blocks." + m) for s_, sp in els}
+        if len(ts) == 1 and None not in ts and m not in out:
+            out[m] = ts.pop()
+
+
+    return {x: v for x, v in out.items() if not any(ch in x for ch in G.RESERVED_CHARS)}
+def _compiled_port_types(d, design, ct=None):
+    info = getattr(d, "hdl_info", None) or {}
+    import fxhdl
+    ct = ct or {}
+    out = {}
+    for ln in (design or {}).get("lines", []) if isinstance(design, dict) else []:
+        try:
+            s_, sp = ln.get("src"), int(ln.get("sport", 1))
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if sp < 2 or not isinstance(s_, str):
+            continue
+        try:
+            b = fxhdl._port_block(info, s_, sp, "design.blocks." + s_)
+        except G.GraphError:
+            b = None
+        t = d.type_str(b) if b is not None and b in d.otype else None
+        dst, dp = ln.get("dst"), ln.get("dport", 1)
+        if t is None and isinstance(dst, str) and dst in getattr(d, "src", {}):
+
+
+            try:
+                b = d.src[dst][int(dp) - 1]
+            except (IndexError, TypeError, ValueError):
+                b = None
+            t = d.type_str(b) if b is not None and b in d.otype else None
+        if t is None and isinstance(dst, str) and dst + "[1]" in getattr(d, "src", {}):
+
+
+            ts_ = set()
+            k_ = 1
+            while dst + "[%d]" % k_ in d.src:
+                try:
+                    bb_ = d.src[dst + "[%d]" % k_][int(dp) - 1]
+                except (IndexError, TypeError, ValueError):
+                    bb_ = None
+                ts_.add(d.type_str(bb_) if bb_ is not None and bb_ in d.otype else None)
+                k_ += 1
+            if len(ts_) == 1 and None not in ts_:
+                t = ts_.pop()
+        if t is None and design.get("blocks", {}).get(s_, {}).get("type") == "Demux":
+
+
+            t = ct.get(s_)
+        out.setdefault(s_, {})[str(sp)] = t
+
+
+    for s_, b_ in ((design or {}).get("blocks") or {}).items() if isinstance(design, dict) else []:
+        if not isinstance(b_, dict) or b_.get("type") != "Demux" or any(ch in s_ for ch in G.RESERVED_CHARS):
+            continue
+        txt = str(b_.get("Outputs", "2")).strip()
+        try:
+            k_ = len(txt.strip("[]").replace(",", " ").split()) if txt.startswith("[") else int(float(txt))
+        except ValueError:
+            continue
+        for sp in range(2, k_ + 1):
+            out.setdefault(s_, {}).setdefault(str(sp), ct.get(s_))
+
+
+    further = {s_: list(p_) for s_, p_ in (info.get("ports") or {}).items() if isinstance(p_, dict)}
+    for s_ in (info.get("port2") or {}):
+        further.setdefault(s_, []).append(2)
+    for s_, ports in further.items():
+        if any(ch in s_ for ch in G.RESERVED_CHARS):
+            continue
+        for k in ports:
+            try:
+                b = fxhdl._port_block(info, s_, int(k), "design.blocks." + s_)
+            except (G.GraphError, ValueError):
+                continue
+            if b in d.otype:
+                out.setdefault(s_, {}).setdefault(str(k), d.type_str(b))
+
+
+
+    import fxhdlnco
+    for n_, b_ in (((design or {}).get("blocks") or {}).items() if isinstance(design, dict) else ()):
+        if not isinstance(b_, dict) or b_.get("type") != "HDLNCO" or any(ch in n_ for ch in G.RESERVED_CHARS):
+            continue
+        try:
+            p_ = dict(fxhdlnco.DEFAULTS, **{k: str(v) for k, v in b_.items() if k != "type"})
+            sels_ = fxhdlnco.ports(p_)
+            otype_ = "fixdt(1,%s,%s)" % (p_["OutputWL"].strip(), p_["OutputFL"].strip())
+        except Exception:
+            continue
+        for k_, sel_ in enumerate(sels_):
+            if k_ == 0 or str(k_ + 1) in (out.get(n_) or {}):
+                continue
+            t_ = "boolean" if sel_ == "valid" else otype_ if sel_ in ("sin", "cos") else None
+            if t_ is not None:
+                out.setdefault(n_, {})[str(k_ + 1)] = t_
+
+
+    for c_, prs in (info.get("cplx_parts") or {}).items():
+        b_ = ((design or {}).get("blocks") or {}).get(c_) if isinstance(design, dict) else None
+        if not isinstance(b_, dict) or b_.get("type") != "ComplexToRealImag" or len(prs) < 2 or\
+                any(ch in c_ for ch in G.RESERVED_CHARS):
+            continue
+        s2 = prs[1]
+        if s2 and s2[0] is not None:
+            try:
+                bb_ = fxhdl._port_block(info, s2[0], s2[1], "design.blocks." + c_)
+            except G.GraphError:
+                bb_ = None
+            if bb_ in d.otype and out.get(c_, {}).get("2") is None:
+                out.setdefault(c_, {})["2"] = d.type_str(bb_)
+
+
+    for name, block in (design or {}).get("blocks", {}).items():
+        if block.get("type") not in ("Prelookup", "PreLookup"):
+            continue
+        for node in (name + "\x1df", "\x1d" + name + "/fraction"):
+            if node in d.otype and d.btype[node] in ("PrelookupF", "PLCore"):
+                out.setdefault(name, {})["2"] = d.type_str(node)
+                break
+    return out
+
+
+def design_cost(d):
+    import fxgopt_lib as GL
+    import hwcost as H
+    per, total = {}, 0
+    skip, hooked = GL.cost_hooks(d)
+    for o, v in sorted(hooked.items()):
+        bits = GL.hook_cost(d, v)
+        per[o] = {"output_bits": 0, "inner_bits": bits, "hwbits": bits, "explanation": v[1]}
+        total += bits
+    for b in d.names:
+        bt = d.btype[b]
+        if bt == "Outport" or b in skip:
+            continue
+        t = d.otype[b]
+        k = int(d.params[b].get("DelayLength", "1")) if bt == "Delay" else 1
+        ob = k * (1 if t == G.BOOL else t[1])
+        ib = GL.GraphProblem.inner_wl(d, b)
+        per[b] = {"output_bits": ob, "inner_bits": ib, "hwbits": ob + ib}
+        total += ob + ib
+    est = None
+    try:
+        inv = H.design_inventory(d)
+        ab = H.preadd_absorbed(d, inv, H.load_model()["dsp_rule"]) if isinstance(inv, dict) else {}
+        p = H.predict(inv, absorbed_bits=sum(ab.values())) if ab else H.predict(inv)
+        est = {"dsp48e1": p["dsp"], "lut": round(p["lut_dsp"]), "ff": p["ff_dsp"], "lut_nodsp": round(p["lut_nodsp"]),
+               "generic_gates": round(p["gates"]), "dff": p["features"]["reg_bits"],
+               "status": "predicted, not synthesised",
+               "accuracy": "Resource estimates only. Validation data are outside this package. Synthesise your design to measure resource use."}
+    except (G.GraphError, KeyError, TypeError, ValueError) as e:
+        est = {"status": "unavailable", "reason": str(e)[:200]}
+
+
+
+    users = {}
+    for b_, v_ in per.items():
+        o_ = G.user_block_of(b_, d.names)
+        u_ = users.setdefault(o_, {"output_bits": 0, "inner_bits": 0, "hwbits": 0})
+        for k_ in ("output_bits", "inner_bits", "hwbits"):
+            u_[k_] += v_[k_]
+        if "explanation" in v_:
+            u_["explanation"] = v_["explanation"]
+        if o_ != b_:
+            u_["parts"] = u_.get("parts", 0) + 1
+    return {"hwbits": total, "by_block": dict(sorted(users.items())), "hw_estimate": est,
+            "counting": "hwbits = every block's output word length (x the length of a Delay; Outports not counted) + "
+                        "the word lengths inside it: Gain parameter, Sum accumulator, Discrete FIR coefficient x taps + "
+                        "product x taps + accumulator x (1 + states when the state type is the accumulator's), lookup "
+                        "breakpoints x entries + table x entries, multirate FIR coefficient / product x taps + "
+                        "accumulator + input delay line, CIC sections + M x combs; the same counting as fxopt's "
+                        "hwbits and baseline.hwbits"}
+
+
+def _assumed(d, req):
+
+
+
+    utypes = {x: b.get("type") for x, b in ((req.get("design") or {}).get("blocks") or {}).items()
+              if isinstance(b, dict)} if isinstance(req.get("design"), dict) else {}
+    out = {x: dict(v) for x, v in d.assumed_defaults.items() if v and not any(ch in x for ch in G.RESERVED_CHARS)
+           and utypes.get(x, d.btype.get(x)) == d.btype.get(x)}
+    if isinstance(req.get("design"), dict):
+        import fxvector
+        for x, v in fxvector.structural_assumed(req["design"]).items():
+            out.setdefault(x, {}).update(v)
+    try:
+        import fxhdl
+        extra = getattr(fxhdl, "rel_assumed_defaults", None)
+    except ImportError:
+        extra = None
+    if extra is not None and isinstance(req.get("design"), dict):
+        for x, v in (extra(req["design"]) or {}).items():
+            if v:
+                out.setdefault(x, {}).update(v)
+    return {x: out[x] for x in sorted(out)}
+
+
+
+
+PL_SPELLINGS = ({"PreLookup": "Prelookup", "Interpolation_n-D": "InterpolationUsingPrelookup"},
+                {"Prelookup": "PreLookup", "InterpolationUsingPrelookup": "Interpolation_n-D"})
+
+
+def _pl_other(req):
+    d = req.get("design") if isinstance(req, dict) else None
+    if not isinstance(d, dict) or not isinstance(d.get("blocks"), dict):
+        return None
+    ts = {b.get("type") for b in d["blocks"].values() if isinstance(b, dict)}
+    for m in PL_SPELLINGS:
+        if ts & set(m) and not ts & set(m.values()):
+            blocks = {n: (dict(b, type=m[b["type"]]) if isinstance(b, dict) and b.get("type") in m else b)
+                      for n, b in d["blocks"].items()}
+            return dict(req, design=dict(d, blocks=blocks))
+    return None
+
+
+def _strip(res):
+    r = json.loads(json.dumps(res))
+    r.pop("input_sha256", None)
+    r.pop("timing_ms", None)
+    m = r.get("metrics")
+    if isinstance(m, dict):
+        for k in ("time_s", "elapsed_s", "wall_s"):
+            m.pop(k, None)
+    for q in (r.get("parameter_quantization") or {}).values():
+        if isinstance(q, dict):
+            q.pop("written", None)
+    return r
+
+
+def _table_type(b, res, n):
+    t = str(b.get("TableDataTypeStr", "Inherit: Same as output")).strip()
+    if t == "double":
+        return "double"
+    if t == "Inherit: Same as output":
+        t = str((res.get("compiled_types") or {}).get(n, "")).strip()
+        if t == "double":
+            return "double"
+    try:
+        return G.fc._named_type(t)
+    except Exception:
+        return None
+
+
+def table_reading_check(req, res):
+    d = req.get("design") if isinstance(req, dict) else None
+    hits = [(w, n, b, G.fc.table_readings(b["Table"], b["type"])) for w, n, b in G._table_blocks(d)]\
+        if isinstance(d, dict) else []
+    hits = [h for h in hits if h[3]]
+    if not hits:
+        return res
+    dec = G.fc._exact_decimal
+    for w, n, b, bad in hits:
+        tt = _table_type(b, res, n)
+        for pos, tok, a, binary in bad:
+            head = "%s: table value %d (%s) is read here as the decimal %s, while Simulink uses its nearest double %s" % (
+                b["type"], pos, tok, dec(a), dec(binary))
+            if tt is None:
+                raise G.GraphError("UNSUPPORTED", w + ".Table", head + ", and the table type is not resolved here to "
+                                   "tell whether the two store the same value; write the value as that double")
+            if tt == "double":
+                raise G.GraphError("UNSUPPORTED", w + ".Table", head + ", and the table is double, so the two are "
+                                   "different table values; write the value as that double")
+            qa, qb = G.fc._quant_param(a, *tt), G.fc._quant_param(binary, *tt)
+            if qa != qb:
+                raise G.GraphError("UNSUPPORTED", w + ".Table", head + ", which %s stores as the integer %d, not %d; "
+                                   "write the value as that double" % (G._tstr(tt), qb, qa))
+    twin = json.loads(json.dumps(req))
+    for w, n, b in G._table_blocks(twin.get("design")):
+        b["Table"] = G.fc.table_binary_text(b["Table"], b["type"])
+    try:
+        alt = _handle_readings(twin)
+    except G.GraphError as e:
+        alt = {"status": "error", "code": e.code, "where": e.where, "message": e.message}
+    if _strip(alt) != _strip(res):
+        w, n, b, bad = hits[0]
+        pos, tok, a, binary = bad[0]
+        what = "refuses it (%s)" % alt.get("code") if alt.get("status") != "ok" else\
+            "gives another answer or diagnostic"
+        raise G.GraphError("UNSUPPORTED", w + ".Table", "%s: table value %d (%s) is read here as the decimal %s, while "
+                           "Simulink uses its nearest double %s; both store the same integer, but with that double "
+                           "written out the engine %s; write the value as that double"
+                           % (b["type"], pos, tok, dec(a), dec(binary), what))
+    return res
+
+
+def handle(req):
+    G.TABLE_READINGS_CHECKED[0] = True
+    try:
+        res = _handle_readings(req)
+    finally:
+        G.TABLE_READINGS_CHECKED[0] = False
+    G.TABLE_READINGS_CHECKED[0] = True
+    try:
+        return table_reading_check(req, res)
+    finally:
+        G.TABLE_READINGS_CHECKED[0] = False
+
+
+def _handle_readings(req):
+    try:
+        return _handle(req)
+    except G.GraphError as e:
+
+
+        alt = _pl_other(req) if e.code == "UNSUPPORTED" or (e.code == "BAD_PARAM" and "unknown parameter" in
+                                                             e.message) else None
+        if alt is None:
+            raise
+        try:
+            res = _handle(alt)
+        except G.GraphError:
+            raise e
+        pl_ = {n for n, b in alt["design"]["blocks"].items() if isinstance(b, dict) and b.get("type") in (
+            "PreLookup", "Interpolation_n-D", "Prelookup", "InterpolationUsingPrelookup")}
+        if any(n.split("\x1d")[0] in pl_ for n in (res.get("ignored_parameters") or {})):
+
+
+            raise e
+        return res
+
+
+def _handle(req):
+    if not isinstance(req, dict):
+        raise G.GraphError("BAD_JSON", "stdin", "request must be a JSON object")
+    if req.get("catalogue") is True:
+        G.check_request_fields(req, ("catalogue",))
+        return {"status": "ok", "blocks": G.catalogue(),
+                "note": "parameter names as accepted in design JSON; defaults = the value of a parameter left out; "
+                        "required = no default; must_write = left out, the library default is refused"}
+    G.check_request_fields(req, ("design", "inputs", "hw", "nsteps", "engine", "outputs", "stop_time", "diagnostics", "cost", "detail"))
+    t0 = time.monotonic()
+    design = req.get("design")
+    if os.environ.get("FXSIM_TRUSTED_CALLER") != "fxopt-verify":
+
+
+        G.check_user_design(design)
+    import fxhdl as _fxh_dl
+
+    design = _fxh_dl.dlut_entry(req, design)
+    if isinstance(design, dict) and isinstance(design.get("lines"), list):
+
+
+
+        seen_ = {}
+        for i_, ln in enumerate(design["lines"]):
+            if isinstance(ln, dict) and isinstance(ln.get("dst"), str):
+                try:
+                    key_ = (ln["dst"], int(ln.get("dport", 1)))
+                except (TypeError, ValueError):
+                    continue
+                if key_ in seen_:
+                    raise G.GraphError("BAD_CONNECTION", "design.lines[%d]" % i_, "%s input %d is driven twice "
+                                       "(lines %d and %d; Simulink cannot connect a second line to an input port)"
+                                       % (key_[0], key_[1], seen_[key_], i_))
+                seen_[key_] = i_
+    if isinstance(design, dict) and isinstance(design.get("blocks"), dict):
+        design = G.bind_root_input_types(design, req.get("inputs"))
+        req = dict(req, design=design)
+
+
+        for constraint in design.get("port_types") or []:
+            if not isinstance(constraint, dict) or not isinstance(constraint.get("block"), str):
+                continue
+            port = constraint["block"]
+            block = design["blocks"].get(port)
+            if not isinstance(block, dict) or block.get("type") != "Inport":
+                continue
+            inputs = req.get("inputs")
+            if not isinstance(inputs, dict):
+                continue
+            records = [inputs[port]] if port in inputs else [
+                row for key, row in inputs.items() if key.startswith(port + "[") and
+                key.endswith("]") and key[len(port)+1:-1].isdecimal()]
+            for record in records:
+                if not isinstance(record, dict):
+                    continue
+                dtype = record.get("type", record)
+                actual = tuple(dtype.get(k) for k in ("s", "wl", "fl")) if isinstance(dtype, dict) else dtype
+                declared = constraint.get("type")
+                want = G._parse_fixdt(declared) if isinstance(declared, str) else None
+                if want is None and declared != "boolean":
+                    continue
+                if actual != (want or "boolean"):
+                    raise G.GraphError("TYPE_MISMATCH", str(constraint.get("where", port)),
+                                       "Input %s must match the declared port type %s." % (port, declared))
+
+
+        import fxfloatsim
+        if fxfloatsim.looks_float(req, design):
+            try:
+                fr = fxfloatsim.handle(req, design, G.fc._asic(req.get("hw")))
+            except fxfloatsim.FloatError as e:
+                raise G.GraphError(e.code, e.where or "design", e.message)
+            if fr is not None:
+                return fr
+    design = _fxh_dl.expand_dlut_column(design)
+    import fxvector
+    if isinstance(design, dict) and isinstance(design.get("blocks"), dict) and\
+            os.environ.get("FXSIM_TRUSTED_CALLER") != "fxopt-verify":
+        fxvector.check_ports(design)
+        _bl = design["blocks"]
+        for n_, b_ in _bl.items():
+            if isinstance(b_, dict) and b_.get("type") == "BusAssignment" and "SampleTime" in b_:
+
+                raise G.GraphError("BAD_PARAM", "design.blocks.%s.SampleTime" % n_, "Bus Assignment has no parameter "
+                                   "SampleTime (Simulink rejects it); it inherits its rate")
+        if any(isinstance(b_, dict) and b_.get("type") == "BusAssignment" for b_ in _bl.values()) and any(
+                isinstance(b_, dict) and (b_.get("type") in G.MR_BLOCKS or str(b_.get("SampleTime", "-1")).strip()
+                                          not in ("-1", "1", "", "[1 0]", "[1,0]")) for b_ in _bl.values()):
+
+
+            raise G.GraphError("UNSUPPORTED", "design.blocks." + sorted(n_ for n_, b_ in _bl.items() if isinstance(
+                b_, dict) and b_.get("type") == "BusAssignment")[0], "a Bus Assignment in a design with more than one "
+                               "rate: an assigned signal at another period stops Simulink (BusComp_SampleTimeError); "
+                               "Bus Assignment is supported single-rate only")
+        import fxhdl as _fxh
+        _fxh.complex_consumer_check(design)
+    inferred = {}
+    if isinstance(design, dict) and isinstance(design.get("blocks"), dict) and isinstance(req.get("inputs"), dict):
+
+
+        keys = set(req["inputs"])
+        blocks = None
+        for n_, b in design["blocks"].items():
+            if not isinstance(b, dict) or b.get("type") != "Inport" or "PortDimensions" in b or n_ in keys:
+                continue
+            w = 0
+            while "%s[%d]" % (n_, w + 1) in keys:
+                w += 1
+            if w >= 2:
+                blocks = blocks or dict(design["blocks"])
+                blocks[n_] = dict(b, PortDimensions=str(w))
+                inferred[n_] = w
+        if blocks is not None:
+            design = dict(design, blocks=blocks)
+    _vinfo = None
+    if isinstance(design, dict) and isinstance(design.get("blocks"), dict) and fxvector.has_vectors(design):
+        import fxhdl as _fxhdl
+        _fxhdl.complex_mix_check(design)
+        design, _vinfo = fxvector.scalarise(design)
+    d = G.Design(design, req.get("hw"))
+    types, ints, n = _inputs(req, d)
+    nsteps = req.get("nsteps", n)
+    if nsteps is None and "stop_time" in req:
+
+
+
+        nsteps = 1
+    if nsteps is None:
+        raise G.GraphError("MISSING_FIELD", "nsteps", "nsteps is required when the design has no Inport (stop_time for "
+                           "a multirate design)")
+    if not isinstance(nsteps, int) or isinstance(nsteps, bool) or not (1 <= nsteps <= G.MAX_STEPS):
+        raise G.GraphError("LIMIT_EXCEEDED", "nsteps", "1..%d steps" % G.MAX_STEPS)
+    if n is not None and nsteps > n:
+        raise G.GraphError("BAD_INPUT", "nsteps", "nsteps exceeds the input length %d" % n)
+
+    if nsteps * len(d.slots) > MAX_WORK:
+        raise G.GraphError("LIMIT_EXCEEDED", "nsteps", "steps x expanded slots (%d) exceeds %d (FXGRAPH_MAX_WORK)"
+                           % (len(d.slots), MAX_WORK))
+    d.allow_runtime_diag = True
+    d.compile(types)
+    want = req.get("outputs", "outports")
+
+
+    user_outs = [x for x in d.outports if not x.startswith("\x1d")]
+    if want == "outports":
+        rec = user_outs
+    elif want == "all":
+
+
+        rec = [x for x in d.names if d.btype[x] != "Outport" and not any(ch in x for ch in G.RESERVED_CHARS)] +\
+            user_outs
+    elif isinstance(want, list) and all(isinstance(x, str) for x in want):
+        for x in want:
+            if x not in d.btype:
+                raise G.GraphError("BAD_PARAM", "outputs", "unknown block %r" % x)
+        rec = want
+    else:
+        raise G.GraphError("BAD_PARAM", "outputs", "outports, all, or a list of block names")
+    diag_on = req.get("diagnostics", False)
+    if not isinstance(diag_on, bool):
+        raise G.GraphError("BAD_PARAM", "diagnostics", "true or false")
+    cost_on = req.get("cost", False)
+    if not isinstance(cost_on, bool):
+        raise G.GraphError("BAD_PARAM", "cost", "true or false")
+    if d.multirate:
+        if cost_on:
+            raise G.GraphError("UNSUPPORTED", "cost", "the cost report is for single-rate designs only (fxopt's "
+                               "baseline.hwbits costs a multirate design as given)")
+        return _handle_multirate(req, d, ints, n, rec, t0, _vinfo, design, types)
+    if "stop_time" in req:
+        raise G.GraphError("BAD_PARAM", "stop_time", "only for multirate designs (use nsteps)")
+    eng = req.get("engine", "auto")
+    if eng not in ("auto", "c", "python"):
+        raise G.GraphError("BAD_PARAM", "engine", "auto, c or python")
+
+
+
+    use_c = eng != "python" and d.vm_ok and os.path.exists(G.CORE)
+    nco_plan = None
+    if eng == "c" and not use_c and os.path.exists(G.CORE) and any(
+            b.get("type") == "HDLNCO" for b in design["blocks"].values()):
+        import fxnco_c
+        nco_plan = fxnco_c.plan(req, types, ints, rec, nsteps)
+        use_c = nco_plan is not None
+    if eng == "c" and not use_c:
+
+
+        if not os.path.exists(G.CORE):
+            raise G.GraphError("UNSUPPORTED_WIDTH", "engine", "the C core is not built: run sh engine/build.sh once")
+        vw = getattr(d, "vm_why", None)
+        if vw and not any(ch in vw[0] for ch in G.RESERVED_CHARS):
+            raise G.GraphError("UNSUPPORTED_WIDTH", "design.blocks." + vw[0], "engine c: block %s: %s; use engine "
+                               "auto or python" % (vw[0], G.Design.VM_WHY.get(vw[1], vw[1])))
+        if vw:
+
+            own = vw[0].split("\x1d")[0].split("\x1e")[0].split("\x1f")[0].split("[")[0] or\
+                vw[0].lstrip("".join(G.RESERVED_CHARS)).split("/")[0].split("\x1d")[0].split("[")[0]
+            raise G.GraphError("UNSUPPORTED_WIDTH", "design.blocks." + own, "engine c: block %s (its internal "
+                               "part): %s; use engine auto or python" % (own, G.Design.VM_WHY.get(vw[1], vw[1])))
+        raise G.GraphError("UNSUPPORTED_WIDTH", "engine", "engine c: this design runs on the Python path only; "
+                           "use engine auto or python")
+    t1 = time.monotonic()
+    diag = None
+    watch = _mps_ctrl_watch(d)
+    rec_user, rec = rec, list(rec) + [x for x in dict.fromkeys(watch.values()) if x not in rec]
+    if nco_plan is not None:
+        logs = fxnco_c.run(nco_plan, TIMEOUT_S)
+    elif use_c and diag_on:
+        logs, diag = d.run_diagnostics_c(ints, nsteps, rec, TIMEOUT_S)
+
+        diag = _fold_internal_blocks(d, diag, (req.get("design") or {}).get("blocks") or {})
+    elif use_c:
+        logs, _ = G.run_fast(d, ints, nsteps, rec, TIMEOUT_S)
+    elif diag_on:
+        logs, diag = d.run_diagnostics(ints, nsteps, rec)
+        diag = _fold_internal_blocks(d, diag, (req.get("design") or {}).get("blocks") or {})
+    else:
+        logs = d.run(ints, nsteps, rec)
+    t2 = time.monotonic()
+    ctrl_logs = {x: logs[x] for x in watch.values()}
+    rec = rec_user
+    out = {"status": "ok",
+           "compiled_types": _compiled_types(d, _vinfo),
+           "compiled_port_types": _compiled_port_types(d, req.get("design"), _compiled_types(d, _vinfo)),
+
+           "ignored_parameters": {x: v for x, v in sorted(d.ignored_params.items()) if v},
+
+           "assumed_defaults": _assumed(d, req),
+
+           "parameter_quantization": _pq(d, req),
+
+           "simulink_warnings": _user_warnings(_sim_warnings(d, ctrl_logs), req),
+           "accumulator_types": {x: "fixdt(%d,%d,%d)" % t for x, t in sorted(getattr(d, "acc_types", {}).items())
+                                 if ((req.get("design") or {}).get("blocks", {}).get(x) or {}).get("type", "Sum") == "Sum"},
+
+
+           "internal_types": {x: {k_: v_ for k_, v_ in zip(("coefficient", "product", "accumulator", "state"),
+                                                         ("fixdt(%d,%d,%d)" % tuple(t) for t in ts))
+                                  if len(d.param_record(x).coefs) > 1 or k_ in ("coefficient", "product")}
+                              for x, ts in sorted(getattr(d, "fir_types", {}).items())
+                              if not any(ch in x for ch in G.RESERVED_CHARS)},
+           "schedule": d.order,
+           "outputs": {x: _value(d, x, logs[x]) for x in rec},
+           "metrics": {"nsteps": nsteps, "nblocks": len(d.names), "engine": "c" if use_c and not getattr(d, "c_fallback", False) else "python"},
+
+
+           "hw": dict(req.get("hw") or {}) or {"ProdHWDeviceType": "Intel->x86-64 (Windows64)"},
+           "hw_default": not req.get("hw"),
+           "timing_ms": {"compile": round((t1 - t0) * 1e3, 3), "run": round((t2 - t1) * 1e3, 3)}}
+    if getattr(d, "assert_events", None) is not None and (getattr(d, "hdl_info", None) or {}).get("assertions"):
+
+
+        out["assertion_failures"] = {x: v for x, v in sorted(d.assert_events.items())}
+    if inferred:
+        out["inferred_port_dimensions"] = inferred
+    if cost_on:
+        out["cost"] = design_cost(d)
+    if diag is not None:
+
+
+        rank = d.tie_rank() if hasattr(d, "tie_rank") else {x: i for i, x in enumerate(getattr(d, "order", None) or ())}
+
+        def rk(x):
+            return rank.get(x, rank.get(str(x).split("[")[0], len(rank)))
+        wr = sorted((x for x in diag if diag[x]["wraps"]), key=lambda x: (diag[x]["first_wrap_step"], rk(x), x))
+        sa = sorted((x for x in diag if diag[x]["saturations"]), key=lambda x: (diag[x]["first_saturation_step"], rk(x),
+                                                                                 x))
+        out["diagnostics"] = {
+            "summary": {"blocks_wrapped": wr, "blocks_saturated": sa,
+                        "total_wraps": sum(diag[x]["wraps"] for x in diag),
+                        "total_saturations": sum(diag[x]["saturations"] for x in diag),
+                        "blocks_divided_by_zero": sorted(x for x in diag if diag[x]["divisions_by_zero"]),
+                        "first_event": min(([diag[x]["first_wrap_step"], x, "wrap"] for x in wr) if not sa else
+                                           [[diag[x]["first_wrap_step"], x, "wrap"] for x in wr] +
+                                           [[diag[x]["first_saturation_step"], x, "saturation"] for x in sa],
+                                           key=lambda e: (e[0], rk(e[1]), e[1]), default=None)},
+            "definition": "an event = a value leaving the type of one of the block's quantisation points (its output, "
+                          "accumulator, product or cast) at that step, then wrapped or saturated as the block "
+                          "specifies (a Discrete-Time Integrator's state update at the step it was made); a block can count "
+                          "several per step; a counter's designed wrap-around is not an event; "
+                          "a division by zero (saturated by the dividend's sign) is counted apart; min / max = the block's output "
+                          "over the run",
+            "blocks": diag}
+    return out
+
+
+def _mr_c(spec, hw, types, ints, st, rec, per, d):
+    import fxlower as LW
+    from fractions import Fraction
+    if spec is None or types is None or not os.path.exists(G.CORE) or os.environ.get("FXGRAPH_MR_PYTHON"):
+        return None
+    import fxmultirate as MR
+    MR.precheck(d, ints, st)
+    try:
+        low, info = LW.lower(spec, hw, types)
+        dl = G.Design(low, hw)
+        dl.compile({k: types[k] for k in dl.inports if k in types})
+    except Exception:
+        return None
+    if not dl.vm_ok or any(k not in ints for k in dl.inports):
+        return None
+    base, car = info["base"], info["carrier"]
+    if any(x not in car or per.get(x) is None or car[x] not in dl.names for x in rec):
+        return None
+    nsteps = int(Fraction(st) / base) + 1
+    if nsteps * max(1, len(dl.slots)) > MAX_WORK:
+        return None
+    ins = LW.expand_inputs(info, {k: ints[k] for k in dl.inports}, nsteps)
+    try:
+        logs_c, _ns = G.run_fast(dl, ins, nsteps, sorted({car[x] for x in rec}))
+    except G.GraphError:
+        return None
+    out = {}
+    offs = getattr(d, "mr_offsets", {}) or {}
+    for x in rec:
+        P, o = Fraction(per[x]), Fraction(offs.get(x, 0) or 0)
+        ts, t = [], o
+        while t <= st:
+            ts.append(t)
+            t += P
+        seq = logs_c.get(car[x])
+        if seq is None or any(int(t_ / base) >= len(seq) or (t_ / base).denominator != 1 for t_ in ts):
+            return None
+        out[x] = (ts, [seq[int(t_ / base)] for t_ in ts])
+    return out
+
+
+def _handle_multirate(req, d, ints, n, rec, t0, vinfo=None, spec=None, types=None):
+    import fxmultirate as MR
+    from fractions import Fraction
+    eng = req.get("engine", "auto")
+    if eng not in ("auto", "c", "python"):
+        raise G.GraphError("BAD_PARAM", "engine", "auto, c or python")
+    if "nsteps" in req:
+        raise G.GraphError("BAD_PARAM", "nsteps", "multirate designs take stop_time (seconds), not nsteps")
+    per = MR.rates(d)
+    import fxhdl
+    fxhdl.check_control_rates(req.get("design") or {}, per, d.mr_offsets)
+    for blocks_, where_ in getattr(d, "same_types", []):
+
+
+
+        ts_ = sorted({d.type_str(x) for x in blocks_ if x in getattr(d, "otype", {})})
+        if len(ts_) > 1:
+
+            raise G.GraphError("UNSUPPORTED", where_, "a Mux of signals with different data types (%s): Simulink "
+                               "rejected every supported case (InputPortDataTypeMismatch); convert the "
+                               "inputs to one type first" % ", ".join(ts_))
+        rs_ = {per.get(x) for x in blocks_ if per.get(x) is not None}
+        if len(rs_) > 1:
+            raise G.GraphError("UNSUPPORTED", where_, "Mux of signals at different sample times (%s) is not supported "
+                               "(Simulink runs the vector at the fastest rate); bring the inputs to one rate first "
+                               "with Rate Transition blocks" % ", ".join(sorted(str(r) for r in rs_)))
+    st = req.get("stop_time")
+    if st is None:
+        if not d.inports:
+            raise G.GraphError("MISSING_FIELD", "stop_time", "stop_time is required")
+        st = min((len(ints[x]) - 1) * per[x] for x in d.inports)
+    else:
+        try:
+            st = Fraction(str(st))
+        except (ValueError, ZeroDivisionError):
+            raise G.GraphError("BAD_PARAM", "stop_time", "number or rational string required")
+        if st < 0:
+            raise G.GraphError("BAD_PARAM", "stop_time", "must be >= 0")
+    t1 = time.monotonic()
+    diag = None
+    engine_used = "python-multirate"
+    if req.get("diagnostics"):
+
+
+        if eng == "c":
+            raise G.GraphError("UNSUPPORTED", "engine", "multirate diagnostics are computed on the Python path only; "
+                               "use engine auto or python")
+        logs, diag = MR.run_diagnostics(d, ints, st, rec)
+        diag = _fold_internal_blocks(d, diag, (req.get("design") or {}).get("blocks") or {})
+    else:
+
+
+        auto_ = str((req.get("hw") or {}).get("SolverMode", "SingleTasking")).strip() == "Auto"
+        logs = _mr_c(spec, req.get("hw"), types, ints, st, rec, per, d) if eng != "python" and not auto_ else None
+        if logs is not None:
+            engine_used = "c-lowered"
+        elif eng == "c":
+            raise G.GraphError("UNSUPPORTED", "engine", "this multirate design is not lowered to the C core (its "
+                               "lowering or the core does not take it); it runs on the Python path: use engine auto")
+        else:
+            logs = MR.run(d, ints, st, rec)
+    t2 = time.monotonic()
+    outs = {}
+    for x in rec:
+        ts, vs = logs[x]
+        o = _value(d, x, vs)
+        o["t"] = [str(t) for t in ts]
+        o["period"] = str(per[x]) if per[x] is not None else "constant"
+        if getattr(d, "mr_offsets", {}).get(x):
+
+            o["offset"] = str(d.mr_offsets[x])
+        outs[x] = o
+
+
+    return {"status": "ok", "compiled_types": _compiled_types(d, vinfo),
+            "compiled_port_types": _compiled_port_types(d, req.get("design"), _compiled_types(d, vinfo)),
+            "ignored_parameters": {x: v for x, v in sorted(d.ignored_params.items()) if v},
+
+           "assumed_defaults": _assumed(d, req),
+            "parameter_quantization": _pq(d, req),
+            "simulink_warnings": _user_warnings(_sim_warnings(d), req),
+            "sample_times": {x: _ts_text(d, x, v) for x, v in sorted(per.items())},
+            "schedule": d.order, "outputs": outs,
+            "metrics": {"stop_time": str(st), "nblocks": len(d.names), "engine": engine_used},
+            "timing_ms": {"compile": round((t1 - t0) * 1e3, 3), "run": round((t2 - t1) * 1e3, 3)},
+            **({"diagnostics": _mr_diag(diag, sorted(d.tie_rank(), key=d.tie_rank().get) if hasattr(d, "tie_rank")
+                                       else getattr(d, "order", None))} if diag is not None else {})}
+
+
+def _fold_internal_blocks(d, diag, user_blocks):
+    from fractions import Fraction
+    designed = ("HDLCounter", "HDLNCO", "BitReduce")
+    users = sorted((u for u in user_blocks if u[:1] not in G.RESERVED_CHARS), key=len, reverse=True)
+
+    subsystems = sorted({u.rsplit("/", 1)[0] for u in users if "/" in u}, key=len, reverse=True)
+
+    def internal(x):
+        return any(c in x for c in G.RESERVED_CHARS)
+
+    btype = getattr(d, "btype", None) or {}
+
+    def counter_helper(x):
+
+
+        if not x.startswith("\x1d") or "/" not in x[1:]:
+            return False
+        c = x[1:].rsplit("/", 1)[0]
+        return btype.get(c) == "UnitDelay" and ("\x1d" + c + "/next") in btype
+
+    def owner(x):
+        bare = x.lstrip("".join(G.RESERVED_CHARS))
+        cut = min([bare.index(c) for c in G.RESERVED_CHARS if c in bare] + [len(bare)])
+        for u in users:
+            if bare == u or bare.startswith(u + "/") or bare.startswith(u + "[") or bare[:cut] == u:
+                return u
+        for p_ in subsystems:
+            if bare.startswith(p_ + "/"):
+                return p_
+        return None
+    out = {x: dict(v) for x, v in diag.items() if not internal(x)}
+    for x, v in diag.items():
+        if not internal(x):
+            continue
+        u = owner(x)
+        if u is None:
+            if v.get("wraps") or v.get("saturations") or v.get("divisions_by_zero"):
+                out[x.replace("\x1d", "/").replace("\x1e", "/").replace("\x1f", "/").lstrip("/")] = dict(v)
+            continue
+        if (user_blocks.get(u) or {}).get("type") in designed or counter_helper(x):
+            continue
+        e = out.setdefault(u, {"wraps": 0, "saturations": 0, "divisions_by_zero": 0})
+        for k in ("wraps", "saturations", "divisions_by_zero"):
+            e[k] = e.get(k, 0) + v.get(k, 0)
+        for k in [k for k in v if k.startswith("first_")]:
+            if v[k] is not None and (e.get(k) is None or Fraction(str(v[k])) < Fraction(str(e[k]))):
+                e[k] = v[k]
+            e.setdefault(k, v[k])
+    return out
+
+
+def _mr_diag(diag, order=None):
+    from fractions import Fraction
+
+    def tk(x, kind):
+        return Fraction(diag[x]["first_%s_time" % kind])
+    rank = {x: i for i, x in enumerate(order or ())}
+
+    def rk(x):
+        return rank.get(x, rank.get(str(x).split("[")[0], len(rank)))
+    wr = sorted((x for x in diag if diag[x]["wraps"]), key=lambda x: (tk(x, "wrap"), rk(x), x))
+    sa = sorted((x for x in diag if diag[x]["saturations"]), key=lambda x: (tk(x, "saturation"), rk(x), x))
+    ev = [[diag[x]["first_wrap_time"], x, "wrap"] for x in wr] +\
+        [[diag[x]["first_saturation_time"], x, "saturation"] for x in sa]
+    return {"summary": {"blocks_wrapped": wr, "blocks_saturated": sa,
+                        "total_wraps": sum(diag[x]["wraps"] for x in diag),
+                        "total_saturations": sum(diag[x]["saturations"] for x in diag),
+                        "blocks_divided_by_zero": sorted(x for x in diag if diag[x]["divisions_by_zero"]),
+                        "first_event": min(ev, key=lambda e: (Fraction(e[0]), rk(e[1]), e[1])) if ev else None},
+            "definition": "as for single-rate designs (an event = a value leaving the type of one of the block's "
+                          "quantisation points, then wrapped or saturated as the block specifies), with first times in "
+                          "seconds; a CIC filter's integrator and section wraps are its design, not events; min / max = "
+                          "the block's output over the run",
+            "blocks": {x: v for x, v in sorted(diag.items()) if not any(ch in x for ch in G.RESERVED_CHARS)}}
+
+
+def _pq(d, req=None):
+    import re
+    ub = ((req or {}).get("design") or {}).get("blocks") if isinstance(req, dict) else None
+    ub = ub if isinstance(ub, dict) else {}
+    out = {}
+    for k, v in sorted((getattr(d, "param_notes", None) or {}).items()):
+        m_ = re.match(r"design\.blocks\.(.+)\.(\w+)$", k)
+        if m_ and m_.group(1) not in ub and _owner(m_.group(1)) in ub and\
+                (any(ch in m_.group(1) for ch in G.RESERVED_CHARS) or re.match(r"[^\x1d\x1e\x1f]+\[\d+\]$",
+                                                                               m_.group(1))) and\
+                not re.match(r"[^\x1d\x1e\x1f]+\x1dd\d+$", m_.group(1)):
+
+
+
+
+            for loc in _user_locs(ub, _owner(m_.group(1)), m_.group(2), v):
+                out.setdefault(loc, dict(v))
+            continue
+        m2_ = re.match(r"design\.blocks\.([^\x1d\x1e\x1f.\[]+)\[\d+\]\.(\w+)(\[[\d,]+\])$", k)
+        if m2_ and m2_.group(1) in ub and "%s[" % m2_.group(1) not in "".join(ub):
+
+
+            out.setdefault("design.blocks.%s.%s%s" % m2_.groups(), dict(v))
+            continue
+        if m_ and m_.group(1) in ub and isinstance(ub.get(m_.group(1)), dict) and\
+                str(ub[m_.group(1)].get(m_.group(2), "")).strip().startswith("[") and\
+                not any(ch in k for ch in G.RESERVED_CHARS):
+
+
+
+            locs = _user_locs(ub, m_.group(1), m_.group(2), v)
+            if locs and locs != [k]:
+                for loc in locs:
+                    out.setdefault(loc, dict(v))
+                continue
+        if not any(ch in k for ch in G.RESERVED_CHARS):
+            out[k] = v
+            continue
+        m = re.match(r"design\.blocks\.([^\x1d\x1e\x1f]+)\x1dd\d+\.InitialCondition$", k)
+        b = ub.get(m.group(1)) if m else None
+        if not isinstance(b, dict) or b.get("type") not in ("TappedDelay", "TappedDelayEnabledSynchronous"):
+            continue
+        vv = str(b.get("vinit", "0.0")).strip()
+        if not vv.startswith("["):
+            out.setdefault("design.blocks.%s.vinit" % m.group(1), dict(v, written=vv))
+            continue
+        try:
+            import fxvector
+            vals = fxvector._ints_or_vals(vv, "design.blocks.%s.vinit" % m.group(1))
+        except Exception:
+            continue
+        for j, x in enumerate(vals, start=1):
+            if repr(float(x)) == v.get("written") or G._fmt_num(x) == v.get("written"):
+                out.setdefault("design.blocks.%s.vinit[%d]" % (m.group(1), j), dict(v, written=G._fmt_num(x)))
+    return dict(sorted(out.items()))
+
+
+def _user_locs(ub, owner, key, note):
+    import re
+    b = ub.get(owner)
+    if isinstance(b, dict) and key == "InitialCondition" and b.get("type") in ("DiscreteFilter", "DiscreteTransferFcn"):
+
+
+        key = "InitialStates"
+    if not isinstance(b, dict) or key not in b:
+        return []
+    where = "design.blocks.%s.%s" % (owner, key)
+    text = str(b[key]).strip()
+    if not text.startswith("["):
+        return [where]
+    try:
+        import fxvector
+        rows = fxvector._expand(fxvector._checked(text, where), where)
+        vals = [[float(e) for e in r] for r in rows]
+        w = float(note.get("written"))
+    except Exception:
+        return []
+    n = sum(len(r) for r in vals)
+    if n == 1:
+        return [where]
+    mat = len(vals) > 1 and len(vals[0]) > 1
+    out, j = [], 0
+    for i, r in enumerate(vals):
+        for c, x in enumerate(r):
+            j += 1
+            if x == w:
+                out.append("%s[%d,%d]" % (where, i + 1, c + 1) if mat else "%s[%d]" % (where, j))
+    return out
+
+
+def _owner(x):
+    return x.split("\x1d")[0].split("\x1e")[0].split("\x1f")[0].split("[")[0] or\
+        x.lstrip("".join(G.RESERVED_CHARS)).split("/")[0].split("\x1d")[0].split("[")[0]
+
+
+def _mps_ctrl_watch(d):
+    w = {n: d.src[n][0] for n in d.names if d.btype[n] == "MultiportSwitch" and d.src[n] and
+         d.src[n][0] is not None and (d.params.get(n) or {}).get("DiagnosticForDefault", "None") == "Warning"}
+    for n in d.names:
+        p = d.params.get(n) or {}
+        if d.btype[n] == "ShiftArithmetic" and str(p.get("BitShiftNumberSource", "Dialog")) == "Input port" and\
+                str(p.get("CheckOORBitShift", "off")) == "on" and\
+                str(p.get("DiagnosticForOORShift", "Warning")) == "Warning" and len(d.src[n]) > 1 and\
+                d.src[n][1] is not None:
+            w[n] = d.src[n][1]
+    return w
+
+
+def _mps_ports(p):
+    if p.get("DataPortOrder") == "Specify indices":
+        return set(G.fc.mps_indices(p)) if hasattr(G, "fc") else set()
+    base = 0 if str(p.get("DataPortOrder", "")).startswith("Zero") else 1
+    return set(range(base, base + int(p.get("Inputs", "2"))))
+
+
+
+
+SW_THRESHOLDS = (-1.0, -0.5, 0.0, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0)
+MPS_CTRLS = {(0, 1, 0): 6, (0, 2, 0): 6, (0, 4, 0): 4, (0, 8, 0): 4, (1, 8, 0): 4, (1, 16, 0): 4}
+MPS_BOOL_PORTS = 4
+
+
+def _user_warnings(w, req):
+    ub = ((req or {}).get("design") or {}).get("blocks") if isinstance(req, dict) else None
+    ub = ub if isinstance(ub, dict) else {}
+
+    def own_switch(b):
+        t = (ub.get(b) or {}).get("type") if b in ub else "MultiportSwitch"
+        return t == "MultiportSwitch"
+    unchecked = [u for u in w.get("unchecked", []) if own_switch(u.get("block")) or
+                 not str(u.get("why", "")).startswith(("Multiport Switch", "DiagnosticForDefault"))]
+    for b, blk in sorted(ub.items()):
+
+
+        if isinstance(blk, dict) and blk.get("type") == "DirectLookupND" and\
+                str(blk.get("DiagnosticForOutOfRangeInput", "Warning")) == "Warning" and\
+                not any(u.get("block") == b for u in unchecked):
+            unchecked.append({"block": b, "why": "Direct Lookup Table with DiagnosticForOutOfRangeInput Warning: "
+                                                 "whether Simulink warns for an out-of-range index is not evaluated"})
+    return {"expected": [e for e in w.get("expected", []) if own_switch(e.get("block")) or
+                         not str(e.get("id", "")).startswith("Simulink:blocks:MPSwitch")],
+            "unchecked": sorted(unchecked, key=lambda u: str(u.get("block")))}
+
+
+def _sim_warnings(d, ctrl_logs=None):
+    from fractions import Fraction
+    exp, unch = [], {}
+    seen = set()
+
+    def add(block, wid, when, **kw):
+        if (block, wid) not in seen:
+            seen.add((block, wid))
+            exp.append(dict(block=block, id=wid, when=when, **kw))
+
+    def note(block, why):
+        unch.setdefault(block, []).append(why)
+    for n in d.names:
+        bt, p = d.btype[n], d.params.get(n) or {}
+        src = d.src.get(n) or []
+        if bt == "ShiftArithmetic" and str(p.get("BitShiftNumberSource", "Dialog")) == "Input port" and\
+                str(p.get("CheckOORBitShift", "off")) == "on" and\
+                str(p.get("DiagnosticForOORShift", "Warning")) == "Warning":
+
+
+
+            own = _owner(n)
+            if ctrl_logs is None or len(src) < 2 or src[1] not in ctrl_logs:
+                note(own, "DiagnosticForOORShift Warning: Simulink warns once at run time (ShiftOutOfRange) if the "
+                          "shift leaves the range; not evaluated on this path (multirate)")
+                continue
+            lo_ = -31 if str(p.get("BitShiftDirection", "Bidirectional")) == "Bidirectional" else 0
+            for step, v in enumerate(ctrl_logs[src[1]]):
+                if not lo_ <= int(v) <= 31:
+                    add(own, "Simulink:blocks:ShiftOutOfRange", "run", first_step=step, shift_value=str(int(v)))
+                    break
+            continue
+        if bt not in ("Switch", "MultiportSwitch"):
+            continue
+        own, vec = _owner(n), any(ch in n for ch in G.RESERVED_CHARS) or "[" in n
+        if bt == "Switch" and len(src) > 1 and src[1] is not None and d.otype.get(src[1]) == G.BOOL:
+            crit = p.get("Criteria", "u2 >= Threshold")
+            if crit == "u2 ~= 0":
+                continue
+            try:
+                th = float(str(p.get("Threshold", "0")).strip())
+            except ValueError:
+                th = None
+            if vec or th not in SW_THRESHOLDS:
+                note(own, "Switch with a boolean control, %s and threshold %s%s: Simulink ignores the threshold and "
+                          "may warn SwitchIgnoringThreshold; supported for scalar Switches with thresholds %s only -- "
+                          "not supported yet" % (crit, p.get("Threshold"), " on a vector" if vec else "",
+                                                               ", ".join("%g" % x for x in SW_THRESHOLDS)))
+                continue
+
+
+
+            if (not 0 <= th < 1) if crit == "u2 > Threshold" else (not 0 < th <= 1):
+                add(own, "Simulink:blocks:SwitchIgnoringThreshold", "compile")
+        elif bt == "MultiportSwitch" and src and src[0] is not None:
+            ct = d.otype.get(src[0])
+            k = int(p.get("Inputs", "2")) if str(p.get("Inputs", "2")).strip().isdigit() else None
+            contiguous = p.get("DataPortOrder") in ("Zero-based contiguous", "One-based contiguous")
+            maxk = MPS_BOOL_PORTS if ct == G.BOOL else MPS_CTRLS.get(tuple(ct) if ct else None)
+            if p.get("DataPortOrder") == "Specify indices" and not vec and ct in ((0, 8, 0), (0, 16, 0), (1, 8, 0)):
+
+
+
+                ix = G.fc.mps_indices(p)
+                lo, hi = (0, (1 << ct[1]) - 1) if not ct[0] else (-(1 << (ct[1] - 1)), (1 << (ct[1] - 1)) - 1)
+                if not all(lo <= x <= hi for x in ix):
+                    note(own, "Multiport Switch 'Specify indices' with an index its control %s cannot represent: "
+                              "not supported yet" % d.type_str(src[0]))
+                    continue
+                if p.get("DiagnosticForDefault", "None") == "Warning":
+                    if ctrl_logs is None or src[0] not in ctrl_logs:
+                        note(own, "DiagnosticForDefault Warning: Simulink warns once at run time "
+                                  "(MPSwitchInvalidControlPortValue) if the control matches no index; not evaluated "
+                                  "on this path (multirate)")
+                        continue
+                    for step, v in enumerate(ctrl_logs[src[0]]):
+                        if int(v) not in ix:
+                            add(own, "Simulink:blocks:MPSwitchInvalidControlPortValue", "run", first_step=step,
+                                control_value=str(int(v)))
+                            break
+                continue
+            if vec or not contiguous or k is None or maxk is None or not 2 <= k <= maxk:
+                note(own, "Multiport Switch with control %s, %s, %s data ports%s: whether Simulink warns (dead ports, "
+                          "or an out-of-range control with DiagnosticForDefault Warning) is supported for scalar "
+                          "zero- / one-based switches with boolean, ufix1 / ufix2 (up to 6 ports), uint8 / int8 / "
+                          "ufix4 / int16 (up to 4 ports) controls only"
+                     % (d.type_str(src[0]) if ct else "?", p.get("DataPortOrder"), p.get("Inputs"),
+                        " on a vector" if vec else ""))
+                continue
+            ports = _mps_ports(p)
+
+
+            lo, hi = (0, 1) if ct == G.BOOL else\
+                ((-(1 << (ct[1] - 1)), (1 << (ct[1] - 1)) - 1) if ct[0] else (0, (1 << ct[1]) - 1))
+            dead = sorted(x for x in ports if not lo <= x <= hi)
+            if dead:
+                add(own, "Simulink:blocks:MPSwitchDeadPorts", "compile", dead_indices=dead)
+            if p.get("DiagnosticForDefault", "None") == "Warning":
+
+
+                if ctrl_logs is None or src[0] not in ctrl_logs:
+                    note(own, "DiagnosticForDefault Warning: Simulink warns once at run time "
+                              "(MPSwitchControlInputOORIndexValue) if the control leaves the range; not evaluated on "
+                              "this path (multirate)")
+                    continue
+                for step, v in enumerate(ctrl_logs[src[0]]):
+                    if int(v) not in ports:
+                        add(own, "Simulink:blocks:MPSwitchControlInputOORIndexValue", "run", first_step=step,
+                            control_value=str(int(v)))
+                        break
+    return {"expected": sorted(exp, key=lambda e: (e["block"], e["id"])),
+            "unchecked": [{"block": b, "why": "; ".join(v)} for b, v in sorted(unch.items())]}
+
+
+
+
+def _err(code, where, message, sha):
+    e = {"status": "error", "code": code, "where": where, "message": message, "input_sha256": sha}
+    G.with_next_step(e)
+    if G.lookup_hits_fd() is not None:
+        e["_facade_log"] = (ERRLOG, json.dumps(e) + "\n")
+    return e
+
+
+class _Timeout(Exception):
+    pass
+
+
+def _mem_limit():
+    try:
+        import resource
+        lim = int(os.environ.get("FX_MEM_BYTES", str(4 << 30)))
+        resource.setrlimit(resource.RLIMIT_DATA, (lim, lim))
+    except Exception:
+        pass
+
+
+def _real(n, f):
+    from fractions import Fraction
+    try:
+        return float(Fraction(n) / (Fraction(2) ** f) if f >= 0 else Fraction(n) * (Fraction(2) ** -f))
+    except OverflowError:
+        return 1.7976931348623157e308 if n > 0 else -1.7976931348623157e308
+
+
+def _summary(res):
+    outs = {}
+    for name, v in (res.get("outputs") or {}).items():
+        if "bool" in v:
+            xs = v["bool"]
+            outs[name] = {"type": "boolean", "steps": len(xs), "ones": sum(xs)}
+        elif "hex" in v:
+
+            xs = [x for x in (v.get("vals") or []) if x is not None]
+            outs[name] = {"type": v.get("type"), "steps": len(v["hex"])}
+            if xs:
+                outs[name].update(min=min(xs), max=max(xs))
+            if v.get("vals") and v["vals"][-1] is not None:
+                outs[name]["last"] = v["vals"][-1]
+        else:
+            xs, f = v.get("ints") or [], v.get("fl", 0)
+            outs[name] = {"type": v.get("type"), "steps": len(xs)}
+            if xs:
+                outs[name].update(min=_real(min(xs), f), max=_real(max(xs), f), last=_real(xs[-1], f))
+
+        for k_ in ("period", "offset"):
+            if k_ in v:
+                outs[name][k_] = v[k_]
+    sm = {"outputs": outs, "blocks": (res.get("metrics") or {}).get("nblocks"),
+          "engine": (res.get("metrics") or {}).get("engine"),
+          "blocks_with_assumed_defaults": sorted(res.get("assumed_defaults") or {}),
+          "blocks_with_ignored_parameters": sorted(res.get("ignored_parameters") or {}),
+          "parameters_quantized": len(res.get("parameter_quantization") or {}),
+          "simulink_warnings": len((res.get("simulink_warnings") or {}).get("expected") or []),
+          "simulink_warnings_unchecked": len((res.get("simulink_warnings") or {}).get("unchecked") or [])}
+
+    if any(row.get("type") in ("double", "single") for row in res.get("outputs", {}).values()):
+        sm["exportable"] = False
+        sm["export_reason"] = {"code": "UNSUPPORTED_EXPORT", "where": "outputs",
+                               "message": "MATLAB replay packages support fixed-point and boolean outputs."}
+    if "diagnostics" in res:
+        sm["diagnostics"] = res["diagnostics"]["summary"]
+    if "cost" in res:
+        sm["hwbits"] = res["cost"]["hwbits"]
+    return sm
+
+
+def _layered(req, res, sha, refusal=None):
+    res = dict({"status": "ok", "summary": _summary(res)}, **{k: v for k, v in res.items() if k != "status"})
+    if req.get("detail", "full") == "summary":
+        path = os.path.join(RESULTS, sha + ".json")
+        tmp = "%s.%d.tmp" % (path, os.getpid())
+        G.output_paths.mkdirs(RESULTS)
+        G.output_paths.write_slot(tmp)
+        G.output_paths.replace_file(tmp, path)
+        if refusal is not None:
+            raise refusal
+        os.makedirs(RESULTS, exist_ok=True)
+        with open(tmp, "w") as f:
+            json.dump(res, f)
+        os.replace(tmp, path)
+        res = {"status": "ok", "summary": res["summary"], "hw": res.get("hw"), "hw_default": res.get("hw_default"),
+               "full_result": os.path.relpath(path, ROOT) if path.startswith(ROOT) else path,
+               "detail": "summary: outputs, compiled types, schedule, diagnostics and cost per block are in "
+                         "full_result (or ask again without detail)", "input_sha256": sha}
+    if refusal is not None:
+        raise refusal
+    line = json.dumps({"status": "ok", "input_sha256": sha, "time": round(time.time(), 3),
+                       "summary": res["summary"]}) + "\n"
+    if G.lookup_hits_fd() is not None:
+        res["_facade_log"] = (RUNLOG, line)
+    else:
+        try:
+            os.makedirs(os.path.dirname(RUNLOG), exist_ok=True)
+            with open(RUNLOG, "a") as f:
+                f.write(line)
+        except OSError:
+            pass
+    return res
+
+
+def main():
+    rc_args = fxcli.reject_arguments("fxgraph")
+    if rc_args is not None:
+        return rc_args
+    _mem_limit()
+    data = sys.stdin.buffer.read().decode("utf-8", "replace")
+    lines = [l for l in data.split("\n") if l.strip()]
+    if len(lines) > 1:
+
+
+        try:
+            if isinstance(json.loads(data), dict):
+                lines = [data.strip()]
+        except ValueError:
+            pass
+    if not lines:
+        sys.stdout.write(json.dumps(_err("BAD_JSON", "stdin", "empty input", hashlib.sha256(b"").hexdigest())) + "\n")
+        return 1
+
+    def on_alarm(*_):
+        raise _Timeout()
+    if hasattr(signal, "SIGALRM"):
+        signal.signal(signal.SIGALRM, on_alarm)
+    rc = 0
+    hits_fd = G.lookup_hits_fd()
+    for line in lines:
+        sha = hashlib.sha256(line.encode("utf-8", "replace")).hexdigest()
+        try:
+            if hasattr(signal, "SIGALRM"):
+                signal.setitimer(signal.ITIMER_REAL, TIMEOUT_S)
+            try:
+                req = json.loads(line)
+            except ValueError as e:
+                raise G.GraphError("BAD_JSON", "stdin", "invalid JSON: %s" % e)
+            if isinstance(req, dict) and req.get("detail", "full") not in ("full", "summary"):
+                raise G.GraphError("BAD_PARAM", "detail", "full or summary")
+            hits_ = []
+            token_ = G.fc.LUT1D_UNSUPPORTED_HITS.set(hits_)
+            try:
+                res = handle(req)
+            finally:
+                G.fc.LUT1D_UNSUPPORTED_HITS.reset(token_)
+            hit_ = refusal_ = None
+            if hits_:
+                import error_locations
+                hit_ = error_locations.user_loc(req, *G.lookup_unsupported(hits_))
+                if hits_fd is None:
+                    refusal_ = G.GraphError("UNSUPPORTED", *hit_)
+            res["input_sha256"] = sha
+            res = _layered(req, res, sha, refusal_)
+            if hit_ is not None:
+                G.report_lookup_hits(hits_fd, [hit_])
+        except G.GraphError as e:
+            import error_locations
+            res, rc = _err(e.code, *error_locations.user_loc(locals().get("req"), e.where, e.message), sha=sha), 1
+        except _Timeout:
+            res, rc = _err("TIMEOUT", "run", "request exceeded %gs (FXGRAPH_TIMEOUT_S)" % TIMEOUT_S, sha), 1
+        except MemoryError:
+            res, rc = _err("OOM", "run", "out of memory", sha), 1
+        except Exception as e:
+            res, rc = _err("INTERNAL", type(e).__name__, str(e)[:500], sha), 1
+        finally:
+            if hasattr(signal, "SIGALRM"):
+                signal.setitimer(signal.ITIMER_REAL, 0)
+        sys.stdout.write(json.dumps(res) + "\n")
+        sys.stdout.flush()
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())

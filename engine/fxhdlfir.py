@@ -1,11 +1,11 @@
-"""DSP HDL Toolbox Discrete FIR Filter and FIR Decimator (dsphdlfiltering2), with configuration-specific pipeline timing. Python path only: an exact kernel, the C core / fxcodegen / Verilog
+"""DSP HDL Toolbox Discrete FIR Filter and FIR Decimator (dsphdlfiltering2), with configuration-specific pipeline timing. Python path only: an exact kernel, the C core / fxcodegen
 refuse (vm_ok False).
 
 Blocks (JSON design): HDLFIRFilter and HDLFIRDecimator, inputs (data, valid), outputs (data, valid), parameters as in
 the dialog. Each is lowered by engine/fxhdl.py into two internal HDLFIRCore blocks (Port 1 data, Port 2 valid) that
 run the same kernel.
 
-Behaviour (all 127 records):
+Behaviour:
 - coefficients: the input's word length, best precision; the given values must be exact in that type
 - output type (Inherit via internal rule): signed, fraction length = input fl + coefficient fl, integer bits the fewest
   that hold the exact range of sum(c_k x_k) over the input type's range
@@ -18,10 +18,10 @@ Inputs: signed 12 / 16 / 18 / 24 bits on every structure, signed 14 / 20 bits on
 systolic, unsigned ufix16_En16 / uint8 on Direct form systolic and transposed (signed full-precision output), these
 exact types only, with the recorded coefficients, every other parameter at its default and valid always high.
 
-Refused (not recorded): other parameter values, other input types, antisymmetric coefficients treated as
-anything but asymmetric (refused), tap counts outside the recorded ones for the table-driven structures, and at run
+Refused (not recorded): other parameter values, other input types, antisymmetric coefficients outside the
+structures and tap counts in ANTI_RECORDED, tap counts outside the recorded ones for the table-driven structures, and at run
 time a valid pattern other than the recorded one (always high; every NumCycles steps from step 0 for partly serial;
-gaps only where recordings show them, see GAPS)."""
+gaps only where listed in GAPS)."""
 import math
 import re
 from fractions import Fraction
@@ -35,18 +35,18 @@ INPUT_WLS = (12, 16, 18, 24)
 # below, every other parameter at its default and valid always high (the output: signed, full precision)
 # more coefficient sets on Direct form systolic for the unsigned inputs, and valid gaps for two of the
 # configurations. Keyed (input type, structure) -> the recorded coefficient sets
-_C26 = ("0.1", "-0.2", "0.35", "0.35", "-0.2", "0.1")
-_C27_U8 = (("0.1", "0.2", "0.2", "0.1"), ("0.4",) * 6, ("0.9", "-0.7", "0.6", "0.6", "-0.7", "0.9"),
+_COEF_SET_A = ("0.1", "-0.2", "0.35", "0.35", "-0.2", "0.1")
+_COEF_SETS_U8 = (("0.1", "0.2", "0.2", "0.1"), ("0.4",) * 6, ("0.9", "-0.7", "0.6", "0.6", "-0.7", "0.9"),
            ("-0.1", "-0.2", "-0.2", "-0.1"))
-NEW_INPUTS = {((1, 14, 13), "Direct form systolic"): (_C26,), ((1, 20, 19), "Direct form systolic"): (_C26,),
-              ((0, 16, 16), "Direct form systolic"): (_C26, ("0.1", "0.2", "0.2", "0.1")),
-              ((0, 16, 16), "Direct form transposed"): (_C26,),
-              ((0, 8, 0), "Direct form systolic"): (_C26,) + _C27_U8, ((0, 8, 0), "Direct form transposed"): (_C26,)}
+NEW_INPUTS = {((1, 14, 13), "Direct form systolic"): (_COEF_SET_A,), ((1, 20, 19), "Direct form systolic"): (_COEF_SET_A,),
+              ((0, 16, 16), "Direct form systolic"): (_COEF_SET_A, ("0.1", "0.2", "0.2", "0.1")),
+              ((0, 16, 16), "Direct form transposed"): (_COEF_SET_A,),
+              ((0, 8, 0), "Direct form systolic"): (_COEF_SET_A,) + _COEF_SETS_U8, ((0, 8, 0), "Direct form transposed"): (_COEF_SET_A,)}
 # the partly serial reset: NumCycles -> the recorded coefficient sets; after a reset the
 # first len(c) valid outputs are 0 (4, 6, 8 taps recorded, whatever NumCycles)
-SERIAL_RESET = {"2": (_C26, ("0.05", "0.1", "-0.15", "0.3", "0.25", "-0.1", "0.08", "0.02"), ("0.1", "0.4", "0.4", "0.1")),
-                "4": (_C26,)}
-NEW_INPUTS_GAPS = {((1, 14, 13), "Direct form systolic", _C26), ((0, 8, 0), "Direct form systolic", _C26)}
+SERIAL_RESET = {"2": (_COEF_SET_A, ("0.05", "0.1", "-0.15", "0.3", "0.25", "-0.1", "0.08", "0.02"), ("0.1", "0.4", "0.4", "0.1")),
+                "4": (_COEF_SET_A,)}
+NEW_INPUTS_GAPS = {((1, 14, 13), "Direct form systolic", _COEF_SET_A), ((0, 8, 0), "Direct form systolic", _COEF_SET_A)}
 
 FIR_DEFAULTS = {"NumeratorSource": "Property", "Numerator": None, "NumeratorPrototype": "[]",
                 "FilterStructure": "Direct form systolic",
@@ -62,41 +62,44 @@ DEC_DEFAULTS = {"NumeratorSource": "Property", "Numerator": None, "NumeratorProt
                 "CoefficientsDataTypeStr": "Inherit: Same word length as input",
                 "OutputDataTypeStr": "Inherit: Inherit via internal rule", "LockScale": "off", "ResetInputPort": "off",
                 "HDLGlobalReset": "off", "SimulateUsing": "Code generation"}
-# values other than the default that were recorded (anything else is refused)
 def _fixdt(txt):
     """(1, w, f) for 'fixdt(1,w,f)' (signed binary-point scaling, the recorded form), else None"""
     m = re.match(r"^fixdt\(\s*1\s*,\s*(\d+)\s*,\s*(-?\d+)\s*\)$", txt or "")
     return (1, int(m.group(1)), int(m.group(2))) if m and 2 <= int(m.group(1)) <= 64 else None
 
 
+# values other than the default that were recorded (anything else is refused)
 FIR_ALLOWED = {"FilterStructure": ("Direct form systolic", "Direct form transposed", "Partly serial systolic"),
                "NumCycles": None, "SimulateUsing": ("Code generation", "Interpreted execution"),
-               # recordings (Direct form systolic with an explicit output type)
+               # (Direct form systolic with an explicit output type)
                "roundingMode": ("Nearest", "Convergent", "Zero"), "overflowMode": ("on",), "ResetInputPort": ("on",)}
 DEC_ALLOWED = {"DecimationFactor": ("2", "3", "4", "8"), "SimulateUsing": ("Code generation", "Interpreted execution"),
                "roundingMode": ("Nearest",),   # Nearest with an explicit output type
                "overflowMode": ("on",),        # saturation, factor 2 with an explicit type
                "ResetInputPort": ("on",),      # factor 2, the 6-tap set, defaults
                "NumCycles": None}              # filled from DEC_NC below
+# parameter_quantization 'why' of a FIR Decimator coefficient rounded into its type: Simulink gives no parameter
+# precision-loss warning for this block (as for the Biquad Filter)
+WHY_DECIMATOR = "rounded to the type's precision (the FIR Decimator gives no precision-loss warning)"
 NS = (4, 5, 8, 9, 12, 16, 24, 32)
 # latency (steps from the input sample to its output); partly serial: {NumCycles: {(N, symmetric): latency}}
 PS = {2: dict(zip([(n, s) for n in NS for s in (False, True)],
                   [11, 9, 12, 12, 13, 12, 14, 13, 15, 13, 17, 14, 21, 16, 25, 18])),
       4: dict(zip([(n, s) for n in NS for s in (False, True)],
                   [10, 9, 12, 10, 13, 11, 13, 14, 14, 13, 15, 14, 17, 15, 19, 16]))}
-PS[2][(6, True)] = 12   # recordings: 6 symmetric taps, valid every other step
+PS[2][(6, True)] = 12   # 6 symmetric taps, valid every other step
 # NumCycles 3 and 8 for 6 symmetric, 8 asymmetric and 16 symmetric taps, NumCycles 4 for
 # 6 symmetric taps -- each recorded with valid exactly every NumCycles steps from step 0 only (PS_EXACT)
 PS[3] = {(6, True): 10, (8, False): 13, (16, True): 14}
 PS[8] = {(6, True): 10, (8, False): 14, (16, True): 15}
 PS[4][(6, True)] = 10
 PS_EXACT = {(3, 6, True), (3, 8, False), (3, 16, True), (8, 6, True), (8, 8, False), (8, 16, True), (4, 6, True)}
-# recordings (the NumCycles sweep): NumCycles 2 .. 19 (also equal to and above the tap count) on input
+# NumCycles 2 .. 19 (also equal to and above the tap count) on input
 # sfix16_En15 with every other parameter at its library default, valid every NumCycles steps from step 0 -- each
 # (NumCycles, taps, symmetric) one recorded latency. Where the record had a sparse or irregular valid (spacing >=
-# NumCycles) the latency held for every sample: those keys take any spacing >= NumCycles (L54_SPACED), the others
-# the exact rhythm only (PS_EXACT). The NumCycles 2 / 4 entries it re-recorded agreed with the tables above.
-L54 = {3: {(5, False): 12, (12, True): 13, (32, False): 21, (12, False): 14},
+# NumCycles) the latency held for every sample: those keys take any spacing >= NumCycles (PS_PINNED_SPACED), the others
+# the exact rhythm only (PS_EXACT).
+PS_PINNED = {3: {(5, False): 12, (12, True): 13, (32, False): 21, (12, False): 14},
        5: {(9, False): 14, (24, True): 15, (5, False): 11},
        6: {(12, True): 13, (32, False): 19, (8, True): 11},
        7: {(16, False): 16, (4, True): 9, (9, False): 14, (4, False): 10},
@@ -104,22 +107,21 @@ L54 = {3: {(5, False): 12, (12, True): 13, (32, False): 21, (12, False): 14},
        9: {(9, True): 12}, 11: {(8, False): 14},
        12: {(32, False): 21, (8, True): 11, (16, False): 17, (9, False): 15},
        16: {(4, True): 9, (9, False): 15, (24, True): 19, (16, True): 15}, 19: {(16, False): 22}}
-# the same model on 17 of the keys above with 10
-# coefficient sets each; the latency and the ready pattern depend only on (NumCycles, taps, symmetric), never on the
-# values, and the 90 cases on the keys above agreed with them. The sets of the opposite symmetry give these 16 keys
+# the latency and the ready pattern depend only on (NumCycles, taps, symmetric), never on the coefficient values.
+# The sets of the opposite symmetry give these 16 keys
 # (4 to 6 sets each, all the same value; exact valid rhythm only)
-L70 = {3: {(32, True): 17}, 5: {(24, False): 17, (9, True): 12}, 6: {(12, False): 15, (32, True): 17},
+PS_PINNED_EXTRA = {3: {(32, True): 17}, 5: {(24, False): 17, (9, True): 12}, 6: {(12, False): 15, (32, True): 17},
        7: {(16, True): 14, (9, True): 12}, 8: {(12, False): 15, (24, False): 18}, 9: {(9, False): 15},
        11: {(8, True): 11}, 12: {(16, True): 15, (32, True): 18}, 16: {(24, False): 21, (9, True): 12},
        19: {(16, True): 15}}
-for _nc, _tab in L70.items():
-    assert not set(_tab) & set(L54.get(_nc, {}))
-    L54.setdefault(_nc, {}).update(_tab)
-L54_SPACED = {(3, 12, False), (3, 12, True)}
-L54_KEYS = {(nc, n, s) for nc, tab in L54.items() for (n, s) in tab}
-for _nc, _tab in L54.items():
+for _nc, _tab in PS_PINNED_EXTRA.items():
+    assert not set(_tab) & set(PS_PINNED.get(_nc, {}))
+    PS_PINNED.setdefault(_nc, {}).update(_tab)
+PS_PINNED_SPACED = {(3, 12, False), (3, 12, True)}
+PS_PINNED_KEYS = {(nc, n, s) for nc, tab in PS_PINNED.items() for (n, s) in tab}
+for _nc, _tab in PS_PINNED.items():
     PS.setdefault(_nc, {}).update(_tab)
-PS_EXACT |= L54_KEYS - L54_SPACED
+PS_EXACT |= PS_PINNED_KEYS - PS_PINNED_SPACED
 # Ready (third output) is low for min(NumCycles, taps) - 1 steps after each valid sample.
 # valid always high -- with N = min(NumCycles, taps) and P = 2N, ready is 1 only at steps
 # 0, P, 2P, ...; the inputs of steps jP and jP + 1 are taken, the others dropped; the first of the pair comes out the
@@ -129,12 +131,12 @@ PS_ALWAYS = {(2, 6, True), (2, 8, False), (3, 6, True), (3, 8, False), (4, 6, Tr
 # decimator: from the D-th input sample (the first kept convolution sample) to the first valid output
 DEC_NS = (8, 12, 16, 24, 32)
 DEC = {2: dict(list(zip([(n, s) for n in DEC_NS for s in (False, True)], [15, 13, 19, 16, 23, 16, 31, 17, 39, 18])) +
-              [((6, True), 13)]),   # recordings: 6 symmetric taps, first output step 14
+              [((6, True), 13)]),   # 6 symmetric taps, first output step 14
        3: dict(zip([(n, s) for n in DEC_NS for s in (False, True)], [15, 15, 18, 14, 24, 15, 30, 17, 39, 19])),
        4: dict(zip([(n, s) for n in DEC_NS for s in (False, True)], [13, 13, 17, 17, 21, 21, 29, 15, 37, 16]))}
 # factor 8 with 16 symmetric / 32 asymmetric taps; 6 symmetric taps on factors 3 and 4
 DEC[8] = {(16, True): 17, (32, False): 33}
-DEC[8][(8, True)] = 9   # recordings: 8 symmetric taps, valid always high
+DEC[8][(8, True)] = 9   # 8 symmetric taps, valid always high
 # the decimator with NumCycles > 1 -- {(factor, NumCycles): {(taps, symmetric): latency from the kept input
 # sample to its output}}, valid every NumCycles steps from step 0, input sfix16_En15, every other parameter at its
 # default (one record each)
@@ -145,8 +147,7 @@ DEC_NC = {(2, 2): {(32, True): 18}, (2, 5): {(8, True): 14},
 # FIR Decimator with NumCycles > 1 when every polyphase branch
 # (taps k, k+D, ...) reads the same forwards and backwards -- the first valid output moves by a fixed step count per
 # (factor, NumCycles, taps), the same for one palindrome in every branch, distinct palindromes, sign-alternated and
-# proportional branches (60 sets, 11 keys); the offset is added to the symmetric DEC_NC latency. (8, 2, 16) moved by
-# +75: not answered
+# proportional branches; the offset is added to the symmetric DEC_NC latency. (8, 2, 16) is not answered
 DEC_NC_PAL = {(2, 2, 32): 0, (2, 5, 8): -1, (3, 2, 8): 0, (3, 3, 16): 0, (3, 6, 24): -3, (4, 2, 16): -1,
               (4, 4, 24): -2, (4, 7, 32): -3, (8, 8, 24): 0, (8, 11, 32): -1}
 DEC[3][(6, True)] = 12
@@ -219,12 +220,12 @@ class Plan:
         from fxgraph_lib import BOOL
         self.reset = p.get("ResetInputPort", "off") == "on"
         if self.reset:
-            # Direct form systolic; recordings: Direct form transposed (valid always high) and
+            # Direct form systolic, Direct form transposed (valid always high) and
             # Partly serial systolic with NumCycles 2 (the recorded 6 symmetric taps, full precision, valid every 2
             # steps from step 0)
             st_r = p["FilterStructure"]
-            # show transposed and serial resets with one setting each: these coefficients, input
-            # sfix16_En15, inherited coefficient and output types (review of recordings)
+            # transposed and serial resets are verified with one setting each: these coefficients, input
+            # sfix16_En15, inherited coefficient and output types
             cs_r = coefficients(p, where)
             plain = (tuple(x) == (1, 16, 15) and _fixdt(p.get("OutputDataTypeStr", "")) is None
                      and p.get("CoefficientsDataTypeStr", FIR_DEFAULTS["CoefficientsDataTypeStr"])
@@ -232,15 +233,15 @@ class Plan:
                      and p.get("roundingMode", "Floor") == "Floor" and p.get("overflowMode", "off") == "off")
             serial_sets = [[dbl(x_) for x_ in s] for s in SERIAL_RESET.get(p.get("NumCycles"), ())]
             ok_r = (bt == "HDLFIRDecimator" and p.get("DecimationFactor") == "2" and plain
-                    and cs_r == [dbl(x_) for x_ in _C26]) or bt == "HDLFIRFilter" and (
+                    and cs_r == [dbl(x_) for x_ in _COEF_SET_A]) or bt == "HDLFIRFilter" and (
                 st_r == "Direct form systolic" or
-                (st_r == "Direct form transposed" and plain and cs_r == [dbl(x_) for x_ in _C26]) or
+                (st_r == "Direct form transposed" and plain and cs_r == [dbl(x_) for x_ in _COEF_SET_A]) or
                 (st_r == "Partly serial systolic" and plain and cs_r in serial_sets))
             if not ok_r:
                 _refuse(where + ".ResetInputPort", "the reset input port was recorded for Direct form systolic, for "
                         "Direct form transposed with the coefficients [%s], and for Partly serial systolic with %s; "
                         "each with input sfix16_En15 and the inherited types only" % (
-                            " ".join(_C26), "; ".join("NumCycles %s [%s]" % (k, " ".join(s))
+                            " ".join(_COEF_SET_A), "; ".join("NumCycles %s [%s]" % (k, " ".join(s))
                                                       for k, v in sorted(SERIAL_RESET.items()) for s in v)))
             if len(ts) < 3 or ts[2] != BOOL:
                 _refuse(where, "the reset input must be boolean", "TYPE_MISMATCH")
@@ -257,14 +258,12 @@ class Plan:
                 cs = coefficients(p, where)
                 hit = [s for s in sets if [dbl(v) for v in s] == cs]
                 if not hit:
-                    _refuse(where + ".Numerator", 'input type %s on %s was recorded with the coefficients %s only'
-                            "" % (x, st0, " or ".join("[%s]" % " ".join(s) for s in sets)))
+                    _refuse(where + ".Numerator", 'input type %s on %s was recorded with the coefficients %s only' % (x, st0, " or ".join("[%s]" % " ".join(s) for s in sets)))
                 self.new_gaps = (tuple(x), st0, hit[0]) in NEW_INPUTS_GAPS
                 odd = sorted(k for k, dv in FIR_DEFAULTS.items() if dv is not None and k not in ("FilterStructure",)
                              and p.get(k, dv) != dv)
                 if odd:
-                    _refuse(where + "." + odd[0], 'input type %s was recorded with %s at its library default only'
-                            "" % (x, odd[0]))
+                    _refuse(where + "." + odd[0], 'input type %s was recorded with %s at its library default only' % (x, odd[0]))
             else:
                 _refuse(where, "input type %s: recorded signed %s bits (every structure), and %s with the "
                         "structures given" % (
@@ -277,7 +276,7 @@ class Plan:
             _refuse(where + ".Numerator", "at least two coefficients, not all zero", "BAD_PARAM")
         wl = x[1]
         # coefficients: the input's word length, best precision, rounded to nearest (half up;
-        # Floor / Fix / Convergent excluded by the records; a negative exact half, where Nearest and Round differ, is
+        # Floor / Fix / Convergent do not match; a negative exact half, where Nearest and Round differ, is
         # refused)
         lo_, hi_ = -(1 << (wl - 1)), (1 << (wl - 1)) - 1
 
@@ -289,11 +288,10 @@ class Plan:
                         if all(lo_ <= ci * (Fraction(2) ** fl) <= hi_ for ci in c))
         if exact_fl != cfl:
             _refuse(where + ".Numerator", "a coefficient rounds across the range of %d bits (best precision is not "
-                    "determined by the records)" % wl)
+                    "verified there)" % wl)
         ct = _fixdt(p.get("CoefficientsDataTypeStr", ""))
         if ct is not None and (ct != (1, 16, 15) or tuple(x) != (1, 16, 15)):
-            # recordings (swap probe): an explicit coefficient type was recorded as fixdt(1,16,15) on input
-            # sfix16_En15 only
+            # an explicit coefficient type is verified as fixdt(1,16,15) on input sfix16_En15 only
             _refuse(where + ".CoefficientsDataTypeStr", "an explicit coefficient type was recorded as fixdt(1,16,15) "
                     "with input sfix16_En15 only")
         if ct is not None:   # the given type, rounded to nearest like the inherited one
@@ -302,19 +300,30 @@ class Plan:
                 _refuse(where + ".CoefficientsDataTypeStr", "a coefficient does not fit %s (saturation of "
                         "coefficients was not recorded)" % p["CoefficientsDataTypeStr"])
         q = [ci * (Fraction(2) ** cfl) for ci in c]
-        # recordings (Partly serial systolic, input sfix16_En15):
-        # -2^-16 at fraction length 15 is a negative exact half; Simulink's output matched rounding it half up to 0
-        # (Nearest), not away from zero to -1 (Round, one step differs). recordings: Direct form systolic too
-        # (recordings equal with
-        # Nearest; Round away differs on 108 of 120 steps). recordings: Direct form
-        # transposed too (round away differs from step 7); the other structures stay undecided
+        # Partly serial systolic, input sfix16_En15: -2^-16 at fraction length 15 is a negative exact half;
+        # Simulink's output matched rounding it half up to 0 (Nearest), not away from zero to -1 (Round).
+        # Direct form systolic and Direct form transposed too; the other structures stay undecided
         if any(v_ < 0 and v_.denominator == 2 for v_ in q) and not (
                 bt == "HDLFIRFilter" and p.get("FilterStructure") in ("Partly serial systolic", "Direct form systolic",
                                                               "Direct form transposed")):
             _refuse(where + ".Numerator", "a negative coefficient exactly half-way at fraction length %d: Nearest and "
-                    "Round differ there and the records do not decide" % cfl)
+                    "Round differ there and which one Simulink uses is not verified" % cfl)
         self.c = [rq(v_) for v_ in q]
-        if all(ci == 0 for ci in self.c):   # review of recordings: the output type of an all-zero filter is unrecorded
+        # parameter_quantization: each coefficient used other than as written -- rounded to nearest
+        # into the coefficient type (written, or the input's word at best precision) -- under Numerator[j]
+        # (the FIR Decimator rounds its coefficients without Simulink's parameter precision-loss warning; the FIR
+        # Filter keeps the plain wording)
+        import fxgraph_lib as _G
+        ctw_ = (1, ct[1] if ct is not None else wl, cfl)
+        why_ = WHY_DECIMATOR if bt == "HDLFIRDecimator" else "rounded to the type's precision"
+        self.notes = {}
+        for j_, (ci_, qi_) in enumerate(zip(c, self.c)):
+            u_ = Fraction(qi_) * Fraction(2) ** -cfl
+            if u_ != ci_:
+                self.notes[_G._elem_where(where + ".Numerator", j_, len(c))] = {
+                    "written": _G._fmt_num(ci_), "type": _G._tstr(ctw_), "used": _G._fmt_num(u_),
+                    "why": why_}
+        if all(ci == 0 for ci in self.c):   # the output type of an all-zero filter is not known
             _refuse(where + ".Numerator", "every coefficient rounds to 0 in its type (not recorded)")
         # Simulink decides symmetry on the quantised
         # coefficients (self.c), not on the literals -- [0.1 0.2 0.2 0.1000001] quantises symmetric and takes the
@@ -324,16 +333,14 @@ class Plan:
         self.anti = not sym and qc == [-v_ for v_ in qc[::-1]]
         if not sym and not self.anti and len(qc) > 2 and len(qc) % 2 and qc[1:] == qc[1:][::-1] and \
                 bt == "HDLFIRFilter" and str(p.get("FilterStructure", "")).strip() == "Direct form systolic":
-            # recordings (silent wrong): 7 taps [a b c d d c b] -- palindromic after the first tap -- came
-            # out at Simulink's symmetric latency (step 11 = ceil(7/2) + 7), the engine took the asymmetric one (13).
+            # a set palindromic after the first tap (7 taps [a b c d d c b]) can take Simulink's symmetric latency.
             # Which sets Simulink treats as symmetric beyond a true palindrome is not recorded: this class (odd tap
-            # count, Direct form systolic -- the recorded partly serial one-hot / alternating sets of this kind
-            # took the asymmetric latency as the engine does) is refused
+            # count, Direct form systolic) is refused
             _refuse(where + ".Numerator", "coefficients that read the same both ways except the first tap (after "
-                    "quantisation): Simulink took the symmetric latency for one such set, the rule "
-                    "it uses for them is not recorded; make the set symmetric or clearly asymmetric")
+                    "quantisation): Simulink's latency rule for such sets is not verified; make the set "
+                    "symmetric or clearly asymmetric")
         if self.anti:
-            # recordings (ii): a set antisymmetric after quantisation takes the symmetric latency, recorded (valid
+            # a set antisymmetric after quantisation takes the symmetric latency, verified (valid
             # always 1) for Direct form systolic 4 / 6 taps, Partly serial NumCycles 2 with 4 taps and the FIR
             # Decimator by 2 with 8 taps; elsewhere refused
             key_ = ("decim", p.get("DecimationFactor"), len(qc)) if bt == "HDLFIRDecimator" else (
@@ -368,11 +375,10 @@ class Plan:
             _refuse(where + ".roundingMode", "roundingMode / overflowMode with the inherited (full-precision) output: "
                     "nothing is rounded, recorded only with an explicit output type")
         if ot is not None and tuple(x) != (1, 16, 15):
-            # recordings (swap probe): every explicit output type was recorded on input sfix16_En15
-            _refuse(where + ".OutputDataTypeStr", 'an explicit output type was recorded with input sfix16_En15 only'
-                    "")
+            # every explicit output type is verified on input sfix16_En15 only
+            _refuse(where + ".OutputDataTypeStr", 'an explicit output type was recorded with input sfix16_En15 only')
         if ot is not None:
-            # recordings (Direct form systolic) and recordings (Direct form transposed, Partly serial
+            # Direct form systolic, Direct form transposed and Partly serial
             # systolic with NumCycles 2, the FIR Decimator with factor 2 -- without saturation)
             ok_st = (bt == "HDLFIRFilter" and (p["FilterStructure"] in ("Direct form systolic", "Direct form transposed")
                                                or (p["FilterStructure"] == "Partly serial systolic"
@@ -394,7 +400,7 @@ class Plan:
         self.dec = 1
         st = p["FilterStructure"]
         self.dec_nc = 1
-        self.l54 = False
+        self.pinned_latency = False
         if bt == "HDLFIRDecimator":
             self.dec = int(p["DecimationFactor"])
             self.dec_nc = int(p.get("NumCycles", "1"))
@@ -411,8 +417,7 @@ class Plan:
                     if key_ not in DEC_NC_PAL or (n, True) not in tab:
                         _refuse(where + ".Numerator", "FIR Decimator by %d with NumCycles %d and %d taps whose every "
                                 'polyphase branch is palindromic (taps k, k+%d,... read the same both ways): the '
-                                "latency of that class was recorded on %s only (by 8 with "
-                                "NumCycles 2 and 16 taps it moved by +75 steps)" % (
+                                "latency of that class was recorded on %s only" % (
                                     self.dec, self.dec_nc, n, self.dec, ", ".join(
                                         "(%d, %d, %d)" % k for k in sorted(DEC_NC_PAL))))
                     pal_lat = tab[(n, True)] + DEC_NC_PAL[key_]
@@ -427,12 +432,11 @@ class Plan:
                                                                         "asymmetric")
                                 for (d_, nc_), t_ in sorted(DEC_NC.items()) for (n_, s_) in sorted(t_))))
             if self.dec_nc > 1 and pal_lat is None:
-                # recordings (110 models on the 11 keys): each NumCycles > 1
-                # latency is one recording with random symmetric coefficients, and the latency moves with the values.
-                # Moved (README table): all taps equal or equal within each polyphase branch (branch k = taps k, k+D,
+                # each NumCycles > 1 latency is known for random symmetric coefficients, and the latency moves
+                # with the values. Moved: all taps equal or equal within each polyphase branch (branch k = taps k, k+D,
                 # ...; alt2 with even D), an all-zero branch (halfband with even D, one-hot), and asymmetric sets.
-                # Random symmetric sets agree on all 11 keys, and so do symmetric sets with two zeros at each end
-                #. Accepted: truly symmetric (not antisymmetric) sets whose every branch
+                # Random symmetric sets agree on all keys, and so do symmetric sets with two zeros at each end.
+                # Accepted: truly symmetric (not antisymmetric) sets whose every branch
                 # holds a nonzero tap and, over two or more free coefficients, two distinct nonzero magnitudes
                 br = [range(k_, n, self.dec) for k_ in range(self.dec)]
                 why = None
@@ -442,10 +446,10 @@ class Plan:
                     why = "a polyphase branch whose taps are all 0 (e.g. halfband or one-hot)"
                 elif any(len({min(i_, n - 1 - i_) for i_ in b_}) > 1
                          and len({abs(self.c[i_]) for i_ in b_ if self.c[i_]}) < 2 for b_ in br):
-                    # a branch of two or more free coefficients (a mirror pair, taps i and n-1-i, is one: the recorded
-                    # randsym by 3 with 8 taps) needs two distinct nonzero magnitudes. Moved without: all taps equal,
-                    # one value per branch (phaseeq, recordings: -3 .. +75), few nonzero taps (centrepair -1 / -2).
-                    # Zero taps are fine otherwise: symzero (two zeros at each end) matched on all 11 keys
+                    # a branch of two or more free coefficients (a mirror pair, taps i and n-1-i, is one)
+                    # needs two distinct nonzero magnitudes. Moved without: all taps equal,
+                    # one value per branch, few nonzero taps.
+                    # Zero taps are fine otherwise: two zeros at each end matched on all keys
                     why = "fewer than two distinct nonzero magnitudes in a polyphase branch (all taps equal, one " \
                           "value per branch, or few nonzero taps)"
                 elif allpal:
@@ -455,14 +459,13 @@ class Plan:
                 if why:
                     _refuse(where + ".Numerator", ('FIR Decimator by %d with NumCycles %d and %s (branch k = taps k, '
                         'k+%d,...): the latency of NumCycles > 1 moves with the coefficient '
-                        'values (16 equal taps by 4 one step later in the engine; in native '
-                        'runs, equal-per-branch, zero-branch and asymmetric sets moved it by '
-                        '-3 to +75 steps); it was recorded to hold for symmetric sets with two '
+                        'values (equal-per-branch, zero-branch and asymmetric sets move it); it is '
+                        'verified only for symmetric sets with two '
                         'distinct nonzero magnitudes in every branch; use those, or NumCycles 1') % (self.dec, self.dec_nc, why, self.dec))
             self.lat = pal_lat if pal_lat is not None else tab[(n, sym)]
             self.period = self.dec_nc
             self.gap = GAPS.get(("decim", self.dec, n, sym)) if self.dec_nc == 1 else (0, self.lat)
-            self.l54 = self.dec_nc > 1 or (self.dec, n, sym) == (8, 8, True)
+            self.pinned_latency = self.dec_nc > 1 or (self.dec, n, sym) == (8, 8, True)
             if self.gap is None and not sym and self.dec in (2, 4) and self.dec_nc == 1:
                 # asymmetric D2 a = N + 2, D4 a = N, b = 5 (a + b = the latency table)
                 self.gap = (n + 2, 5) if self.dec == 2 else (n, 5)
@@ -486,29 +489,29 @@ class Plan:
                         % (n, ", ".join(map(str, NS))))
             self.lat = PS[nc][(n, sym)]
             self.period = nc
-            self.l54 = (nc, n, sym) in L54_KEYS
+            self.pinned_latency = (nc, n, sym) in PS_PINNED_KEYS
             # every valid input gives its output the table latency later, whatever the spacing
             # (>= NumCycles); ready (third output) is low for NumCycles - 1 steps after each valid input
             self.gap = (0, self.lat)
         if self.new_input and not getattr(self, "new_gaps", False) or self.anti and st != "Partly serial systolic":
-            # (an antisymmetric set: valid always 1 recorded, or the Partly serial rhythm, recordings)
+            # (an antisymmetric set: valid always 1, or the Partly serial rhythm)
             self.gap = None   # recorded with valid always high only: a gap is refused at run time
         self.serial = bt == "HDLFIRFilter" and st == "Partly serial systolic"
-        self._pin_lab2_28(bt, p, n, sym, ot, rm, ov, where)
+        self._pin_recorded_types(bt, p, n, sym, ot, rm, ov, where)
         # after a reset the partly serial filter gives its first len(c) valid outputs as 0; the
         # transposed filter was recorded with valid always high only
         self.reset_zero = len(self.c) if (self.reset and self.serial) else 0
         if self.reset and bt == "HDLFIRDecimator":
             # after a reset the decimator by 2 with the 6-tap set gives its first 3 valid outputs as
-            # 0 (3 = taps / factor is a guess, not recorded: only this setting is accepted); valid always high
+            # 0 (3 = taps / factor; the general rule is not known, so only this setting is accepted); valid always high
             self.reset_zero = 3
             self.gap = None
         if self.reset and st == "Direct form transposed":
             self.gap = None
         key = (getattr(self, "period", 1), n, sym)
         self.exact = self.serial and (key in PS_EXACT or self.reset) or self.dec_nc > 1
-        if self.l54:
-            # show these latencies on input sfix16_En15 with every other parameter at its library
+        if self.pinned_latency:
+            # these latencies are verified on input sfix16_En15 with every other parameter at its library
             # default (inherited coefficient and output types, Floor, no saturation, no reset port)
             odd = sorted(k for k, dv in (FIR_DEFAULTS if bt == "HDLFIRFilter" else DEC_DEFAULTS).items()
                          if dv is not None and k not in ("FilterStructure", "NumCycles", "DecimationFactor",
@@ -523,20 +526,17 @@ class Plan:
         self.ah_ok = (self.serial and key in PS_ALWAYS and not self.reset and tuple(x) == (1, 16, 15)
                       and (ct is None or (ct == (1, 16, 15) and key == (2, 6, True))))
         self.ah_period = 2 * min(self.period, n) if self.serial else 0
-        lab28 = (self.serial and key in PS_EXACT) or (bt == "HDLFIRDecimator" and (
+        pinned_type = (self.serial and key in PS_EXACT) or (bt == "HDLFIRDecimator" and (
             self.dec == 8 or (self.dec in (3, 4) and (n, sym) == (6, True))))
-        if lab28 and (tuple(x) != (1, 16, 15) or ct is not None):
-            # recordings (swap probe): the recordings latencies were recorded on input sfix16_En15 with the inherited
-            # coefficient type only
-            _refuse(where, 'this latency was recorded with input sfix16_En15 and the inherited coefficient type only'
-                    "")
+        if pinned_type and (tuple(x) != (1, 16, 15) or ct is not None):
+            # these latencies are verified on input sfix16_En15 with the inherited coefficient type only
+            _refuse(where, 'this latency was recorded with input sfix16_En15 and the inherited coefficient type only')
         self.ready_period = min(self.period, n) if self.serial else self.period
         self.where = where
 
 
-    def _pin_lab2_28(self, bt, p, n, sym, ot, rm, ov, where):
-        """recordings show its new latencies and explicit types in one setting each (review of
-        recordings): Partly serial NumCycles 4 with 6 symmetric taps and the FIR Decimator by 3 / 4 with 6
+    def _pin_recorded_types(self, bt, p, n, sym, ot, rm, ov, where):
+        """These latencies and explicit types are verified in one setting each: Partly serial NumCycles 4 with 6 symmetric taps and the FIR Decimator by 3 / 4 with 6
         symmetric taps only with fixdt(1,18,15) (Nearest; Floor or Nearest for the decimator), an explicit type on
         those structures with these taps only, saturation on the decimator by 2 with 6 symmetric taps,
         fixdt(1,16,15) and valid always high only."""
@@ -550,13 +550,11 @@ class Plan:
             elif not (six and ot == (1, 18, 15) and rm == "Nearest" and ov == "off") and \
                     not (six and ot is None and self.reset and rm == "Floor" and ov == "off"):
                 _refuse(where + ".OutputDataTypeStr", "Partly serial NumCycles 4: 6 symmetric taps and an explicit "
-                        'output type were recorded together only, with fixdt(1,18,15), Nearest, no saturation'
-                        "")
+                        'output type were recorded together only, with fixdt(1,18,15), Nearest, no saturation')
         if bt == "HDLFIRDecimator" and self.dec in (3, 4) and (six or ot is not None):
             if not (six and ot == (1, 18, 15) and rm in ("Floor", "Nearest") and ov == "off"):
                 _refuse(where + ".OutputDataTypeStr", "FIR Decimator by %d: 6 symmetric taps and an explicit output "
-                        'type were recorded together only, with fixdt(1,18,15), Floor or Nearest, no saturation'
-                        "" % self.dec)
+                        'type were recorded together only, with fixdt(1,18,15), Floor or Nearest, no saturation' % self.dec)
         if bt == "HDLFIRDecimator" and ov == "on":
             if not (self.dec == 2 and six and ot == (1, 16, 15)):
                 _refuse(where + ".overflowMode", "saturation on the FIR Decimator was recorded by 2 with 6 symmetric "
@@ -605,8 +603,7 @@ class Kernel:
         """valid high every step -- ready at t % P == 0 only; the inputs of t % P in (0, 1) taken."""
         self.ah = True
         if not valid:
-            _refuse(pl.where, 'valid 0 at step %d after an always-high start: recorded with valid always high only'
-                    "" % t)
+            _refuse(pl.where, 'valid 0 at step %d after an always-high start: recorded with valid always high only' % t)
         P = pl.ah_period
         if self.port == 2:
             return 1 if t % P == 0 else 0
@@ -639,12 +636,11 @@ class Kernel:
             # the output due at a reset step still comes out, then
             # every register clears and that step's input is not taken
             t = self.t
-            # review of recordings: valid at a reset step as recorded (the regular rhythm / always high), and serial
+            # valid at a reset step as verified (the regular rhythm / always high), and serial
             # resets only as recorded: from step 12, 13 or more steps apart, not while the zeros are coming out
             if pl.exact and bool(valid) != (t % pl.period == 0) or pl.gap is None and not pl.exact and not valid:
                 _refuse(pl.where, "valid %d at the reset step %d: not recorded" % (int(bool(valid)), t))
-            # (a reset while the zeroed outputs of the previous one come out restarts the count --
-            # 4 taps reset at 12 / 25, 8 taps at 25 / 50)
+            # (a reset while the zeroed outputs of the previous one come out restarts the count)
             if pl.reset_zero and not pl.serial and (t < 13 or (self.reset_at is not None and t - self.reset_at < 27)
                                                     or self.zero_left):
                 _refuse(pl.where, "reset at step %d: decimator resets were recorded from step 13 on, 27 or more steps "
@@ -682,8 +678,7 @@ class Kernel:
                     "recorded with valid always high only")
         ready = 1 if (self.last_valid is None or t - self.last_valid >= pl.ready_period) else 0
         if pl.serial and self.last_valid is not None and self.last_valid == getattr(self, "reset_at", None):
-            # after a reset ready is high again 2 steps on, whatever NumCycles (NumCycles 4,
-            # reset at 12: 1 0 1 1 1 ...)
+            # after a reset ready is high again 2 steps on, whatever NumCycles
             ready = 1 if t - self.last_valid >= 2 else 0
         if pl.exact and bool(valid) != (t % pl.period == 0):   # reset steps are handled above
             _refuse(pl.where, "valid %d at step %d: this configuration was recorded with valid exactly every %d steps "

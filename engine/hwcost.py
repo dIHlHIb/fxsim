@@ -6,8 +6,8 @@ FIR tap / Product, adders at the accumulator width, one register per delayed bit
                                a_w is the signal width, b_w the constant's (or second signal's) width
   adders: [w]   regs: [w]   cmps: [w]   muxes: [w]
 Two sources: verilog_inventory() reads HDL Coder Verilog (used for calibration), design_inventory() builds the
-same from a compiled engine design (used by the optimiser). Coefficients live in hwcost_model.json, fitted by
-the regression check on the calibration families only."""
+same from a compiled engine design (used by the optimiser). Coefficients live in hwcost_model.json, fitted on
+the calibration families only."""
 import json
 import math
 import os
@@ -155,7 +155,7 @@ def features(inv, rule):
         # (two's complement at its literal width); signal x signal: a_w x b_w
         size = bin(c % (1 << b_w)).count("1") * a_w if c is not None else a_w * b_w
         f["all_mult"] += size
-        f["const_mult" if c is not None else "var_mult"] += size   # v3: signal x signal costs differ
+        f["const_mult" if c is not None else "var_mult"] += size   # signal x signal costs differ
         t = dsp_tiles(a_w, b_w, c, rule)
         if t is None:
             f["lut_mult"] += size
@@ -177,7 +177,7 @@ def predict(inv, model=None, absorbed_bits=0):
     f["preadd_absorbed_bits"] = absorbed_bits
     out = {"features": f, "dsp": f["dsp"],
            # registers that only feed multipliers are taken into the DSP48E1 input registers together with the
-           # register before them (empirical rule of the calibration set: FF = reg_bits - 2 x mult-only bits)
+           # register before them (empirical rule: FF = reg_bits - 2 x mult-only bits)
            "ff_dsp": max(0, f["reg_bits"] - 2 * f["mult_only_reg_bits"]) if f["dsp"] else f["reg_bits"]}
     for target, coef in model["linear"].items():
         g = dict(f, adder_bits=f["adder_bits"] - absorbed_bits) if target == "lut_dsp" else f
@@ -355,7 +355,7 @@ def _cast_item(inner, out, p):
 
 
 # ---- structural terms, measured on the synthesised pre-add FIR stand-ins -------------------------
-# recordings. predict() above is the calibrated model and is unchanged; predict_struct() keeps
+# predict() above is the calibrated model; predict_struct() keeps
 # its coefficients and replaces three inventory quantities by structural ones:
 #   * Sum adders: the width of each stage of the HDL adder chain after aligning the operands to the accumulator
 #     (bits below both operands' LSB are a copy of one operand, bits above the accumulator MSB are discarded)
@@ -363,7 +363,7 @@ def _cast_item(inner, out, p):
 #   * pre-adds the DSP48E1 takes (preadd_absorbed) leave the fabric with their aligned width;
 #   * registers: only the bits some consumer reads (bit liveness along the delay chain) count; a register whose
 #     consumers are all absorbed pre-adds goes into the DSP input register, mult-only registers as before.
-# No coefficient is fitted to the stand-in measurements.
+# No coefficient is fitted to these structural terms.
 
 def _bit_span(t):
     """(lsb, msb) bit positions of a fixed-point type (msb = sign bit position for signed types)."""
@@ -484,8 +484,7 @@ def predict_struct(d, inv=None, model=None):
     absorbed_bits = sum(sum(stage.get(n, [w_])) for n, w_ in absorbed.items())
     out = predict(inv2, model, absorbed_bits=absorbed_bits)
     reg_live = sum(live.values())
-    # each absorbed register counted once: the multiplier-only delays (the old 2x proxy stood in for the chain's first
-    # stage) and the first stage of two-stage chains; same predictions on the 22 stand-in candidates, biquad FF 0
+    # each absorbed register counted once: the multiplier-only delays and the first stage of two-stage chains
     out["ff_dsp"] = max(0, reg_live - sum(into_dsp.values()) - sum(mult_only.values()) - sum(chain2.values())) \
         if out["dsp"] \
         else reg_live

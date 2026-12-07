@@ -1,6 +1,6 @@
 # Runnable examples for high-frequency blocks
 
-Save any JSON block below as `request.json` and run `python3 -I engine/fxgraph < request.json` from the package root. Successful simulations report the output values and types. The final three requests illustrate configurations that return `UNSUPPORTED`.
+Save any JSON block below as `request.json` and run `python3 -I engine/fxgraph < request.json` from the repository root. Successful simulations report the output values and types. The final three requests illustrate configurations that return `UNSUPPORTED`.
 
 ## Discrete Filter, Direct form II, every internal type inherited
 
@@ -18,7 +18,7 @@ Save any JSON block below as `request.json` and run `python3 -I engine/fxgraph <
     "type": "Outport"
    },
    "x": {
-    "type": "Inport"
+    "type": "Inport","SampleTime":"1"
    }
   },
   "lines": [
@@ -78,7 +78,7 @@ Save any JSON block below as `request.json` and run `python3 -I engine/fxgraph <
     "type": "Outport"
    },
    "x": {
-    "type": "Inport"
+    "type": "Inport","SampleTime":"1"
    }
   },
   "lines": [
@@ -137,7 +137,7 @@ Save any JSON block below as `request.json` and run `python3 -I engine/fxgraph <
     "type": "Outport"
    },
    "x": {
-    "type": "Inport"
+    "type": "Inport","SampleTime":"1"
    }
   },
   "lines": [
@@ -196,7 +196,7 @@ Save any JSON block below as `request.json` and run `python3 -I engine/fxgraph <
     "type": "Outport"
    },
    "x": {
-    "type": "Inport"
+    "type": "Inport","SampleTime":"1"
    }
   },
   "lines": [
@@ -257,7 +257,7 @@ Save any JSON block below as `request.json` and run `python3 -I engine/fxgraph <
     "type": "Outport"
    },
    "x": {
-    "type": "Inport"
+    "type": "Inport","SampleTime":"1"
    }
   },
   "lines": [
@@ -314,7 +314,7 @@ Save any JSON block below as `request.json` and run `python3 -I engine/fxgraph <
     "type": "Outport"
    },
    "x": {
-    "type": "Inport"
+    "type": "Inport","SampleTime":"1"
    }
   },
   "lines": [
@@ -382,7 +382,7 @@ Save any JSON block below as `request.json` and run `python3 -I engine/fxgraph <
     "type": "Outport"
    },
    "v": {
-    "type": "Inport"
+    "type": "Inport","SampleTime":"1"
    }
   },
   "lines": [
@@ -517,7 +517,7 @@ Save any JSON block below as `request.json` and run `python3 -I engine/fxgraph <
 
 ## Refusals
 
-### Lattice MA after a fast-to-slow Rate Transition (multirate: not recorded)
+### Lattice MA after a fast-to-slow Rate Transition (multirate: not verified)
 
 ```json
 {
@@ -576,14 +576,14 @@ Save any JSON block below as `request.json` and run `python3 -I engine/fxgraph <
 }
 ```
 
-### HDL NCO, LUTCompress on with a 14-bit quantiser (not recorded)
+### HDL NCO, LUTCompress on with a 14-bit quantiser into fixdt(1,18,13) (not verified)
 
 ```json
 {
  "design": {
   "blocks": {
    "v": {
-    "type": "Inport"
+    "type": "Inport","SampleTime":"1"
    },
    "N": {
     "type": "HDLNCO",
@@ -591,7 +591,9 @@ Save any JSON block below as `request.json` and run `python3 -I engine/fxgraph <
     "PhaseIncrement": "517",
     "DitherSource": "None",
     "LUTCompress": "on",
-    "NumQuantizerAccumulatorBits": "14"
+    "NumQuantizerAccumulatorBits": "14",
+    "OutputWL": "18",
+    "OutputFL": "13"
    },
    "y": {
     "type": "Outport"
@@ -634,14 +636,14 @@ Save any JSON block below as `request.json` and run `python3 -I engine/fxgraph <
 }
 ```
 
-### HDL Counter with a reset port at CountSampTime 2, its input at the base step (not recorded)
+### HDL Counter with a reset port at CountSampTime 2, its input at the base step (not verified)
 
 ```json
 {
  "design": {
   "blocks": {
    "r": {
-    "type": "Inport"
+    "type": "Inport","SampleTime":"1"
    },
    "C": {
     "type": "HDLCounter",

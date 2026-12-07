@@ -1,4 +1,4 @@
-"""Python spellings of the recordings binary-point fi operations."""
+"""Python spellings of the binary-point fi operations."""
 from dataclasses import asdict, dataclass
 from functools import lru_cache
 import os
@@ -8,7 +8,7 @@ from ._backend import FxError, core, options, require, root
 
 @dataclass(frozen=True)
 class numerictype(_fixed.numerictype):
-    """Binary-point type for the recordings arithmetic core, including wide intermediates."""
+    """Binary-point type for the arithmetic core, including wide intermediates."""
 
     def __post_init__(self):
         s, w, f = self.SignednessBool, self.WordLength, self.FractionLength
@@ -213,10 +213,14 @@ def dot(a, b):
     local = _math_for(a, b)
     fm = local or fimath()
     require(fm.SumMode == "FullPrecision" or fm.OverflowAction == "Wrap" or not fm.CastBeforeSum,
-            "dot", "Saturating limited-precision accumulation with CastBeforeSum is outside the recorded safe subset.")
+            "dot", "Saturating limited-precision accumulation with CastBeforeSum is outside the supported safe subset.")
     def vec(x):
         return dict(x.numerictype.record(), bins=[x._bits(i)["bin"] for i in range(len(x))])
-    ans = _engine().eval_case(dict(op="dot", fm=fm.record(), av=vec(a), bv=vec(b)))
+    try:
+        ans = _engine().eval_case(dict(op="dot", fm=fm.record(), av=vec(a), bv=vec(b)))
+    except ValueError as exc:
+        # an engine refusal (for example a product rounding beyond its saturating product type): its own code
+        raise FxError(getattr(exc, "code", "UNSUPPORTED"), "dot", str(exc).split(": ", 1)[-1]) from exc
     return _convert_results([ans], local)
 
 

@@ -1,0 +1,4691 @@
+{
+"042fde15c6d03976b24ea620f8a481e78ccff79b5733f6153ee96eb9161ce67f": {
+"design": {
+"blocks": {
+"B": {
+"ApplyAccurateEfficientRounding": "off",
+"ApplyFullPrecisionForLinearInterpolation": "off",
+"BeginIndexSearchUsingPreviousIndexResult": "off",
+"BreakpointsForDimension1": "[5.25 8.5]",
+"BreakpointsForDimension1DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension1Source": "Dialog",
+"BreakpointsForDimension2": "[3.0625 7.6875]",
+"BreakpointsForDimension2DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension2Source": "Dialog",
+"BreakpointsForDimension3": "[-22.03515625 -11.19140625 -5.26953125 -0.18359375]",
+"BreakpointsForDimension3DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension3Source": "Dialog",
+"BreakpointsSpecification": "Explicit values",
+"DataSpecification": "Table and breakpoints",
+"DiagnosticForOutOfRangeInput": "None",
+"ExtrapMethod": "Clip",
+"FractionDataTypeStr": "Inherit: Inherit via internal rule",
+"IndexSearchMethod": "Binary search",
+"InputSameDT": "off",
+"IntermediateResultsDataTypeStr": "Inherit: Same as output",
+"InternalRulePriority": "Speed",
+"InterpMethod": "Linear point-slope",
+"LockScale": "off",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "fixdt(1,16,0)",
+"RndMeth": "Simplest",
+"SampleTime": "-1",
+"SaturateOnIntegerOverflow": "off",
+"SupportTunableTableSize": "off",
+"Table": "reshape([-1.4354 -0.9721 1.6396 -1.0033 -1.7813 -0.8215 0.5169 0.7096 -0.0781 1.4144 0.1763 -1.2067 1.2846 -0.6222 -0.2439 -0.7908],[2 2 4])",
+"TableDataTypeStr": "fixdt(1,16,14)",
+"TableSource": "Dialog",
+"UseLastTableValue": "off",
+"UseOneInputPortForAllInputData": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-01",
+"receipt": "listed-01"
+},
+"067d5bde54c42a0f2ae49b8de381bd67b6054ec80be206b0245099cf77c787cc": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-3.20001220703125 -1.60003662109375 0.0 1.5999755859375 3.199951171875]",
+"ExtrapMethod": "Clip",
+"InterpMethod": "Linear point-slope",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "[-94.92411041259766 -93.89613342285156 22.287067413330078 82.60184478759766 3.381256103515625]",
+"TableDataTypeStr": "fixdt(1,26,18)",
+"UseLastTableValue": "off",
+"type": "Lookup1D"
+},
+"D": {
+"Gain": "0.75",
+"OutDataTypeStr": "Inherit: Inherit via internal rule",
+"ParamDataTypeStr": "fixdt(1,16,14)",
+"type": "Gain"
+},
+"x1": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 1,
+"dst": "D",
+"src": "B"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "D"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-02",
+"receipt": "listed-02"
+},
+"06e216c2a0ccc7c50c6d7a7ed1259c9ff229c549888d13ee16943e920b5ed95d": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-2.66796875 0.0 2.6640625]",
+"BreakpointsForDimension2": "[-682.75 0.0 682.5]",
+"ExtrapMethod": "Clip",
+"InputSameDT": "off",
+"InterpMethod": "Linear point-slope",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "reshape([14.25 -39.75 62.5 69.0 38.25 -77.75 -5.5 87.5 -56.25],[3 3])",
+"TableDataTypeStr": "fixdt(1,10,2)",
+"UseLastTableValue": "off",
+"type": "Lookup2D"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-03",
+"receipt": "listed-03"
+},
+"077350f9230faed1fdb018aebc70bfd8ca2f2c39c1b8b09dd4174b1d6b6004d8": {
+"design": {
+"blocks": {
+"B": {
+"ApplyAccurateEfficientRounding": "off",
+"ApplyFullPrecisionForLinearInterpolation": "off",
+"BeginIndexSearchUsingPreviousIndexResult": "off",
+"BreakpointsForDimension1": "[-45.37109375 -34.0234375 38.05078125]",
+"BreakpointsForDimension1DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension1Source": "Dialog",
+"BreakpointsForDimension2": "[-1.6328125 -0.87890625 1.01171875]",
+"BreakpointsForDimension2DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension2Source": "Dialog",
+"BreakpointsForDimension3": "[2.9375 4.0625 5.5625]",
+"BreakpointsForDimension3DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension3Source": "Dialog",
+"BreakpointsSpecification": "Explicit values",
+"DataSpecification": "Table and breakpoints",
+"DiagnosticForOutOfRangeInput": "None",
+"ExtrapMethod": "Clip",
+"FractionDataTypeStr": "Inherit: Inherit via internal rule",
+"IndexSearchMethod": "Binary search",
+"InputSameDT": "off",
+"IntermediateResultsDataTypeStr": "Inherit: Same as output",
+"InternalRulePriority": "Speed",
+"InterpMethod": "Linear point-slope",
+"LockScale": "off",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "Inherit: Same as first input",
+"RndMeth": "Simplest",
+"SampleTime": "-1",
+"SaturateOnIntegerOverflow": "on",
+"SupportTunableTableSize": "off",
+"Table": "reshape([14.01513671875 10.671875 5.13916015625 0.17529296875 3.056884765625 4.055908203125 11.768310546875 5.468994140625 10.66552734375 5.272705078125 13.775146484375 14.173583984375 6.16162109375 4.9501953125 0.276123046875 0.46728515625 2.323486328125 3.5712890625 14.20654296875 3.005126953125 1.02490234375 1.193603515625 2.95166015625 5.1962890625 14.13671875 3.643798828125 1.228515625],[3 3 3])",
+"TableDataTypeStr": "fixdt(0,16,12)",
+"TableSource": "Dialog",
+"UseLastTableValue": "on",
+"UseOneInputPortForAllInputData": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-04",
+"receipt": "listed-04"
+},
+"0de77cc0d0dc789275ffde8eb294b4f540cefe68e80aade31ebccc697ba70b91": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-6.4000244140625 -3.20001220703125 0.0 3.199951171875 6.39996337890625]",
+"ExtrapMethod": "Clip",
+"InterpMethod": "Linear point-slope",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "[-80.0 81.5 99.5 -33.0 -93.5]",
+"TableDataTypeStr": "fixdt(1,10,1)",
+"UseLastTableValue": "on",
+"type": "Lookup1D"
+},
+"D": {
+"Gain": "0.75",
+"OutDataTypeStr": "Inherit: Inherit via internal rule",
+"ParamDataTypeStr": "fixdt(1,16,14)",
+"type": "Gain"
+},
+"x1": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 1,
+"dst": "D",
+"src": "B"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "D"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "ASIC/FPGA->ASIC/FPGA"
+},
+"id": "listed-05",
+"receipt": "listed-05"
+},
+"0e0144ff3eb33d08f370046f894dd7c324d59c002631185f3ce244c22d136093": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[298.75 970.5]",
+"ExtrapMethod": "Clip",
+"IntermediateResultsDataTypeStr": "fixdt(1,8,0)",
+"InterpMethod": "Linear point-slope",
+"OutDataTypeStr": "fixdt(0,16,0)",
+"RndMeth": "Zero",
+"SaturateOnIntegerOverflow": "on",
+"Table": "[2.875 3.9375]",
+"TableDataTypeStr": "fixdt(1,8,4)",
+"type": "Lookup1D"
+},
+"x": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dst": "B",
+"src": "x"
+},
+{
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_b",
+"hw": null,
+"id": "listed-06",
+"receipt": "listed-06"
+},
+"10e99b0e05fdcae666a09daa18090ca62b1f220441130c0ccaccbfefe0551ded": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-21.375 0.0 21.25]",
+"BreakpointsForDimension2": "[-1.33349609375 0.0 1.3330078125]",
+"ExtrapMethod": "Clip",
+"InputSameDT": "off",
+"InterpMethod": "Linear point-slope",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "reshape([-97.09375 95.953125 -13.21875 -21.890625 27.625 -68.28125 -7.09375 -85.875 -94.84375],[3 3])",
+"TableDataTypeStr": "fixdt(1,14,6)",
+"UseLastTableValue": "off",
+"type": "Lookup2D"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-07",
+"receipt": "listed-07"
+},
+"14dbc054acec0c84ac6c8ad791ad479707bbb2e5d2a3207d1170d20b5be38b09": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[0.1240234375 0.12890625 0.1337890625 0.138671875 0.1435546875 0.1484375 0.1533203125]",
+"ExtrapMethod": "Clip",
+"InterpMethod": "Linear point-slope",
+"OutDataTypeStr": "fixdt(1,8,2)",
+"RndMeth": "Round",
+"Table": "[-5.4375 -2.125 1.0 1.3125 3.8125 4.5 6.25]",
+"TableDataTypeStr": "fixdt(1,8,4)",
+"type": "Lookup1D"
+},
+"x": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dst": "B",
+"src": "x"
+},
+{
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_b",
+"hw": null,
+"id": "listed-08",
+"receipt": "listed-08"
+},
+"17e3e586bf4c138c875f09f639e46a614e8fa61eec2e6caca752f4ed690c11d0": {
+"design": {
+"blocks": {
+"B": {
+"ApplyAccurateEfficientRounding": "off",
+"ApplyFullPrecisionForLinearInterpolation": "off",
+"BeginIndexSearchUsingPreviousIndexResult": "off",
+"BreakpointsForDimension1": "[11.8125 15.1875]",
+"BreakpointsForDimension1DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension1Source": "Dialog",
+"BreakpointsForDimension2": "[-9697.0 5730.0]",
+"BreakpointsForDimension2DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension2Source": "Dialog",
+"BreakpointsForDimension3": "[31.62890625 51.15234375 117.0078125 121.92578125]",
+"BreakpointsForDimension3DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension3Source": "Dialog",
+"BreakpointsSpecification": "Explicit values",
+"DataSpecification": "Table and breakpoints",
+"DiagnosticForOutOfRangeInput": "None",
+"ExtrapMethod": "Clip",
+"FractionDataTypeStr": "Inherit: Inherit via internal rule",
+"IndexSearchMethod": "Binary search",
+"InputSameDT": "off",
+"IntermediateResultsDataTypeStr": "Inherit: Same as output",
+"InternalRulePriority": "Speed",
+"InterpMethod": "Linear point-slope",
+"LockScale": "off",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "fixdt(1,16,8)",
+"RndMeth": "Zero",
+"SampleTime": "-1",
+"SaturateOnIntegerOverflow": "off",
+"SupportTunableTableSize": "off",
+"Table": "reshape([1.84375 3.453125 3.21875 0.203125 2.890625 2.75 1.640625 0.375 0.28125 1.125 3.515625 1.578125 0.46875 2.765625 1.8125 0.5],[2 2 4])",
+"TableDataTypeStr": "fixdt(0,8,6)",
+"TableSource": "Dialog",
+"UseLastTableValue": "off",
+"UseOneInputPortForAllInputData": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-09",
+"receipt": "listed-09"
+},
+"19445612e117432595a7c212fcfa3eeb5e548ed4030e6acc1d0678815c12df93": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[0.0 0.125 0.375]",
+"ExtrapMethod": "Clip",
+"InterpMethod": "Nearest",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"RndMeth": "Nearest",
+"Table": "[0.159 1.5 3.156]",
+"TableDataTypeStr": "fixdt(1,16,10)",
+"UseLastTableValue": "off",
+"type": "Lookup1D"
+},
+"D": {
+"InitialCondition": "0",
+"type": "UnitDelay"
+},
+"x": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x"
+},
+{
+"dport": 1,
+"dst": "D",
+"src": "B"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "D"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-10",
+"receipt": "listed-10"
+},
+"1c7b6ec14e1e78ce0c7bd032589476c216034a4113baf720930ee9d87165a188": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-683.0 0.0 682.0]",
+"BreakpointsForDimension2": "[-682.6875 0.0 682.625]",
+"ExtrapMethod": "Clip",
+"InputSameDT": "off",
+"InterpMethod": "Linear point-slope",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "reshape([-6261.4375 6424.9375 3129.0625 12028.9375 -12997.875 7198.3125 6996.0625 -507.375 12035.625],[3 3])",
+"TableDataTypeStr": "fixdt(1,19,4)",
+"UseLastTableValue": "off",
+"type": "Lookup2D"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-11",
+"receipt": "listed-11"
+},
+"234d43c8770fbaf72629db155b3de3b23869edf6e499885c3a36dd4a572c62b8": {
+"design": {
+"blocks": {
+"B": {
+"ApplyAccurateEfficientRounding": "off",
+"ApplyFullPrecisionForLinearInterpolation": "off",
+"BeginIndexSearchUsingPreviousIndexResult": "off",
+"BreakpointsForDimension1": "[147.36328125 207.8984375]",
+"BreakpointsForDimension1DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension1Source": "Dialog",
+"BreakpointsForDimension2": "[1.0078125 1.6328125]",
+"BreakpointsForDimension2DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension2Source": "Dialog",
+"BreakpointsForDimension3": "[-24416.0 -22934.0 -10486.0 -5238.0]",
+"BreakpointsForDimension3DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension3Source": "Dialog",
+"BreakpointsSpecification": "Explicit values",
+"DataSpecification": "Table and breakpoints",
+"DiagnosticForOutOfRangeInput": "None",
+"ExtrapMethod": "Clip",
+"FractionDataTypeStr": "Inherit: Inherit via internal rule",
+"IndexSearchMethod": "Binary search",
+"InputSameDT": "off",
+"IntermediateResultsDataTypeStr": "Inherit: Same as output",
+"InternalRulePriority": "Speed",
+"InterpMethod": "Linear point-slope",
+"LockScale": "off",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "fixdt(1,16,8)",
+"RndMeth": "Nearest",
+"SampleTime": "-1",
+"SaturateOnIntegerOverflow": "on",
+"SupportTunableTableSize": "off",
+"Table": "reshape([13.3017 12.0947 5.3535 5.3145 0.3059 11.4636 14.3307 1.9412 11.2341 0.3184 8.2694 1.2525 14.0973 13.4675 0.3446 12.2368],[2 2 4])",
+"TableDataTypeStr": "fixdt(0,16,12)",
+"TableSource": "Dialog",
+"UseLastTableValue": "off",
+"UseOneInputPortForAllInputData": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-12",
+"receipt": "listed-12"
+},
+"288621c273a7d1a064b18178bf36c779db098bd9c97a0b0fff948f6e51473b1d": {
+"design": {
+"blocks": {
+"B": {
+"ApplyAccurateEfficientRounding": "off",
+"ApplyFullPrecisionForLinearInterpolation": "off",
+"BeginIndexSearchUsingPreviousIndexResult": "off",
+"BreakpointsForDimension1": "[83.26171875 109.9921875]",
+"BreakpointsForDimension1DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension1Source": "Dialog",
+"BreakpointsForDimension2": "[-3.8125 4.3125]",
+"BreakpointsForDimension2DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension2Source": "Dialog",
+"BreakpointsForDimension3": "[6497.0 10092.0 13162.0 21586.0]",
+"BreakpointsForDimension3DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension3Source": "Dialog",
+"BreakpointsSpecification": "Explicit values",
+"DataSpecification": "Table and breakpoints",
+"DiagnosticForOutOfRangeInput": "None",
+"ExtrapMethod": "Clip",
+"FractionDataTypeStr": "Inherit: Inherit via internal rule",
+"IndexSearchMethod": "Binary search",
+"InputSameDT": "off",
+"IntermediateResultsDataTypeStr": "Inherit: Same as output",
+"InternalRulePriority": "Speed",
+"InterpMethod": "Linear point-slope",
+"LockScale": "off",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "fixdt(1,16,3)",
+"RndMeth": "Simplest",
+"SampleTime": "-1",
+"SaturateOnIntegerOverflow": "off",
+"SupportTunableTableSize": "off",
+"Table": "reshape([-1.559 -0.9364 0.6009 0.6627 0.7636 1.0426 1.6751 1.1666 0.815 1.2768 -1.1669 -1.3569 -1.1386 1.1557 -1.7331 -0.122],[2 2 4])",
+"TableDataTypeStr": "fixdt(1,16,14)",
+"TableSource": "Dialog",
+"UseLastTableValue": "off",
+"UseOneInputPortForAllInputData": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-13",
+"receipt": "listed-13"
+},
+"29af9d790538d43a03c982b57ca05e6e4e1533a20df46f2f6005bb030e208aaa": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-341.5 0.0 341.0]",
+"BreakpointsForDimension2": "[-10.75 0.0 10.5]",
+"BreakpointsForDimension3": "[-42.671875 0.0 42.65625]",
+"ExtrapMethod": "Clip",
+"InputSameDT": "off",
+"InterpMethod": "Linear point-slope",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "reshape([9060.375 3499.9375 -6733.4375 -14454.75 2854.5625 3206.125 13716.875 2554.375 21009.3125 21582.0 -5121.0625 15905.0 17387.5625 23141.4375 11295.875 16994.5 -15414.125 15750.5625 19757.5625 -969.1875 -19948.9375 -18907.4375 -9187.5625 8257.3125 -9973.0 5266.75 -6017.6875],[3 3 3])",
+"TableDataTypeStr": "fixdt(1,20,4)",
+"UseLastTableValue": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-14",
+"receipt": "listed-14"
+},
+"29f45e957fa474f8ead7f752bbcea1a7076d297d7396ff8d829af2ea4ec9af80": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-2.666748046875 0.0 2.66650390625]",
+"BreakpointsForDimension2": "[-21.33349609375 0.0 21.3330078125]",
+"ExtrapMethod": "Clip",
+"InputSameDT": "off",
+"InterpMethod": "Linear point-slope",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "reshape([18.3685302734375 -16.4639892578125 -5.62841796875 23.2633056640625 22.0877685546875 -18.676513671875 17.6649169921875 19.7822265625 2.3126220703125],[3 3])",
+"TableDataTypeStr": "fixdt(1,19,13)",
+"UseLastTableValue": "on",
+"type": "Lookup2D"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-15",
+"receipt": "listed-15"
+},
+"2b2a8300527c2b6404057ce3775cbf4d660183579e1f1b8653aa379a773d4b45": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-21.34375 0.0 21.3125]",
+"BreakpointsForDimension2": "[-85.5 0.0 85.0]",
+"BreakpointsForDimension3": "[-21845.5 0.0 21845.0]",
+"ExtrapMethod": "Clip",
+"InputSameDT": "off",
+"InterpMethod": "Linear point-slope",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "reshape([1597131.5 -1111120.0 -1355583.5 1620960.5 -1432150.5 356223.5 -1598497.0 -1546938.0 -1513547.0 -224874.5 -780278.0 1072854.5 827985.5 640055.5 -140142.5 1482621.5 125393.0 1058968.5 1330434.5 222053.0 -1242830.0 957498.5 -531409.0 1010841.5 1427633.5 -1585099.5 1466303.0],[3 3 3])",
+"TableDataTypeStr": "fixdt(1,23,1)",
+"UseLastTableValue": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-16",
+"receipt": "listed-16"
+},
+"41e14365f7aeb7a0ecf6027889685ff69f72fa7e4de9d880c9b6c1adf83c794a": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-6.802508 -1.7735 3.89668]",
+"BreakpointsForDimension2": "[-7.107308 -3.173378 0.632449 4.831496]",
+"BreakpointsForDimension3": "[-7.132668 -3.401616 0.717161 4.79226]",
+"ExtrapMethod": "Clip",
+"InterpMethod": "Linear point-slope",
+"NumberOfTableDimensions": "3",
+"Table": "reshape([-0.53568 -0.64533 0.86291 1.20181 -0.93452 -1.77834 -0.09712 -1.04843 0.75541 -1.12467 -0.43037 1.26497 -1.55191 -0.4351 -0.45211 -1.17301 0.30797 1.26501 -1.60308 -0.76141 -0.96418 -0.4392 0.62798 1.69219 0.52378 0.13427 0.74752 0.36715 -0.35053 -0.11755 0.67926 0.20601 -0.35892 -1.8646 0.49624 0.08367 -0.18032 1.78975 -1.72398 1.59903 -0.22658 -1.34314 0.91956 -1.38495 1.57329 0.46849 -1.48116 1.47069],[3 4 4])",
+"TableDataTypeStr": "fixdt(1,16,14)",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "ASIC/FPGA->ASIC/FPGA"
+},
+"id": "listed-17",
+"receipt": "listed-17"
+},
+"42c9e733f4147a33585a06a3d5ce5e721febc863956700e78ca30f0484628ac0": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[0.0 0.125 0.375]",
+"ExtrapMethod": "Clip",
+"InterpMethod": "Nearest",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"RndMeth": "Nearest",
+"Table": "[0.159 1.5 3.156]",
+"TableDataTypeStr": "fixdt(1,16,10)",
+"UseLastTableValue": "off",
+"type": "Lookup1D"
+},
+"D": {
+"Inputs": "++",
+"type": "Sum"
+},
+"K": {
+"OutDataTypeStr": "fixdt(1,16,8)",
+"Value": "0.5",
+"type": "Constant"
+},
+"x": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x"
+},
+{
+"dport": 1,
+"dst": "D",
+"src": "B"
+},
+{
+"dport": 2,
+"dst": "D",
+"src": "K"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "D"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-18",
+"receipt": "listed-18"
+},
+"455cd70b4d124ed1607fbc111b2dedc9dadb7860cf73346a2f1c07c59becbf1e": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-21.34375 0.0 21.3125]",
+"BreakpointsForDimension2": "[-2.6669921875 0.0 2.666015625]",
+"ExtrapMethod": "Clip",
+"InputSameDT": "off",
+"InterpMethod": "Linear point-slope",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "reshape([-99.5 413.5 -569.0 -175.5 -778.0 -729.5 -668.5 -727.0 761.5],[3 3])",
+"TableDataTypeStr": "fixdt(1,12,1)",
+"UseLastTableValue": "off",
+"type": "Lookup2D"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-19",
+"receipt": "listed-19"
+},
+"4adae269b4fa06fc7d7359184098ca00fa3c87a9f0ffc4ff0494e855862b22ba": {
+"design": {
+"blocks": {
+"B": {
+"ApplyAccurateEfficientRounding": "off",
+"ApplyFullPrecisionForLinearInterpolation": "off",
+"BreakpointsForDimension1": "[-102.40625 1.171875 95.99609375]",
+"BreakpointsForDimension1DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension2": "[-102.40625 1.171875 95.99609375]",
+"BreakpointsForDimension2DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension3": "[-102.40625 1.171875 95.99609375]",
+"BreakpointsForDimension3DataTypeStr": "Inherit: Same as corresponding input",
+"ExtrapMethod": "Clip",
+"FractionDataTypeStr": "Inherit: Inherit via internal rule",
+"IndexSearchMethod": "Binary search",
+"InputSameDT": "on",
+"IntermediateResultsDataTypeStr": "Inherit: Inherit via internal rule",
+"InternalRulePriority": "Speed",
+"InterpMethod": "Linear point-slope",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "uint8",
+"RndMeth": "Floor",
+"SaturateOnIntegerOverflow": "off",
+"Table": "reshape([5.0 252.0 22.0 158.0 0.0 251.0 82.0 236.0 125.0 17.0 240.0 55.0 187.0 3.0 247.0 115.0 213.0 43.0 0.0 252.0 18.0 156.0 0.0 252.0 82.0 230.0 127.0],[3 3 3])",
+"TableDataTypeStr": "uint8",
+"UseLastTableValue": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-20",
+"receipt": "listed-20"
+},
+"4e58c316bb159047c7f8df7f50a895862d12787217ec36a966607d22b9d063c7": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[0.0 131074.0]",
+"ExtrapMethod": "Clip",
+"InterpMethod": "Nearest",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"RndMeth": "Floor",
+"Table": "[1 2]",
+"TableDataTypeStr": "fixdt(1,16,10)",
+"UseLastTableValue": "off",
+"type": "Lookup1D"
+},
+"x": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "ASIC/FPGA->ASIC/FPGA"
+},
+"id": "listed-21",
+"receipt": "listed-21"
+},
+"53b5cc062ef0f0fd379517804edab7b5884b7fd1acd534fe1756a592156b4c01": {
+"design": {
+"blocks": {
+"B": {
+"ApplyAccurateEfficientRounding": "off",
+"ApplyFullPrecisionForLinearInterpolation": "off",
+"BeginIndexSearchUsingPreviousIndexResult": "off",
+"BreakpointsForDimension1": "[-4.375 -2.8125 -2.125]",
+"BreakpointsForDimension1DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension1Source": "Dialog",
+"BreakpointsForDimension2": "[-0.79296875 -0.640625 -0.078125]",
+"BreakpointsForDimension2DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension2Source": "Dialog",
+"BreakpointsForDimension3": "[-3705.0 -2001.0 -1022.0]",
+"BreakpointsForDimension3DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension3Source": "Dialog",
+"BreakpointsSpecification": "Explicit values",
+"DataSpecification": "Table and breakpoints",
+"DiagnosticForOutOfRangeInput": "None",
+"ExtrapMethod": "Clip",
+"FractionDataTypeStr": "Inherit: Inherit via internal rule",
+"IndexSearchMethod": "Binary search",
+"InputSameDT": "off",
+"IntermediateResultsDataTypeStr": "Inherit: Same as output",
+"InternalRulePriority": "Speed",
+"InterpMethod": "Linear point-slope",
+"LockScale": "off",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "fixdt(1,16,8)",
+"RndMeth": "Nearest",
+"SampleTime": "-1",
+"SaturateOnIntegerOverflow": "on",
+"SupportTunableTableSize": "off",
+"Table": "reshape([12.042724609375 0.66796875 11.439697265625 4.734619140625 9.841796875 3.622314453125 1.561767578125 1.5830078125 5.930908203125 11.2890625 9.874267578125 9.69091796875 8.9248046875 6.288330078125 10.29736328125 9.966796875 9.96142578125 12.111328125 8.561279296875 0.102294921875 13.510009765625 5.38623046875 6.181396484375 5.2548828125 1.238037109375 3.842529296875 14.1884765625],[3 3 3])",
+"TableDataTypeStr": "fixdt(0,16,12)",
+"TableSource": "Dialog",
+"UseLastTableValue": "off",
+"UseOneInputPortForAllInputData": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-22",
+"receipt": "listed-22"
+},
+"55495aee343ea3814cc39f2ba23b161069bb403ddb56c45df5abe45573868c26": {
+"design": {
+"blocks": {
+"B": {
+"ApplyAccurateEfficientRounding": "off",
+"ApplyFullPrecisionForLinearInterpolation": "off",
+"BeginIndexSearchUsingPreviousIndexResult": "off",
+"BreakpointsForDimension1": "[2.875 10.0625]",
+"BreakpointsForDimension1DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension1Source": "Dialog",
+"BreakpointsForDimension2": "[-100.03125 -58.54296875]",
+"BreakpointsForDimension2DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension2Source": "Dialog",
+"BreakpointsForDimension3": "[-2294.625 -1099.875 -125.75 523.75]",
+"BreakpointsForDimension3DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension3Source": "Dialog",
+"BreakpointsSpecification": "Explicit values",
+"DataSpecification": "Table and breakpoints",
+"DiagnosticForOutOfRangeInput": "None",
+"ExtrapMethod": "Clip",
+"FractionDataTypeStr": "Inherit: Inherit via internal rule",
+"IndexSearchMethod": "Binary search",
+"InputSameDT": "off",
+"IntermediateResultsDataTypeStr": "Inherit: Same as output",
+"InternalRulePriority": "Speed",
+"InterpMethod": "Linear point-slope",
+"LockScale": "off",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "fixdt(1,16,8)",
+"RndMeth": "Simplest",
+"SampleTime": "-1",
+"SaturateOnIntegerOverflow": "on",
+"SupportTunableTableSize": "off",
+"Table": "reshape([11.3038 13.2814 2.7318 0.4495 10.7597 4.3407 0.038 3.9679 2.1957 13.0119 3.7481 6.1337 2.6142 9.765 4.3245 5.5436],[2 2 4])",
+"TableDataTypeStr": "fixdt(0,16,12)",
+"TableSource": "Dialog",
+"UseLastTableValue": "on",
+"UseOneInputPortForAllInputData": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-23",
+"receipt": "listed-23"
+},
+"5565d42cba259b59343dc1deb267c1eaead4b1f51ceddb60af38c4f10d9305b7": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[0.0 0.1875]",
+"BreakpointsForDimension2": "[0.0 0.3125]",
+"BreakpointsForDimension3": "[0.0 0.4375]",
+"ExtrapMethod": "Clip",
+"InternalRulePriority": "Speed",
+"InterpMethod": "Linear point-slope",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "fixdt(1,16,8)",
+"RndMeth": "Zero",
+"SaturateOnIntegerOverflow": "off",
+"Table": "reshape([0.0 0.046875 0.046875 0.0 0.046875 0.0 0.0 0.046875],[2 2 2])",
+"TableDataTypeStr": "fixdt(1,8,6)",
+"UseLastTableValue": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-24",
+"receipt": "listed-24"
+},
+"559b2b64fb0ad1d08e213bf2ea0014002400d60fefbec82d8ad496143dac1d06": {
+"design": {
+"blocks": {
+"B": {
+"ApplyAccurateEfficientRounding": "off",
+"ApplyFullPrecisionForLinearInterpolation": "off",
+"BeginIndexSearchUsingPreviousIndexResult": "off",
+"BreakpointsForDimension1": "[102.08984375 153.9609375]",
+"BreakpointsForDimension1DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension1Source": "Dialog",
+"BreakpointsForDimension2": "[-21.6875 23.65625]",
+"BreakpointsForDimension2DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension2Source": "Dialog",
+"BreakpointsForDimension3": "[-2215.5 -2037.125 -1793.125 -1753.125]",
+"BreakpointsForDimension3DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension3Source": "Dialog",
+"BreakpointsSpecification": "Explicit values",
+"DataSpecification": "Table and breakpoints",
+"DiagnosticForOutOfRangeInput": "None",
+"ExtrapMethod": "Clip",
+"FractionDataTypeStr": "Inherit: Inherit via internal rule",
+"IndexSearchMethod": "Binary search",
+"InputSameDT": "off",
+"IntermediateResultsDataTypeStr": "Inherit: Same as output",
+"InternalRulePriority": "Speed",
+"InterpMethod": "Linear point-slope",
+"LockScale": "off",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "fixdt(1,10,8)",
+"RndMeth": "Simplest",
+"SampleTime": "-1",
+"SaturateOnIntegerOverflow": "off",
+"SupportTunableTableSize": "off",
+"Table": "reshape([-0.708 -0.8204 -0.3518 1.2921 -1.3392 -0.1016 1.6339 -0.7282 1.1088 -0.8564 1.6488 -1.3931 -1.6923 0.0661 0.0985 -0.1419],[2 2 4])",
+"TableDataTypeStr": "fixdt(1,16,14)",
+"TableSource": "Dialog",
+"UseLastTableValue": "off",
+"UseOneInputPortForAllInputData": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-25",
+"receipt": "listed-25"
+},
+"59715d822b754d04bbacdd668c78bf1fca74fc4b8cd53bf7fc862bce5750b5b5": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[0.0 0.00390625 0.78515625 0.9921875 0.99609375]",
+"ExtrapMethod": "Clip",
+"InterpMethod": "Linear point-slope",
+"OutDataTypeStr": "fixdt(1,16,0)",
+"RndMeth": "Floor",
+"Table": "[0.06640625 1.7734375 0.43359375 0.18359375 0.1015625]",
+"TableDataTypeStr": "fixdt(0,9,8)",
+"type": "Lookup1D"
+},
+"x": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dst": "B",
+"src": "x"
+},
+{
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_b",
+"hw": null,
+"id": "listed-26",
+"receipt": "listed-26"
+},
+"5d56c4f7ad4cd17af0b1d9eac1b5c1d04aca9c7c3dd21be38c0139cf1934c851": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[0.0 0.1875]",
+"BreakpointsForDimension2": "[0.0 0.3125]",
+"BreakpointsForDimension3": "[0.0 0.4375]",
+"ExtrapMethod": "Clip",
+"IntermediateResultsDataTypeStr": "Inherit: Inherit via internal rule",
+"InternalRulePriority": "Speed",
+"InterpMethod": "Linear point-slope",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "fixdt(1,16,8)",
+"RndMeth": "Zero",
+"SaturateOnIntegerOverflow": "off",
+"Table": "reshape([0.046875 0.0 0.0 0.046875 0.0 0.046875 0.046875 0.0],[2 2 2])",
+"TableDataTypeStr": "fixdt(0,8,6)",
+"UseLastTableValue": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-27",
+"receipt": "listed-27"
+},
+"5e522022dfd83a0a4694033857db3d2481b19261adfe9d452e6511f7b3fd2337": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-21.3359375 0.0 21.328125]",
+"BreakpointsForDimension2": "[-1365.375 0.0 1365.25]",
+"ExtrapMethod": "Clip",
+"InputSameDT": "off",
+"InterpMethod": "Linear point-slope",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "reshape([2881806.0 697213.0 -2747459.0 -5396620.0 -3430010.0 -1503802.0 -1447608.0 1305082.0 -4911958.0],[3 3])",
+"TableDataTypeStr": "fixdt(1,24,0)",
+"UseLastTableValue": "off",
+"type": "Lookup2D"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "ASIC/FPGA->ASIC/FPGA"
+},
+"id": "listed-28",
+"receipt": "listed-28"
+},
+"6333345d5794e78f39b596c6c04bc51e8c7154dac3d4abf8a0d2ddba1620d9e9": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-204.75 -102.5 0.0 102.25 204.75]",
+"ExtrapMethod": "Clip",
+"InterpMethod": "Linear point-slope",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "[1.422027587890625 0.41033935546875 0.33563232421875 1.170196533203125 1.120208740234375]",
+"TableDataTypeStr": "fixdt(1,17,15)",
+"UseLastTableValue": "off",
+"type": "Lookup1D"
+},
+"D": {
+"Inputs": "++",
+"type": "Sum"
+},
+"K": {
+"OutDataTypeStr": "fixdt(1,16,8)",
+"Value": "1",
+"type": "Constant"
+},
+"x1": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 1,
+"dst": "D",
+"src": "B"
+},
+{
+"dport": 2,
+"dst": "D",
+"src": "K"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "D"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-29",
+"receipt": "listed-29"
+},
+"64e5633c5d9ee83bed5a919716380090a50aaf90960915ec51ddc62308ba4c0c": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[6.375 22.375 38.375 54.375]",
+"ExtrapMethod": "Clip",
+"InterpMethod": "Linear point-slope",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "[-26.9375 -34.625 50.0625 5.0625]",
+"TableDataTypeStr": "fixdt(1,12,4)",
+"type": "Lookup1D"
+},
+"D": {
+"Gain": "-0.412",
+"ParamDataTypeStr": "fixdt(1,16,14)",
+"type": "Gain"
+},
+"x": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x"
+},
+{
+"dport": 1,
+"dst": "D",
+"src": "B"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "D"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-30",
+"receipt": "listed-30"
+},
+"67477a43837342d96f6d1ca97138673ae74e98e738c1e6dcfa6eb142125b3fd9": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[0.0 0.1875]",
+"BreakpointsForDimension2": "[0.0 0.3125]",
+"BreakpointsForDimension3": "[0.0 0.109375]",
+"ExtrapMethod": "Clip",
+"InputSameDT": "off",
+"InternalRulePriority": "Speed",
+"InterpMethod": "Linear point-slope",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "fixdt(1,16,8)",
+"RndMeth": "Zero",
+"SaturateOnIntegerOverflow": "off",
+"Table": "reshape([9.765625 0.244140625 0.48828125 14.6484375 0.732421875 12.20703125 10.986328125 0.0244140625],[2 2 2])",
+"TableDataTypeStr": "fixdt(0,16,12)",
+"UseLastTableValue": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-31",
+"receipt": "listed-31"
+},
+"6ce1e835c40f6c0efb58c70b37054c4c9666a699d7bc11217dce62fb57f0e96a": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-213.328125 -128.0 -42.671875 42.65625 127.984375 213.3125]",
+"ExtrapMethod": "Clip",
+"InterpMethod": "Linear point-slope",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "[-1.46875 20.15625 7.28125 -4.375 9.6875 19.625]",
+"TableDataTypeStr": "fixdt(1,11,5)",
+"UseLastTableValue": "off",
+"type": "Lookup1D"
+},
+"D": {
+"Inputs": "++",
+"type": "Sum"
+},
+"K": {
+"OutDataTypeStr": "fixdt(1,16,8)",
+"Value": "1",
+"type": "Constant"
+},
+"x1": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 1,
+"dst": "D",
+"src": "B"
+},
+{
+"dport": 2,
+"dst": "D",
+"src": "K"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "D"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-32",
+"receipt": "listed-32"
+},
+"6d6387747a0ef25f24223d0bab2c48ccb99f592e51c00107a8683148e24308e3": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-7.731211 -3.056276 0.789371 4.817286]",
+"BreakpointsForDimension2": "[-6.913212 -3.596091 0.740248 4.443767]",
+"BreakpointsForDimension3": "[-6.849075 -3.810666 0.947315 4.370227]",
+"ExtrapMethod": "Clip",
+"InterpMethod": "Linear point-slope",
+"NumberOfTableDimensions": "3",
+"Table": "reshape([-0.75158 -1.0523 -1.26339 -1.27403 -1.45957 1.67769 1.56023 0.14198 -0.03495 -0.29724 0.42238 0.04049 -1.58342 0.97945 -0.48958 -1.08082 0.61701 -0.61203 1.0255 -1.49693 -0.07594 0.99046 0.18175 0.75989 -0.4073 -0.37059 1.00411 1.55164 -0.33269 -1.31022 -0.68731 -1.22303 -0.99356 -0.46621 -1.33132 -0.59868 1.08019 -1.72777 1.82297 -0.9555 1.55631 0.00305 1.83608 0.05621 -0.27375 0.58887 -1.76348 -1.8879 1.65751 -1.5125 -1.45196 -1.71209 -0.3154 0.96164 0.65836 -1.55888 -0.16031 1.84784 -0.86346 -0.87411 -1.04711 -0.58874 -1.04855 1.4428],[4 4 4])",
+"TableDataTypeStr": "fixdt(1,16,14)",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "ASIC/FPGA->ASIC/FPGA"
+},
+"id": "listed-33",
+"receipt": "listed-33"
+},
+"701f0f8f602db8c77c42be6e60798f7ef9b65d1b72467a32661d67ea56c60158": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[0.0 0.1875]",
+"BreakpointsForDimension2": "[0.0 0.3125]",
+"BreakpointsForDimension3": "[0.0 0.109375]",
+"ExtrapMethod": "Clip",
+"InputSameDT": "off",
+"InternalRulePriority": "Speed",
+"InterpMethod": "Linear point-slope",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "fixdt(1,16,8)",
+"RndMeth": "Nearest",
+"SaturateOnIntegerOverflow": "off",
+"Table": "reshape([9.765625 0.244140625 0.48828125 14.6484375 0.732421875 12.20703125 10.986328125 0.0244140625],[2 2 2])",
+"TableDataTypeStr": "fixdt(0,16,12)",
+"UseLastTableValue": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-34",
+"receipt": "listed-34"
+},
+"70f80f6a1fe818e63ba5153a456eb7b00833fdc0e1340fea57adf6de32ad9a86": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[0.0 131074.0]",
+"ExtrapMethod": "Clip",
+"InterpMethod": "Nearest",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"RndMeth": "Nearest",
+"Table": "[1 2]",
+"TableDataTypeStr": "fixdt(1,16,10)",
+"UseLastTableValue": "off",
+"type": "Lookup1D"
+},
+"x": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "ASIC/FPGA->ASIC/FPGA"
+},
+"id": "listed-35",
+"receipt": "listed-35"
+},
+"73ded1e43ad322d89465cef3d2d0e414d243b0d07738f8fd64a6a6be8bce8b4c": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-21.34375 0.0 21.3125]",
+"BreakpointsForDimension2": "[-1.333343505859375 0.0 1.33331298828125]",
+"BreakpointsForDimension3": "[-21845.5 0.0 21845.0]",
+"ExtrapMethod": "Clip",
+"InputSameDT": "off",
+"InterpMethod": "Linear point-slope",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "reshape([609340.5 -34250.5 -28082.5 397736.0 -747671.0 -213631.5 -813998.5 343948.5 -790152.5 -19240.0 -527683.5 102576.5 517247.5 562319.5 805651.5 -689176.0 -727522.5 512646.0 -211586.5 116139.5 -211462.0 -749044.5 -175148.0 333485.0 -639300.5 -150684.0 268460.0],[3 3 3])",
+"TableDataTypeStr": "fixdt(1,22,1)",
+"UseLastTableValue": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-36",
+"receipt": "listed-36"
+},
+"7c3bd3346088a4a74a392304b047a446f8408da079c93dec4082c933a50ba13b": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[0.0 0.125 0.375]",
+"ExtrapMethod": "Clip",
+"InterpMethod": "Nearest",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"RndMeth": "Nearest",
+"Table": "[0.159 1.5 3.156]",
+"TableDataTypeStr": "fixdt(1,16,10)",
+"UseLastTableValue": "off",
+"type": "Lookup1D"
+},
+"D": {
+"Gain": "0.75",
+"OutDataTypeStr": "Inherit: Inherit via internal rule",
+"ParamDataTypeStr": "fixdt(1,16,14)",
+"type": "Gain"
+},
+"x": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x"
+},
+{
+"dport": 1,
+"dst": "D",
+"src": "B"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "D"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-37",
+"receipt": "listed-37"
+},
+"7f908c5be3ef36600467f900ca200e41e46dfee2123ee6c7e6a6039ec169e562": {
+"design": {
+"blocks": {
+"B": {
+"ApplyAccurateEfficientRounding": "off",
+"ApplyFullPrecisionForLinearInterpolation": "off",
+"BeginIndexSearchUsingPreviousIndexResult": "off",
+"BreakpointsForDimension1": "[11.4453125 11.8203125 50.1484375]",
+"BreakpointsForDimension1DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension1Source": "Dialog",
+"BreakpointsForDimension2": "[-18.078125 19.6875 29.875]",
+"BreakpointsForDimension2DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension2Source": "Dialog",
+"BreakpointsForDimension3": "[-0.97265625 -0.68359375 -0.20703125]",
+"BreakpointsForDimension3DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension3Source": "Dialog",
+"BreakpointsSpecification": "Explicit values",
+"DataSpecification": "Table and breakpoints",
+"DiagnosticForOutOfRangeInput": "None",
+"ExtrapMethod": "Clip",
+"FractionDataTypeStr": "Inherit: Inherit via internal rule",
+"IndexSearchMethod": "Binary search",
+"InputSameDT": "off",
+"IntermediateResultsDataTypeStr": "Inherit: Same as output",
+"InternalRulePriority": "Speed",
+"InterpMethod": "Linear point-slope",
+"LockScale": "off",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "fixdt(1,16,8)",
+"RndMeth": "Zero",
+"SampleTime": "-1",
+"SaturateOnIntegerOverflow": "off",
+"SupportTunableTableSize": "off",
+"Table": "reshape([3.484375 3.4375 1.296875 2.609375 0.53125 0.15625 1.953125 3.484375 0.65625 1.15625 2.59375 1.09375 2.046875 1.046875 2.796875 1.453125 3.03125 2.359375 0.5 2.765625 2.765625 2.546875 3.21875 0.5 0.75 0.6875 1.4375],[3 3 3])",
+"TableDataTypeStr": "fixdt(0,8,6)",
+"TableSource": "Dialog",
+"UseLastTableValue": "off",
+"UseOneInputPortForAllInputData": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-38",
+"receipt": "listed-38"
+},
+"81498eaa063d947948c1b956b0c0f646e537b0cab92df5f527c399eb9439b1cc": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-170.66796875 0.0 170.6640625]",
+"BreakpointsForDimension2": "[-10.6875 0.0 10.625]",
+"ExtrapMethod": "Clip",
+"InputSameDT": "off",
+"InterpMethod": "Linear point-slope",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "reshape([23.517822265625 -28.996337890625 13.5048828125 42.2569580078125 -41.262939453125 0.9381103515625 13.2744140625 6.752197265625 5.4017333984375],[3 3])",
+"TableDataTypeStr": "fixdt(1,20,13)",
+"UseLastTableValue": "off",
+"type": "Lookup2D"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-39",
+"receipt": "listed-39"
+},
+"851ab8f04959506e90433457b421853feed41c8cc4e097020da88e132954d3f3": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-2730.75 0.0 2730.5]",
+"BreakpointsForDimension2": "[-42.66796875 0.0 42.6640625]",
+"ExtrapMethod": "Clip",
+"InputSameDT": "off",
+"InterpMethod": "Linear point-slope",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "reshape([-630.5 -791.5 -767.5 811.0 -403.5 -621.5 -496.0 294.5 -277.5],[3 3])",
+"TableDataTypeStr": "fixdt(1,12,1)",
+"UseLastTableValue": "off",
+"type": "Lookup2D"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-40",
+"receipt": "listed-40"
+},
+"86f6031e9daa554ca67b72373ad9af5d74d795d2dc94ad588ae0da7970edcfa4": {
+"design": {
+"blocks": {
+"B": {
+"ApplyAccurateEfficientRounding": "off",
+"ApplyFullPrecisionForLinearInterpolation": "off",
+"BeginIndexSearchUsingPreviousIndexResult": "off",
+"BreakpointsForDimension1": "[2.375 13.0625]",
+"BreakpointsForDimension1DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension1Source": "Dialog",
+"BreakpointsForDimension2": "[-30.046875 6.59375]",
+"BreakpointsForDimension2DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension2Source": "Dialog",
+"BreakpointsForDimension3": "[14790.0 15007.0 17550.0 20197.0]",
+"BreakpointsForDimension3DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension3Source": "Dialog",
+"BreakpointsSpecification": "Explicit values",
+"DataSpecification": "Table and breakpoints",
+"DiagnosticForOutOfRangeInput": "None",
+"ExtrapMethod": "Clip",
+"FractionDataTypeStr": "Inherit: Inherit via internal rule",
+"IndexSearchMethod": "Binary search",
+"InputSameDT": "off",
+"IntermediateResultsDataTypeStr": "Inherit: Same as output",
+"InternalRulePriority": "Speed",
+"InterpMethod": "Linear point-slope",
+"LockScale": "off",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "fixdt(1,8,4)",
+"RndMeth": "Simplest",
+"SampleTime": "-1",
+"SaturateOnIntegerOverflow": "off",
+"SupportTunableTableSize": "off",
+"Table": "reshape([0.1387 0.7723 -0.1059 -1.5154 1.3924 0.3492 -0.5159 -1.5975 1.5654 1.2835 1.5986 1.6758 -1.7727 -1.4306 1.4027 0.0173],[2 2 4])",
+"TableDataTypeStr": "fixdt(1,16,14)",
+"TableSource": "Dialog",
+"UseLastTableValue": "on",
+"UseOneInputPortForAllInputData": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-41",
+"receipt": "listed-41"
+},
+"8904ad94424d8dace6eefe5e2eba09d27dca6c95d24cbde66230167629bbec65": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-1.5 -0.5 0.49951171875 1.49951171875]",
+"ExtrapMethod": "Clip",
+"InterpMethod": "Linear point-slope",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "[-426841023.5 12493333.0 -401140726.0 56201405.0]",
+"TableDataTypeStr": "fixdt(1,31,1)",
+"UseLastTableValue": "on",
+"type": "Lookup1D"
+},
+"D": {
+"Gain": "0.75",
+"OutDataTypeStr": "Inherit: Inherit via internal rule",
+"ParamDataTypeStr": "fixdt(1,16,14)",
+"type": "Gain"
+},
+"x1": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 1,
+"dst": "D",
+"src": "B"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "D"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "ASIC/FPGA->ASIC/FPGA"
+},
+"id": "listed-42",
+"receipt": "listed-42"
+},
+"8f598ce70421d3da3b01d2ae69473e0847bb64dab1060be5bb80699c9f5bd2d2": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[0.0 131074.0]",
+"ExtrapMethod": "Clip",
+"InterpMethod": "Nearest",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"RndMeth": "Nearest",
+"Table": "[1 2]",
+"TableDataTypeStr": "fixdt(1,16,10)",
+"UseLastTableValue": "on",
+"type": "Lookup1D"
+},
+"x": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-43",
+"receipt": "listed-43"
+},
+"8fb4a7f2af5cae0b1c7a72ad12e2f915533a3d6c7656a8dbb19e97363df29c36": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-106.671875 -64.0 -21.34375 21.328125 63.984375 106.65625]",
+"ExtrapMethod": "Clip",
+"InterpMethod": "Linear point-slope",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "[972190.0 -1207508.0 -22684498.0 26654100.0 -11413950.0 -20561740.0]",
+"TableDataTypeStr": "fixdt(1,26,0)",
+"UseLastTableValue": "off",
+"type": "Lookup1D"
+},
+"D": {
+"Gain": "0.75",
+"OutDataTypeStr": "Inherit: Inherit via internal rule",
+"ParamDataTypeStr": "fixdt(1,16,14)",
+"type": "Gain"
+},
+"x1": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 1,
+"dst": "D",
+"src": "B"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "D"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "ASIC/FPGA->ASIC/FPGA"
+},
+"id": "listed-44",
+"receipt": "listed-44"
+},
+"92866626ef6313fdaa778537c938810cddcab88140d7c97d5daca3a1463c816f": {
+"design": {
+"blocks": {
+"B": {
+"ApplyAccurateEfficientRounding": "off",
+"ApplyFullPrecisionForLinearInterpolation": "off",
+"BeginIndexSearchUsingPreviousIndexResult": "off",
+"BreakpointsForDimension1": "[-1.203125 -0.640625 1.08203125]",
+"BreakpointsForDimension1DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension1Source": "Dialog",
+"BreakpointsForDimension2": "[83.35546875 89.81640625 106.1015625]",
+"BreakpointsForDimension2DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension2Source": "Dialog",
+"BreakpointsForDimension3": "[2.5625 6.5625 7.625]",
+"BreakpointsForDimension3DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension3Source": "Dialog",
+"BreakpointsSpecification": "Explicit values",
+"DataSpecification": "Table and breakpoints",
+"DiagnosticForOutOfRangeInput": "None",
+"ExtrapMethod": "Clip",
+"FractionDataTypeStr": "Inherit: Inherit via internal rule",
+"IndexSearchMethod": "Binary search",
+"InputSameDT": "off",
+"IntermediateResultsDataTypeStr": "Inherit: Same as output",
+"InternalRulePriority": "Speed",
+"InterpMethod": "Linear point-slope",
+"LockScale": "off",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "fixdt(1,16,8)",
+"RndMeth": "Nearest",
+"SampleTime": "-1",
+"SaturateOnIntegerOverflow": "off",
+"SupportTunableTableSize": "off",
+"Table": "reshape([7.273193359375 7.1689453125 1.9140625 0.9970703125 14.088134765625 2.07958984375 2.587890625 1.34619140625 10.333740234375 5.07568359375 3.095947265625 2.28173828125 1.030517578125 11.622802734375 0.978271484375 11.3349609375 8.60107421875 9.285888671875 12.4580078125 3.59619140625 11.8017578125 4.044189453125 10.131591796875 10.43603515625 2.85009765625 9.906494140625 5.70751953125],[3 3 3])",
+"TableDataTypeStr": "fixdt(0,16,12)",
+"TableSource": "Dialog",
+"UseLastTableValue": "off",
+"UseOneInputPortForAllInputData": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-45",
+"receipt": "listed-45"
+},
+"972c236eca4072f9ccd9f5540da4a4158fc60d096abd23685ae3c67bb73d586d": {
+"design": {
+"blocks": {
+"B": {
+"ApplyAccurateEfficientRounding": "off",
+"ApplyFullPrecisionForLinearInterpolation": "off",
+"BeginIndexSearchUsingPreviousIndexResult": "off",
+"BreakpointsForDimension1": "[-3691.375 -2952.0 -1207.875]",
+"BreakpointsForDimension1DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension1Source": "Dialog",
+"BreakpointsForDimension2": "[1.75 5.5625 7.25]",
+"BreakpointsForDimension2DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension2Source": "Dialog",
+"BreakpointsForDimension3": "[-1.8359375 -0.8359375 0.44921875]",
+"BreakpointsForDimension3DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension3Source": "Dialog",
+"BreakpointsSpecification": "Explicit values",
+"DataSpecification": "Table and breakpoints",
+"DiagnosticForOutOfRangeInput": "None",
+"ExtrapMethod": "Clip",
+"FractionDataTypeStr": "Inherit: Inherit via internal rule",
+"IndexSearchMethod": "Binary search",
+"InputSameDT": "off",
+"IntermediateResultsDataTypeStr": "Inherit: Same as output",
+"InternalRulePriority": "Speed",
+"InterpMethod": "Linear point-slope",
+"LockScale": "off",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "fixdt(1,16,8)",
+"RndMeth": "Zero",
+"SampleTime": "-1",
+"SaturateOnIntegerOverflow": "off",
+"SupportTunableTableSize": "off",
+"Table": "reshape([7.87451171875 11.402099609375 1.974365234375 6.8505859375 3.88720703125 9.54345703125 10.103271484375 14.154296875 11.371337890625 1.82958984375 11.88427734375 10.10009765625 12.381103515625 11.009033203125 12.867431640625 10.6591796875 0.638916015625 3.722900390625 6.8125 6.656494140625 4.637451171875 9.098388671875 6.078125 7.510009765625 7.17529296875 7.672607421875 3.109375],[3 3 3])",
+"TableDataTypeStr": "fixdt(0,16,12)",
+"TableSource": "Dialog",
+"UseLastTableValue": "off",
+"UseOneInputPortForAllInputData": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-46",
+"receipt": "listed-46"
+},
+"9aa692fef980eff59594edd7f2b01fc4841610d206db100a38d968bb0aac915f": {
+"design": {
+"blocks": {
+"B": {
+"ApplyAccurateEfficientRounding": "off",
+"ApplyFullPrecisionForLinearInterpolation": "off",
+"BeginIndexSearchUsingPreviousIndexResult": "off",
+"BreakpointsForDimension1": "[3.125 4.5625 7.1875]",
+"BreakpointsForDimension1DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension1Source": "Dialog",
+"BreakpointsForDimension2": "[1.27734375 1.6171875 1.9296875]",
+"BreakpointsForDimension2DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension2Source": "Dialog",
+"BreakpointsForDimension3": "[-26421.0 -22817.0 -10005.0]",
+"BreakpointsForDimension3DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension3Source": "Dialog",
+"BreakpointsSpecification": "Explicit values",
+"DataSpecification": "Table and breakpoints",
+"DiagnosticForOutOfRangeInput": "None",
+"ExtrapMethod": "Clip",
+"FractionDataTypeStr": "Inherit: Inherit via internal rule",
+"IndexSearchMethod": "Binary search",
+"InputSameDT": "off",
+"IntermediateResultsDataTypeStr": "Inherit: Same as output",
+"InternalRulePriority": "Speed",
+"InterpMethod": "Linear point-slope",
+"LockScale": "off",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "Inherit: Same as first input",
+"RndMeth": "Simplest",
+"SampleTime": "-1",
+"SaturateOnIntegerOverflow": "off",
+"SupportTunableTableSize": "off",
+"Table": "reshape([1.33770751953125 1.22552490234375 0.5980224609375 -1.71112060546875 -1.58148193359375 -1.09320068359375 1.38421630859375 -0.41802978515625 -0.734375 -1.13580322265625 0.74639892578125 -0.99658203125 -0.6279296875 -0.74029541015625 1.273193359375 -1.232177734375 -0.11871337890625 1.47601318359375 -0.92218017578125 -0.1558837890625 -0.3052978515625 1.3638916015625 1.71942138671875 1.46051025390625 0.21478271484375 1.52587890625 0.3084716796875],[3 3 3])",
+"TableDataTypeStr": "fixdt(1,16,14)",
+"TableSource": "Dialog",
+"UseLastTableValue": "off",
+"UseOneInputPortForAllInputData": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "ASIC/FPGA->ASIC/FPGA"
+},
+"id": "listed-47",
+"receipt": "listed-47"
+},
+"9bff9133c6ed8b5515f933860ce80c52a89f9c38262fcba47bfc5df53d98045f": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-341.5 0.0 341.0]",
+"BreakpointsForDimension2": "[-682.75 0.0 682.5]",
+"BreakpointsForDimension3": "[-42.6669921875 0.0 42.666015625]",
+"ExtrapMethod": "Clip",
+"InputSameDT": "off",
+"InterpMethod": "Linear point-slope",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "reshape([57.078125 41.1875 36.015625 64.3125 46.234375 -33.296875 66.15625 -7.234375 -79.734375 -18.0 -93.5 -68.953125 62.34375 -11.8125 52.921875 -12.546875 12.984375 0.296875 71.46875 51.09375 75.296875 71.765625 -0.21875 -86.40625 91.453125 -65.796875 -68.984375],[3 3 3])",
+"TableDataTypeStr": "fixdt(1,14,6)",
+"UseLastTableValue": "on",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-48",
+"receipt": "listed-48"
+},
+"9fc5254bc3bd742736f427f18f3f36880c08642e4a798796d9248d7c2f840e48": {
+"design": {
+"blocks": {
+"B": {
+"ApplyAccurateEfficientRounding": "off",
+"ApplyFullPrecisionForLinearInterpolation": "off",
+"BreakpointsForDimension1": "[-10.0 20.0]",
+"BreakpointsForDimension1DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension2": "[-30.0 5.5]",
+"BreakpointsForDimension2DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension3": "[0.0 40.0]",
+"BreakpointsForDimension3DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsSpecification": "Explicit values",
+"DataSpecification": "Table and breakpoints",
+"ExtrapMethod": "Clip",
+"FractionDataTypeStr": "Inherit: Inherit via internal rule",
+"IndexSearchMethod": "Binary search",
+"InputSameDT": "on",
+"IntermediateResultsDataTypeStr": "Inherit: Inherit via internal rule",
+"InternalRulePriority": "Speed",
+"InterpMethod": "Linear point-slope",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "uint8",
+"RndMeth": "Floor",
+"SaturateOnIntegerOverflow": "off",
+"Table": "reshape([200 15 90 255 0 130 60 240],[2 2 2])",
+"TableDataTypeStr": "uint8",
+"UseLastTableValue": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-49",
+"receipt": "listed-49"
+},
+"a3029cadfe3f616a6c5ae3b8f9a3c99fbef50d20686566f95ed04d807632e54a": {
+"design": {
+"blocks": {
+"B": {
+"ApplyAccurateEfficientRounding": "off",
+"ApplyFullPrecisionForLinearInterpolation": "off",
+"BeginIndexSearchUsingPreviousIndexResult": "off",
+"BreakpointsForDimension1": "[143.90234375 218.16796875]",
+"BreakpointsForDimension1DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension1Source": "Dialog",
+"BreakpointsForDimension2": "[-25582.0 -2762.0]",
+"BreakpointsForDimension2DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension2Source": "Dialog",
+"BreakpointsForDimension3": "[0.1875 1.6875 4.25 7.125]",
+"BreakpointsForDimension3DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension3Source": "Dialog",
+"BreakpointsSpecification": "Explicit values",
+"DataSpecification": "Table and breakpoints",
+"DiagnosticForOutOfRangeInput": "None",
+"ExtrapMethod": "Clip",
+"FractionDataTypeStr": "Inherit: Inherit via internal rule",
+"IndexSearchMethod": "Binary search",
+"InputSameDT": "off",
+"IntermediateResultsDataTypeStr": "Inherit: Same as output",
+"InternalRulePriority": "Speed",
+"InterpMethod": "Linear point-slope",
+"LockScale": "off",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "fixdt(1,16,8)",
+"RndMeth": "Nearest",
+"SampleTime": "-1",
+"SaturateOnIntegerOverflow": "off",
+"SupportTunableTableSize": "off",
+"Table": "reshape([5.2825 11.6118 0.4575 11.8869 13.0718 3.6308 1.1952 3.1258 14.3434 1.9195 13.3951 4.4162 2.5375 13.6705 9.8132 9.3639],[2 2 4])",
+"TableDataTypeStr": "fixdt(0,16,12)",
+"TableSource": "Dialog",
+"UseLastTableValue": "off",
+"UseOneInputPortForAllInputData": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-50",
+"receipt": "listed-50"
+},
+"a43343191f5644aa0c307fa626ffacf803279497052679631f8af6034aea40fa": {
+"design": {
+"blocks": {
+"B": {
+"ApplyAccurateEfficientRounding": "off",
+"ApplyFullPrecisionForLinearInterpolation": "off",
+"BeginIndexSearchUsingPreviousIndexResult": "off",
+"BreakpointsForDimension1": "[5.5 14.5625]",
+"BreakpointsForDimension1DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension1Source": "Dialog",
+"BreakpointsForDimension2": "[-2655.5 -2495.5]",
+"BreakpointsForDimension2DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension2Source": "Dialog",
+"BreakpointsForDimension3": "[-9.796875 -5.96875 -4.046875 0.90625]",
+"BreakpointsForDimension3DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension3Source": "Dialog",
+"BreakpointsSpecification": "Explicit values",
+"DataSpecification": "Table and breakpoints",
+"DiagnosticForOutOfRangeInput": "None",
+"ExtrapMethod": "Clip",
+"FractionDataTypeStr": "Inherit: Inherit via internal rule",
+"IndexSearchMethod": "Binary search",
+"InputSameDT": "off",
+"IntermediateResultsDataTypeStr": "Inherit: Same as output",
+"InternalRulePriority": "Speed",
+"InterpMethod": "Linear point-slope",
+"LockScale": "off",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "fixdt(1,8,4)",
+"RndMeth": "Simplest",
+"SampleTime": "-1",
+"SaturateOnIntegerOverflow": "off",
+"SupportTunableTableSize": "off",
+"Table": "reshape([-0.2645 0.3449 0.4596 -0.2439 1.1755 0.8819 -0.0877 -0.5129 1.256 1.4711 -0.2206 -1.7855 -0.9723 0.9916 -0.0573 0.2541],[2 2 4])",
+"TableDataTypeStr": "fixdt(1,16,14)",
+"TableSource": "Dialog",
+"UseLastTableValue": "off",
+"UseOneInputPortForAllInputData": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "ASIC/FPGA->ASIC/FPGA"
+},
+"id": "listed-51",
+"receipt": "listed-51"
+},
+"ac2e9a7d91ba28cb5e30b2f0d2a0c3480e4a167e215d078013c57cb7f1a0787f": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[0.0 0.1875]",
+"BreakpointsForDimension2": "[0.0 0.3125]",
+"BreakpointsForDimension3": "[0.0 0.4375]",
+"ExtrapMethod": "Clip",
+"InternalRulePriority": "Speed",
+"InterpMethod": "Linear point-slope",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "fixdt(1,16,8)",
+"RndMeth": "Zero",
+"SaturateOnIntegerOverflow": "off",
+"Table": "reshape([0.046875 0.0 0.0 0.046875 0.0 0.046875 0.046875 0.0],[2 2 2])",
+"TableDataTypeStr": "fixdt(0,8,6)",
+"UseLastTableValue": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-52",
+"receipt": "listed-52"
+},
+"ae73ab8c83bde56b5e59e2df1fbb1f49f95870ef4c79c7906dc580afd8749b77": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-25.59375 -9.609375 6.390625 22.390625]",
+"ExtrapMethod": "Clip",
+"InterpMethod": "Linear point-slope",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "[1.8134765625 2.0849609375 -7.640625 -3.2529296875]",
+"TableDataTypeStr": "fixdt(1,16,10)",
+"type": "Lookup1D"
+},
+"D": {
+"Inputs": "++",
+"type": "Sum"
+},
+"K": {
+"OutDataTypeStr": "fixdt(1,16,8)",
+"Value": "1.94",
+"type": "Constant"
+},
+"x": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x"
+},
+{
+"dport": 1,
+"dst": "D",
+"src": "B"
+},
+{
+"dport": 2,
+"dst": "D",
+"src": "K"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "D"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-53",
+"receipt": "listed-53"
+},
+"af811fc4502699ae3f2699f82aa3b6a726f3ab612f0eeed23b1e7ce1c79b6646": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-102.3984375 -38.40234375 25.59765625 89.59765625]",
+"ExtrapMethod": "Clip",
+"InterpMethod": "Linear point-slope",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "[239.790283203125 -376.771728515625 -705.897705078125 -108.228759765625]",
+"TableDataTypeStr": "fixdt(1,24,12)",
+"type": "Lookup1D"
+},
+"D": {
+"Inputs": "++",
+"type": "Sum"
+},
+"K": {
+"OutDataTypeStr": "fixdt(1,16,8)",
+"Value": "-1.15",
+"type": "Constant"
+},
+"x": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x"
+},
+{
+"dport": 1,
+"dst": "D",
+"src": "B"
+},
+{
+"dport": 2,
+"dst": "D",
+"src": "K"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "D"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-54",
+"receipt": "listed-54"
+},
+"b2545943765e1c097d0beb2c261a4e32f0ebc4bb4be9739b45e4ea56d05ec35f": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-5.34375 0.0 5.3125]",
+"BreakpointsForDimension2": "[-1.34375 0.0 1.3125]",
+"ExtrapMethod": "Clip",
+"InputSameDT": "off",
+"InterpMethod": "Linear point-slope",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "reshape([-156768.16015625 151560.251953125 141988.7265625 -151974.08203125 -45014.80859375 -98501.5078125 -145471.12890625 23877.150390625 -171.853515625],[3 3])",
+"TableDataTypeStr": "fixdt(1,28,9)",
+"UseLastTableValue": "off",
+"type": "Lookup2D"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-55",
+"receipt": "listed-55"
+},
+"b77332f6dd542f3e2dcbe390cd714d18c0f02006ce3d0346a6b911ec2a5ae1ee": {
+"design": {
+"blocks": {
+"T": {
+"BreakpointsForDimension1": "[0 2]",
+"BreakpointsForDimension2": "[0 1]",
+"BreakpointsForDimension3": "[0 1]",
+"ExtrapMethod": "Clip",
+"IntermediateResultsDataTypeStr": "Inherit: Inherit via internal rule",
+"InterpMethod": "Linear point-slope",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "fixdt(1,32,20)",
+"RndMeth": "Nearest",
+"Table": "reshape([9.5367431640625e-07 0.0 9.5367431640625e-07 0.0 9.5367431640625e-07 0.0 9.5367431640625e-07 0.0], [2 2 2])",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "T",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "T",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "T",
+"src": "x3"
+},
+{
+"dst": "y",
+"src": "T"
+}
+]
+},
+"engine": "frozen_b",
+"hw": null,
+"id": "listed-56",
+"receipt": "listed-56"
+},
+"b84623aaef95c41bc9b48feeff84b64d181bfe6dd9e794a0788a6a0dd5feb190": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-25.59375 -9.609375 6.390625 22.390625]",
+"ExtrapMethod": "Clip",
+"InterpMethod": "Linear point-slope",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "[9.611328125 -6.771484375 9.0634765625 -14.609375]",
+"TableDataTypeStr": "fixdt(1,16,10)",
+"type": "Lookup1D"
+},
+"D": {
+"Gain": "0.699",
+"ParamDataTypeStr": "fixdt(1,16,14)",
+"type": "Gain"
+},
+"x": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x"
+},
+{
+"dport": 1,
+"dst": "D",
+"src": "B"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "D"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-57",
+"receipt": "listed-57"
+},
+"b9674ace59f9f94a3bb6e7bbcc61ec575c0f30d1feb6cafe62de4172a617fec7": {
+"design": {
+"blocks": {
+"B": {
+"ApplyAccurateEfficientRounding": "off",
+"ApplyFullPrecisionForLinearInterpolation": "off",
+"BeginIndexSearchUsingPreviousIndexResult": "off",
+"BreakpointsForDimension1": "[85.1015625 153.26171875]",
+"BreakpointsForDimension1DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension1Source": "Dialog",
+"BreakpointsForDimension2": "[1215.75 3702.0]",
+"BreakpointsForDimension2DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension2Source": "Dialog",
+"BreakpointsForDimension3": "[-3.1875 -1.4375 0.375 0.8125]",
+"BreakpointsForDimension3DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension3Source": "Dialog",
+"BreakpointsSpecification": "Explicit values",
+"DataSpecification": "Table and breakpoints",
+"DiagnosticForOutOfRangeInput": "None",
+"ExtrapMethod": "Clip",
+"FractionDataTypeStr": "Inherit: Inherit via internal rule",
+"IndexSearchMethod": "Binary search",
+"InputSameDT": "off",
+"IntermediateResultsDataTypeStr": "Inherit: Same as output",
+"InternalRulePriority": "Speed",
+"InterpMethod": "Linear point-slope",
+"LockScale": "off",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "fixdt(1,16,8)",
+"RndMeth": "Zero",
+"SampleTime": "-1",
+"SaturateOnIntegerOverflow": "off",
+"SupportTunableTableSize": "off",
+"Table": "reshape([-0.96875 1.671875 -1.5625 1.390625 0.140625 0.609375 1.703125 1.296875 -0.578125 0.859375 -0.953125 -1.09375 0.1875 1.65625 1.328125 1.078125],[2 2 4])",
+"TableDataTypeStr": "fixdt(1,8,6)",
+"TableSource": "Dialog",
+"UseLastTableValue": "off",
+"UseOneInputPortForAllInputData": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-58",
+"receipt": "listed-58"
+},
+"bcea7a65b7fea7332a0b373f9c08a5e9cc29f045b5d652cc79dec4709e1d8fde": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-6553.625 -3276.8125 0.0 3276.75 6553.5625]",
+"ExtrapMethod": "Clip",
+"InterpMethod": "Linear point-slope",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "[-2783.8968505859375 1880.1310424804688 2801.380126953125 3142.3399047851562 -1283.025390625]",
+"TableDataTypeStr": "fixdt(1,27,14)",
+"UseLastTableValue": "off",
+"type": "Lookup1D"
+},
+"D": {
+"Inputs": "++",
+"type": "Sum"
+},
+"K": {
+"OutDataTypeStr": "fixdt(1,16,8)",
+"Value": "1",
+"type": "Constant"
+},
+"x1": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 1,
+"dst": "D",
+"src": "B"
+},
+{
+"dport": 2,
+"dst": "D",
+"src": "K"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "D"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-59",
+"receipt": "listed-59"
+},
+"c6f7992a4fddd0b9f671ede4a12a700690da8eca010729f9f759c233a772dba0": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[712.0 10532.0 11455.0 11961.0]",
+"ExtrapMethod": "Clip",
+"IntermediateResultsDataTypeStr": "fixdt(1,8,1)",
+"InterpMethod": "Linear point-slope",
+"OutDataTypeStr": "fixdt(0,8,1)",
+"Table": "[0.0 14.3125 14.875 15.9375]",
+"TableDataTypeStr": "fixdt(0,8,4)",
+"UseLastTableValue": "on",
+"type": "Lookup1D"
+},
+"x": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dst": "B",
+"src": "x"
+},
+{
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_b",
+"hw": null,
+"id": "listed-60",
+"receipt": "listed-60"
+},
+"cff6626e4061d4633a4c493594648b3aef7a37973018483bae84448443c68c26": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-10.666748046875 0.0 10.66650390625]",
+"BreakpointsForDimension2": "[-21.375 0.0 21.25]",
+"BreakpointsForDimension3": "[-341.375 0.0 341.25]",
+"ExtrapMethod": "Clip",
+"InputSameDT": "off",
+"InterpMethod": "Linear point-slope",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "reshape([10.307536125183105 -5.370843410491943 11.433578968048096 -9.255422592163086 -1.7294859886169434 5.9970316886901855 7.987860202789307 -4.137564182281494 2.4009838104248047 7.391305446624756 5.2173919677734375 10.368336200714111 -11.848610401153564 11.465607166290283 0.4696640968322754 11.108635902404785 -8.548219680786133 -8.885398387908936 -11.225595951080322 -9.999903202056885 2.2005324363708496 11.140742301940918 -7.931204319000244 5.821191310882568 -0.5934896469116211 12.339027404785156 -0.37654685974121094],[3 3 3])",
+"TableDataTypeStr": "fixdt(1,26,21)",
+"UseLastTableValue": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-61",
+"receipt": "listed-61"
+},
+"d3112dd1de57d03ac90ceb922883e0f86dbbb8ee725269388a08af477c749b86": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[0 7]",
+"ExtrapMethod": "Clip",
+"InterpMethod": "Linear point-slope",
+"OutDataTypeStr": "fixdt(1,16,2)",
+"RndMeth": "Nearest",
+"Table": "[0 0.4375]",
+"TableDataTypeStr": "fixdt(1,8,4)",
+"type": "Lookup1D"
+},
+"x": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dst": "B",
+"src": "x"
+},
+{
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_b",
+"hw": null,
+"id": "listed-62",
+"receipt": "listed-62"
+},
+"d43322d4558a54a06e0e931438efe856e7a2dd0a7d2626b36709c8db2d6af63e": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[0.0 131074.0]",
+"ExtrapMethod": "Clip",
+"InterpMethod": "Nearest",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"RndMeth": "Floor",
+"Table": "[1 2]",
+"TableDataTypeStr": "fixdt(1,16,10)",
+"UseLastTableValue": "off",
+"type": "Lookup1D"
+},
+"x": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-63",
+"receipt": "listed-63"
+},
+"d4ea6f4fc00bf17159fe90c4df0927981156a62f7e27574f0de13caccbf337da": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[0.0 131074.0]",
+"ExtrapMethod": "Clip",
+"InterpMethod": "Nearest",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"RndMeth": "Nearest",
+"Table": "[1 2]",
+"TableDataTypeStr": "fixdt(1,16,10)",
+"UseLastTableValue": "off",
+"type": "Lookup1D"
+},
+"x": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-64",
+"receipt": "listed-64"
+},
+"d757e625d235ff9cb75376fc8f8a40c083e74c2decf3455e1b9a5520845f050b": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-102.3984375 -38.40234375 25.59765625 89.59765625]",
+"ExtrapMethod": "Clip",
+"InterpMethod": "Linear point-slope",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "[-118.27001953125 -89.8125 757.69189453125 214.073974609375]",
+"TableDataTypeStr": "fixdt(1,24,12)",
+"type": "Lookup1D"
+},
+"D": {
+"Gain": "0.897",
+"ParamDataTypeStr": "fixdt(1,16,14)",
+"type": "Gain"
+},
+"x": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x"
+},
+{
+"dport": 1,
+"dst": "D",
+"src": "B"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "D"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-65",
+"receipt": "listed-65"
+},
+"d95efa6fd6407fc13bcad631eacb08934adab9e88f251b28075154f8c8eaa725": {
+"design": {
+"blocks": {
+"B": {
+"ApplyAccurateEfficientRounding": "off",
+"ApplyFullPrecisionForLinearInterpolation": "off",
+"BreakpointsForDimension1": "[-10.0 20.0]",
+"BreakpointsForDimension1DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension2": "[-30.0 5.5]",
+"BreakpointsForDimension2DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension3": "[0.0 40.0]",
+"BreakpointsForDimension3DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsSpecification": "Explicit values",
+"DataSpecification": "Table and breakpoints",
+"ExtrapMethod": "Clip",
+"FractionDataTypeStr": "Inherit: Inherit via internal rule",
+"IndexSearchMethod": "Binary search",
+"InputSameDT": "on",
+"IntermediateResultsDataTypeStr": "Inherit: Inherit via internal rule",
+"InternalRulePriority": "Speed",
+"InterpMethod": "Linear point-slope",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "uint8",
+"RndMeth": "Nearest",
+"SaturateOnIntegerOverflow": "off",
+"Table": "reshape([200 15 90 255 0 130 60 240],[2 2 2])",
+"TableDataTypeStr": "uint8",
+"UseLastTableValue": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-66",
+"receipt": "listed-66"
+},
+"da12a0f8f415e446f4cc5d345e04a25b5232deec52a52bfc098885274977a50d": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-27306.5 -16384.0 -5461.5 5461.0 16383.5 27306.0]",
+"ExtrapMethod": "Clip",
+"InterpMethod": "Linear point-slope",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "[-11408214.5 5624609.0 5159653.5 8299877.0 3160721.5 1009083.0]",
+"TableDataTypeStr": "fixdt(1,26,1)",
+"UseLastTableValue": "off",
+"type": "Lookup1D"
+},
+"D": {
+"Inputs": "++",
+"type": "Sum"
+},
+"K": {
+"OutDataTypeStr": "fixdt(1,16,8)",
+"Value": "1",
+"type": "Constant"
+},
+"x1": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 1,
+"dst": "D",
+"src": "B"
+},
+{
+"dport": 2,
+"dst": "D",
+"src": "K"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "D"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-67",
+"receipt": "listed-67"
+},
+"ddcc5fdc4496b3cc9cd2ed8b5945d1cabcf23b08acb31d932c228199751165ab": {
+"design": {
+"blocks": {
+"T": {
+"BreakpointsForDimension1": "[0 2]",
+"BreakpointsForDimension2": "[0 1]",
+"BreakpointsForDimension3": "[0 1]",
+"ExtrapMethod": "Clip",
+"IntermediateResultsDataTypeStr": "Inherit: Inherit via internal rule",
+"InterpMethod": "Linear point-slope",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "fixdt(1,32,20)",
+"RndMeth": "Floor",
+"Table": "reshape([0.0 9.5367431640625e-07 0.0 9.5367431640625e-07 0.0 9.5367431640625e-07 0.0 9.5367431640625e-07], [2 2 2])",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "T",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "T",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "T",
+"src": "x3"
+},
+{
+"dst": "y",
+"src": "T"
+}
+]
+},
+"engine": "frozen_b",
+"hw": null,
+"id": "listed-68",
+"receipt": "listed-68"
+},
+"e01dd82843d1407e805c29401b91bb25022a0b476ee0ce6a6e6de6a58263c33a": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[0.0 0.1875]",
+"BreakpointsForDimension2": "[0.0 0.3125]",
+"BreakpointsForDimension3": "[0.0 0.4375]",
+"ExtrapMethod": "Clip",
+"InternalRulePriority": "Speed",
+"InterpMethod": "Linear point-slope",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "fixdt(1,16,8)",
+"RndMeth": "Zero",
+"SaturateOnIntegerOverflow": "off",
+"Table": "reshape([0.0 0.015625 0.015625 0.0 0.015625 0.0 0.0 0.015625],[2 2 2])",
+"TableDataTypeStr": "fixdt(1,8,6)",
+"UseLastTableValue": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-69",
+"receipt": "listed-69"
+},
+"e18f2f4da08d502a09dee1cc8df8d7e100854425aaad3142e0e9850398af0d31": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[0 7]",
+"ExtrapMethod": "Clip",
+"InterpMethod": "Linear point-slope",
+"OutDataTypeStr": "fixdt(1,16,2)",
+"RndMeth": "Nearest",
+"Table": "[0 1.3125]",
+"TableDataTypeStr": "fixdt(1,8,4)",
+"type": "Lookup1D"
+},
+"x": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dst": "B",
+"src": "x"
+},
+{
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_b",
+"hw": null,
+"id": "listed-70",
+"receipt": "listed-70"
+},
+"e495bf76bd3de30e2755981c1418f23c06e96a1675fe0e679ddb6b0ebdc17e94": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-1365.375 0.0 1365.25]",
+"BreakpointsForDimension2": "[-2730.6875 0.0 2730.625]",
+"ExtrapMethod": "Clip",
+"InputSameDT": "off",
+"InterpMethod": "Linear point-slope",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "reshape([-5.599609375 -2.19140625 -4.572265625 -0.1796875 -1.205078125 -0.3642578125 0.1435546875 6.19140625 0.8544921875],[3 3])",
+"TableDataTypeStr": "fixdt(1,14,10)",
+"UseLastTableValue": "off",
+"type": "Lookup2D"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "ASIC/FPGA->ASIC/FPGA"
+},
+"id": "listed-71",
+"receipt": "listed-71"
+},
+"e505782bf188d6e2d4193cadf2f7b6d6c7f0c53f3e800950d1764499d3109185": {
+"design": {
+"blocks": {
+"B": {
+"ApplyAccurateEfficientRounding": "off",
+"ApplyFullPrecisionForLinearInterpolation": "off",
+"BeginIndexSearchUsingPreviousIndexResult": "off",
+"BreakpointsForDimension1": "[4.5 12.75]",
+"BreakpointsForDimension1DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension1Source": "Dialog",
+"BreakpointsForDimension2": "[-1.34765625 -0.328125]",
+"BreakpointsForDimension2DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension2Source": "Dialog",
+"BreakpointsForDimension3": "[-31.734375 -19.953125 -17.859375 -5.78125]",
+"BreakpointsForDimension3DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension3Source": "Dialog",
+"BreakpointsSpecification": "Explicit values",
+"DataSpecification": "Table and breakpoints",
+"DiagnosticForOutOfRangeInput": "None",
+"ExtrapMethod": "Clip",
+"FractionDataTypeStr": "Inherit: Inherit via internal rule",
+"IndexSearchMethod": "Binary search",
+"InputSameDT": "off",
+"IntermediateResultsDataTypeStr": "Inherit: Same as output",
+"InternalRulePriority": "Speed",
+"InterpMethod": "Linear point-slope",
+"LockScale": "off",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "fixdt(1,16,8)",
+"RndMeth": "Zero",
+"SampleTime": "-1",
+"SaturateOnIntegerOverflow": "off",
+"SupportTunableTableSize": "off",
+"Table": "reshape([10.7607 13.0603 3.6483 14.0359 6.5035 8.9719 1.0118 3.6298 12.1295 13.2368 0.3517 1.44 6.5979 1.0349 1.0183 1.2096],[2 2 4])",
+"TableDataTypeStr": "fixdt(0,16,12)",
+"TableSource": "Dialog",
+"UseLastTableValue": "off",
+"UseOneInputPortForAllInputData": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-72",
+"receipt": "listed-72"
+},
+"e70cb38914ba9a84f689494f2add7c1ac837037349faec30874b2c52dfe5124d": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-42.75 0.0 42.5]",
+"BreakpointsForDimension2": "[-10.6669921875 0.0 10.666015625]",
+"BreakpointsForDimension3": "[-1366.0 0.0 1364.0]",
+"ExtrapMethod": "Clip",
+"InputSameDT": "off",
+"InterpMethod": "Linear point-slope",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "reshape([654.5869140625 -2662.3056640625 427.5283203125 783.65234375 2448.8701171875 2258.298828125 -3188.3095703125 651.220703125 2042.8349609375 2326.0830078125 -1178.404296875 1933.8271484375 1581.181640625 -1875.8916015625 1098.8955078125 56.1201171875 96.60546875 -375.060546875 -1183.8203125 -136.58203125 -405.84375 338.556640625 -131.6416015625 373.4189453125 2611.7900390625 946.0087890625 -2391.2431640625],[3 3 3])",
+"TableDataTypeStr": "fixdt(1,23,10)",
+"UseLastTableValue": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-73",
+"receipt": "listed-73"
+},
+"efce705d113c0e0db8342a4430c1073d7525414ac7542d0288f1f50a5f0268e5": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-1365.5 0.0 1365.0]",
+"BreakpointsForDimension2": "[-5461.5 0.0 5461.0]",
+"BreakpointsForDimension3": "[-1366.0 0.0 1364.0]",
+"ExtrapMethod": "Clip",
+"InputSameDT": "off",
+"InterpMethod": "Linear point-slope",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "reshape([-355.1572265625 -157.53369140625 -91.795166015625 53.995849609375 270.80517578125 104.699951171875 -402.181640625 -157.864990234375 -279.3232421875 351.73828125 -314.40771484375 -68.3955078125 -237.581298828125 302.285400390625 345.793212890625 388.92041015625 304.599609375 -169.73876953125 -394.96875 -177.61962890625 -364.11328125 -118.474853515625 389.795654296875 249.918701171875 211.1328125 308.175537109375 -66.001220703125],[3 3 3])",
+"TableDataTypeStr": "fixdt(1,22,12)",
+"UseLastTableValue": "on",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-74",
+"receipt": "listed-74"
+},
+"f2d139e1c32bb0040fd38658ffd5b13cad0edc4f73b47f6cc49e434a7b8d0511": {
+"design": {
+"blocks": {
+"B": {
+"ApplyAccurateEfficientRounding": "off",
+"ApplyFullPrecisionForLinearInterpolation": "off",
+"BeginIndexSearchUsingPreviousIndexResult": "off",
+"BreakpointsForDimension1": "[0.9609375 1.3125 1.60546875]",
+"BreakpointsForDimension1DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension1Source": "Dialog",
+"BreakpointsForDimension2": "[0.5625 2.015625 13.53125]",
+"BreakpointsForDimension2DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension2Source": "Dialog",
+"BreakpointsForDimension3": "[-23834.0 -20919.0 -3446.0]",
+"BreakpointsForDimension3DataTypeStr": "Inherit: Same as corresponding input",
+"BreakpointsForDimension3Source": "Dialog",
+"BreakpointsSpecification": "Explicit values",
+"DataSpecification": "Table and breakpoints",
+"DiagnosticForOutOfRangeInput": "None",
+"ExtrapMethod": "Clip",
+"FractionDataTypeStr": "Inherit: Inherit via internal rule",
+"IndexSearchMethod": "Binary search",
+"InputSameDT": "off",
+"IntermediateResultsDataTypeStr": "Inherit: Same as output",
+"InternalRulePriority": "Speed",
+"InterpMethod": "Linear point-slope",
+"LockScale": "off",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "fixdt(1,16,8)",
+"RndMeth": "Zero",
+"SampleTime": "-1",
+"SaturateOnIntegerOverflow": "off",
+"SupportTunableTableSize": "off",
+"Table": "reshape([-0.625 -0.140625 -1.28125 -0.78125 1.1875 -1.21875 -0.4375 -0.890625 -0.8125 1.765625 -0.5625 0.359375 -0.421875 -1.140625 -0.59375 -1.078125 -1.640625 -0.96875 0.59375 -1.671875 0.203125 -0.203125 0.25 1.125 0.203125 -0.1875 1.546875],[3 3 3])",
+"TableDataTypeStr": "fixdt(1,8,6)",
+"TableSource": "Dialog",
+"UseLastTableValue": "off",
+"UseOneInputPortForAllInputData": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-75",
+"receipt": "listed-75"
+},
+"f5239d5d347033b56ead3921b8a30002d23b49df34ca75f021f8f0b03a967911": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-10922.75 0.0 10922.5]",
+"BreakpointsForDimension2": "[-341.34375 0.0 341.3125]",
+"BreakpointsForDimension3": "[-85.5 0.0 85.0]",
+"ExtrapMethod": "Clip",
+"InputSameDT": "off",
+"InterpMethod": "Linear point-slope",
+"NumberOfTableDimensions": "3",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "reshape([7.5254621505737305 37.65720081329346 25.484846115112305 -42.76033592224121 42.336748123168945 37.90422058105469 4.893430709838867 34.75893974304199 -5.51657772064209 46.81579780578613 -26.032451629638672 1.4087915420532227 32.15877723693848 -37.3893928527832 28.767247200012207 34.78895664215088 -18.967361450195312 -4.135589599609375 -17.670316696166992 37.70726680755615 -8.366232872009277 -3.5797529220581055 -38.68613529205322 2.02072811126709 -27.941829681396484 -34.202016830444336 -40.77022075653076],[3 3 3])",
+"TableDataTypeStr": "fixdt(1,27,20)",
+"UseLastTableValue": "off",
+"type": "LookupND"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"x3": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 3,
+"dst": "B",
+"src": "x3"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-76",
+"receipt": "listed-76"
+},
+"fa58a21b025fecdf271e2d5aa68b016f23b1dfae4f1e49de82d3240c92e4468a": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[-5.3359375 0.0 5.328125]",
+"BreakpointsForDimension2": "[-5.33349609375 0.0 5.3330078125]",
+"ExtrapMethod": "Clip",
+"InputSameDT": "off",
+"InterpMethod": "Linear point-slope",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "reshape([-1.10943603515625 -1.017303466796875 -1.046142578125 -1.508026123046875 -1.5367431640625 0.741973876953125 1.41168212890625 1.320068359375 -0.67547607421875],[3 3])",
+"TableDataTypeStr": "fixdt(1,17,15)",
+"UseLastTableValue": "off",
+"type": "Lookup2D"
+},
+"x1": {
+"type": "Inport"
+},
+"x2": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x1"
+},
+{
+"dport": 2,
+"dst": "B",
+"src": "x2"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "B"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "ASIC/FPGA->ASIC/FPGA"
+},
+"id": "listed-77",
+"receipt": "listed-77"
+},
+"fac2649f22df27550171cce0415101865503ac00757c8884ca48f62e19520ce1": {
+"design": {
+"blocks": {
+"B": {
+"BreakpointsForDimension1": "[6.375 22.375 38.375 54.375]",
+"ExtrapMethod": "Clip",
+"InterpMethod": "Linear point-slope",
+"OutDataTypeStr": "Inherit: Inherit via back propagation",
+"Table": "[36.125 18.6875 -44.625 -26.5]",
+"TableDataTypeStr": "fixdt(1,12,4)",
+"type": "Lookup1D"
+},
+"D": {
+"Inputs": "++",
+"type": "Sum"
+},
+"K": {
+"OutDataTypeStr": "fixdt(1,16,8)",
+"Value": "-1.23",
+"type": "Constant"
+},
+"x": {
+"type": "Inport"
+},
+"y": {
+"type": "Outport"
+}
+},
+"lines": [
+{
+"dport": 1,
+"dst": "B",
+"src": "x"
+},
+{
+"dport": 1,
+"dst": "D",
+"src": "B"
+},
+{
+"dport": 2,
+"dst": "D",
+"src": "K"
+},
+{
+"dport": 1,
+"dst": "y",
+"src": "D"
+}
+]
+},
+"engine": "frozen_a",
+"hw": {
+"ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+},
+"id": "listed-78",
+"receipt": "listed-78"
+}
+}

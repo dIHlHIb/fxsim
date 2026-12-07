@@ -253,6 +253,10 @@ def _emit(op, sl, rest, S):
         if getattr(r, "frac_round1_stop", False):   # the engine stops at that event
             raise CodegenError("UNSUPPORTED", "design.blocks." + r.block, "1-D lookup with UseLastTableValue on whose fraction "
                      "may round to 1 where Simulink's behaviour is not recorded: no generated code")
+        if getattr(r, "fall_stop", False) and any(v < 0 for v in r.slopes):   # the engine stops at that event
+            raise CodegenError("UNSUPPORTED", "design.blocks." + r.block, "1-D lookup on ASIC/FPGA with an unsigned "
+                               "inherited intermediate type, saturation on and a falling segment, where Simulink's "
+                               "slope term is not recorded: no generated code")
         if r.magnitude_slope and any(v < 0 for v in r.slopes):   # not implemented in generated code
             raise CodegenError("UNSUPPORTED", "design.blocks." + r.block, "1-D lookup with a 32-bit table type and a "
                                "falling segment on this hardware (magnitude slope term): no C generation")
@@ -276,7 +280,9 @@ def _emit(op, sl, rest, S):
                 if getattr(r, "frac_carry", False) else   # a fraction rounding to 1 is 1
                 "  i128 fq = fsat(rdiv((u - bk) * ((i128)1 << %d), bk1 - bk, %d), %d, %d);" % (ff, rm, fs, fw),
                 # the slope term in the record's term type (signed; fxlutplan.LutLinear.term_type)
-                "  i128 pr = ovf(rdiv(fq * sl[k], (i128)1 << %d, %d), %d, %d, %d);" % (ff + dsh, rm, tms, tmw, sat),
+                "  i128 term = rdiv(fq * sl[k], (i128)1 << %d, %d);" % (ff + dsh, rm),
+                "  i128 pr = (!%d && sl[k] < 0) ? ovf(term, 0, %d, %d) : ovf(term, %d, %d, %d);"
+                % (its, itw, sat, tms, tmw, sat),
                 "  y = ovf(tv[k] + pr, %d, %d, %d); }" % (its, itw, sat),
                 "%s = cst(y, %s); }" % (d, _ct(r.out_cast))]
     if op == "LUT2":
@@ -355,8 +361,7 @@ def label(name):
 
 
 def _refuse_strict(d, exc):
-    """recordings (an engine refusal previously accepted by code generation): generated code cannot
-    stop a run, so a design whose Multiport Switch stops Simulink on an out-of-range control -- which the engine
+    """Generated code cannot stop a run, so a design whose Multiport Switch stops Simulink on an out-of-range control -- which the engine
     stops on too -- is refused, in range or not."""
     rd = getattr(d, "runtime_diag", None)
     if rd:
@@ -369,8 +374,13 @@ def _refuse_strict(d, exc):
 def generate(d, outputs, point_names=None, batch=False, allow_strict=False):
     """C source for compiled design d recording `outputs` (block names). The program also reports the first
     quantisation point that left its type ("OVERFLOW step block_index", blocks listed in point_names).
-    batch=True (verification, engine/verify_*.py): stdin K, then K cases "D-delay initial values, n, inputs";
+    batch=True (used by fxprove): stdin K, then K cases "D-delay initial values, n, inputs";
     stdout one line per case "CASE k OK" or "CASE k OVERFLOW step block_index", no output values."""
+    if (getattr(d, "hdl_info", None) or {}).get("valid_guards"):
+        # an HDL NCO with LUTCompress on was recorded with valid always 1; the engine refuses a valid
+        # gap at run time, generated code could not
+        raise CodegenError("UNSUPPORTED", "design", "an HDL NCO with LUTCompress 'on' (its valid must stay 1, checked at run "
+                 "time) has no generated-C form")
     if any(stop for _, _, stop in (getattr(d, "hdl_info", None) or {}).get("assertions") or []):
         raise CodegenError("UNSUPPORTED", "design", "an Assertion that stops the simulation (StopWhenAssertionFail "
                            "on) has no generated-C form")

@@ -1,0 +1,1068 @@
+import re
+
+
+INHERIT_RULE = "Inherit: Inherit via internal rule"
+SAME_FIRST = "Inherit: Same as first input"
+
+
+DEFAULTS = {
+    "Gain": {"OutDataTypeStr": INHERIT_RULE, "ParamDataTypeStr": INHERIT_RULE,
+             "RndMeth": "Floor", "SaturateOnIntegerOverflow": "off"},
+    "Sum": {"Inputs": "++", "OutDataTypeStr": INHERIT_RULE, "AccumDataTypeStr": INHERIT_RULE,
+            "RndMeth": "Floor", "SaturateOnIntegerOverflow": "off"},
+    "Product": {"Inputs": "2", "OutDataTypeStr": INHERIT_RULE, "RndMeth": "Floor",
+                "SaturateOnIntegerOverflow": "off"},
+    "DataTypeConversion": {"OutDataTypeStr": "Inherit: Inherit via back propagation",
+                           "ConvertRealWorld": "Real World Value (RWV)", "RndMeth": "Floor",
+                           "SaturateOnIntegerOverflow": "off"},
+    "Saturation": {"RndMeth": "Floor"},
+    "RelationalOperator": {"Operator": ">="},
+    "MinMax": {"Function": "min", "Inputs": "2", "OutDataTypeStr": INHERIT_RULE, "RndMeth": "Floor",
+               "SaturateOnIntegerOverflow": "off"},
+    "Abs": {"SaturateOnIntegerOverflow": "off"},
+    "UnaryMinus": {"SaturateOnIntegerOverflow": "off"},
+    "UnitDelay": {"InitialCondition": "0"},
+
+    "Hold": {"InitialCondition": "0"},
+    "Gate": {},
+
+
+    "HDLFIRFilter": {'NumeratorSource': 'Property', 'NumeratorPrototype': '[]', 'FilterStructure': 'Direct form systolic', 'SerializationOption': 'Minimum number of cycles between valid input samples', 'NumCycles': '2', 'NumberOfMultipliers': '2', 'roundingMode': 'Floor', 'overflowMode': 'off', 'CoefficientsDataTypeStr': 'Inherit: Same word length as input', 'OutputDataTypeStr': 'Inherit: Inherit via internal rule', 'LockScale': 'off', 'ResetInputPort': 'off', 'HDLGlobalReset': 'off', 'CoeffMultiplier': 'Multiplier', 'CoeffMultiplierSystolic': 'Multiplier', 'UseMultForPow2Coeff': 'on', 'FrameInputSymmOptim': 'on', 'SimulateUsing': 'Code generation'},
+    "HDLFIRDecimator": {'NumeratorSource': 'Property', 'NumeratorPrototype': '[]', 'FilterStructure': 'Direct form systolic', 'DecimationFactor': '2', 'NumCycles': '1', 'OptimizeSymmCoeff': 'on', 'roundingMode': 'Floor', 'overflowMode': 'off', 'CoefficientsDataTypeStr': 'Inherit: Same word length as input', 'OutputDataTypeStr': 'Inherit: Inherit via internal rule', 'LockScale': 'off', 'ResetInputPort': 'off', 'HDLGlobalReset': 'off', 'SimulateUsing': 'Code generation'},
+
+    "HDLNCO": {'PhaseIncrementSource': 'Property', 'PhaseIncrement': '100', 'Frequency': '510', 'FreqResolution': '0.05', 'SamplingFreq': '4000', 'PhaseOffsetSource': 'Property', 'PhaseOffset': '0', 'PhaseOffsetR': 'pi/3', 'DitherSource': 'None', 'NumDitherBits': '4', 'SamplesPerFrame': '1', 'LUTCompress': 'off', 'ResetAction': 'off', 'Waveform': 'Sine', 'PhasePort': 'off', 'RoundingMethod': 'Floor', 'OverflowAction': 'Wrap', 'AccumulatorDataType': 'Binary point scaling', 'AccumulatorSigned': 'yes', 'AccumulatorWL': '16', 'AccumulatorFL': '0', 'PhaseQuantization': 'on', 'NumQuantizerAccumulatorBits': '12', 'OutputDataType': 'Binary point scaling', 'OutputSigned': 'yes', 'OutputWL': '16', 'OutputFL': '14', 'SimulateUsing': 'Code generation'},
+    "RAMCore": {"Mode": "read", "A": "10", "Init": "0", "Owner": ""},
+    "NCOCore": {"Sel": "sin", "Params": "{}", "Owner": ""},
+    "HDLFIRCore": {"Kind": "HDLFIRFilter", "Port": "1", "Params": "{}", "Owner": ""},
+    "PLCore": {"Params": ""}, "PLInterp": {"Params": ""},
+    "CordicCore": {"Params": ""},
+    "MLFn": {"Script": "", "Port": "1", "Ports": "1", "Owner": "", "InWidths": "", "Elem": "", "TreatAsFi": "Fixed-point", "InputFimath": "",
+             "EmlDefaultFimath": "Same as MATLAB Default", "SaturateOnIntegerOverflow": "on",
+             "OutDataTypeStr": "Inherit: Same as Simulink"},
+
+    "Downsample": {"DownsamplingFactor": "2", "SampleOffset": "0", "InitialConditions": "0",
+                   "RateOptions": "Allow multirate processing"},
+    "Upsample": {"UpsamplingFactor": "2", "SampleOffset": "0", "InitialConditions": "0",
+                 "RateOptions": "Allow multirate processing"},
+    "RateTransition": {"Integrity": "on", "Deterministic": "on", "InitialCondition": "0",
+                       "OutPortSampleTimeOpt": "Multiple of input port sample time", "OutPortSampleTimeMultiple": "1",
+                       "OutPortSampleTime": "-1"},
+    "FIRDecimation": {"FilterSource": "Dialog parameters", "framing": "Allow multirate processing",
+                      "D": "2", "filtStruct": "Direct form", "roundingMode": "Floor", "overflowMode": "off",
+                      "outputBufInitCond": "0", "firstCoeffMode": "Same word length as input",
+                      "firstCoeffDataTypeStr": "Inherit: Same word length as input",
+                      "prodOutputMode": "Inherit via internal rule", "prodOutputDataTypeStr": "Inherit: Inherit via internal rule",
+                      "accumMode": "Inherit via internal rule", "accumDataTypeStr": "Inherit: Inherit via internal rule",
+                      "outputMode": "Same as accumulator", "outputDataTypeStr": "Inherit: Same as accumulator"},
+    "CICDecimation": {"R": "2", "M": "1", "N": "2", "ftype": "Decimator", "filterInternals": "Full precision",
+                      "BPS": "[]", "FLPS": "[]", "outputWordLength": "16", "outputFracLength": "0",
+                      "RateOptions": "Allow multirate processing"},
+    "CICInterpolation": {"R": "2", "M": "1", "N": "2", "ftype": "Interpolator", "filterInternals": "Full precision",
+                         "BPS": "[]", "FLPS": "[]", "outputWordLength": "16", "outputFracLength": "0",
+                         "RateOptions": "Allow multirate processing"},
+    "FIRInterpolation": {"FilterSource": "Dialog parameters", "framing": "Allow multirate processing",
+                         "L": "2", "roundingMode": "Floor", "overflowMode": "off", "outputBufInitCond": "0",
+                         "firstCoeffMode": "Same word length as input",
+                         "firstCoeffDataTypeStr": "Inherit: Same word length as input",
+                         "prodOutputMode": "Inherit via internal rule",
+                         "prodOutputDataTypeStr": "Inherit: Inherit via internal rule",
+                         "accumMode": "Inherit via internal rule", "accumDataTypeStr": "Inherit: Inherit via internal rule",
+                         "outputMode": "Same as accumulator", "outputDataTypeStr": "Inherit: Same as accumulator"},
+    "Inport": {},
+    "Outport": {},
+
+    "HDLCounter": {"CountType": "Count limited", "CountInit": "0", "CountStep": "1", "CountMax": "25",
+                   "CountFromType": "Initial value", "CountFrom": "0", "CountResetPort": "off", "CountLoadPort": "off",
+                   "CountEnbPort": "off", "CountDirPort": "off", "CountHitOutputPort": "off",
+                   "CountDataType": "Unsigned", "CountWordLen": "8", "CountFracLen": "0", "CountSampTime": "1"},
+    "UnitDelayEnabledSynchronous": {"InitialCondition": "0.0", "SampleTime": "-1"},
+    "UnitDelayEnabledResettableSynchronous": {"InitialCondition": "0.0", "SampleTime": "-1"},
+    "UnitDelayResettableSynchronous": {"InitialCondition": "0.0", "SampleTime": "-1"},
+    "RealImagToComplex": {"Input": "Real and imag", "ConstantPart": "0"},
+    "ComplexToRealImag": {"Output": "Real and imag"},
+    "EnablePort": {"StatesWhenEnabling": "held"},
+    "StateControl": {"StateControl": "Classic"},
+    "EnabledOutport": {"OutputWhenDisabled": "held", "InitialOutput": "[]"},
+    "HDLRAM": {"RAMType": "Simple dual port", "AddressBits": "8", "WriteOutputValue": "New data",
+               "RAMInitialValue": "0"},
+    "HDLFIFO": {"fifo_size": "10", "mode": "Classic", "ratio": "1", "dataDim": "1", "push_msg": "Warning",
+                "pop_msg": "Warning", "show_empty": "on", "show_full": "on", "show_num": "on", "rst_port": "off"},
+    "DetectRisePositive": {"vinit": "0", "InputProcessing": "Elements as channels (sample based)",
+                           "OutDataTypeStr": "boolean"},
+    "DirectLookupND": {"NumberOfTableDimensions": "1", "InputsSelectThisObjectFromTable": "Element", "Table": "[]",
+                       "TableDataTypeStr": "Inherit: Inherit from 'Table data'",
+                       "DiagnosticForOutOfRangeInput": "Warning", "RemoveProtectionInput": "off"},
+    "Repeat": {"N": "5", "ic": "0", "InputProcessing": "Columns as channels (frame based)",
+               "RateOptions": "Enforce single-rate processing", "FactorSource": "Dialog parameter"},
+    "DataTypeDuplicate": {"NumInputPorts": "2"},
+    "Concatenate": {"NumInputs": "2", "Mode": "Vector", "ConcatenateDimension": "1"},
+    "BitSlice": {"lidx": "7", "ridx": "0"},
+    "BitConcat": {"numInputs": "2"},
+    "BitShift": {"mode": "Shift Left Logical", "N": "0"},
+
+
+    "BitRotate": {},
+    "BitSet": {},
+    "BitClear": {},
+
+
+    "Constant": {"OutDataTypeStr": "Inherit: Inherit from 'Constant value'"},
+    "Delay": {"InitialCondition": "0"},
+
+    "DTIStateFB": {"IntegratorMethod": "Integration: Forward Euler", "gainval": "1.0", "ExternalReset": "rising",
+                   "InitialCondition": "0", "OutDataTypeStr": "Inherit: Inherit via internal rule", "RndMeth": "Floor",
+                   "SaturateOnIntegerOverflow": "off", "LimitOutput": "off", "SampleTime": "-1"},
+    "DTIStateFBGain": {"IntegratorMethod": "Integration: Forward Euler", "gainval": "1.0", "ExternalReset": "rising",
+                       "InitialCondition": "0", "OutDataTypeStr": "Inherit: Inherit via internal rule", "RndMeth": "Floor",
+                       "SaturateOnIntegerOverflow": "off", "LimitOutput": "off", "SampleTime": "-1"},
+
+    "DelayPort": {"InitialCondition": "0", "DelayLength": "2", "DelayLengthSource": "Dialog",
+                  "DelayLengthUpperLimit": "100", "InitialConditionSource": "Dialog"},
+
+
+    "ShiftArithmetic": {"BinPtShiftNumber": "0", "BitShiftNumber": "8", "BitShiftDirection": "Bidirectional"},
+    "LogicalOperator": {"Operator": "AND", "Inputs": "2"},
+    "CompareToConstant": {"OutDataTypeStr": "boolean"},
+    "Switch": {"Criteria": "u2 >= Threshold", "Threshold": "0", "OutDataTypeStr": INHERIT_RULE,
+               "RndMeth": "Floor", "SaturateOnIntegerOverflow": "off"},
+    "MultiportSwitch": {"DataPortOrder": "One-based contiguous", "Inputs": "3",
+                        "DataPortForDefault": "Last data port", "OutDataTypeStr": INHERIT_RULE,
+                        "RndMeth": "Floor", "SaturateOnIntegerOverflow": "off",
+
+
+                        "DiagnosticForDefault": "None"},
+    "DiscreteFir": {"CoefDataTypeStr": "Inherit: Same word length as input", "ProductDataTypeStr": INHERIT_RULE,
+                    "AccumDataTypeStr": INHERIT_RULE, "StateDataTypeStr": "Inherit: Same as accumulator",
+                    "OutDataTypeStr": "Inherit: Same as accumulator", "RndMeth": "Floor",
+                    "SaturateOnIntegerOverflow": "off", "InitialStates": "0", "FilterStructure": "Direct form",
+                    "TapSumDataTypeStr": "Inherit: Same as input"},
+
+    "CounterLimited": {"uplimit": "7"},
+    "CounterFreeRunning": {"NumBits": "16"},
+    "DetectChange": {"vinit": "0", "OutDataTypeStr": "boolean"},
+    "DetectIncrease": {"vinit": "0", "OutDataTypeStr": "boolean"},
+    "DetectDecrease": {"vinit": "0", "OutDataTypeStr": "boolean"},
+    "Signum": {},
+
+
+    "CompareToZero": {"relop": "<=", "OutDataTypeStr": "boolean"},
+    "DetectRisePositive": {"vinit": "0", "OutDataTypeStr": "boolean"},
+    "DetectRiseNonnegative": {"vinit": "0", "OutDataTypeStr": "boolean"},
+    "DetectFallNegative": {"vinit": "0", "OutDataTypeStr": "boolean"},
+    "DetectFallNonpositive": {"vinit": "0", "OutDataTypeStr": "boolean"},
+
+
+
+
+    "Trigonometry": {"Operator": "sin", "ApproximationMethod": "None", "NumberOfIterations": "11"},
+    "DeadZone": {"LowerValue": "-0.5", "UpperValue": "0.5", "SaturateOnIntegerOverflow": "on"},
+    "RateLimiter": {"RisingSlewLimit": "1", "FallingSlewLimit": "-1", "InitialCondition": "0",
+                    "SampleTimeMode": "inherited"},
+    "WrapToZero": {"Threshold": "255"},
+
+
+
+
+    "Sqrt": {"Operator": "sqrt", "OutDataTypeStr": "Inherit: Same as first input",
+             "RndMeth": "Floor", "SaturateOnIntegerOverflow": "on"},
+    "Rounding": {"Operator": "floor"},
+    "BitwiseOperator": {"logicop": "AND", "UseBitMask": "on", "NumInputPorts": "1", "BitMask": "bin2dec('11011001')",
+                        "BitMaskRealWorld": "Stored Integer"},
+    "ExtractBits": {"bitsToExtract": "Upper half", "numBits": "8", "bitIdxRange": "[0 7]",
+                    "outScalingMode": "Preserve fixed-point scaling"},
+    "DiscreteIntegrator": {"IntegratorMethod": "Integration: Forward Euler", "gainval": "1.0", "ExternalReset": "none",
+                           "InitialConditionSource": "internal", "InitialCondition": "0",
+                           "OutDataTypeStr": INHERIT_RULE, "RndMeth": "Floor", "SaturateOnIntegerOverflow": "off",
+                           "LimitOutput": "off", "UpperSaturationLimit": "inf", "LowerSaturationLimit": "-inf",
+                           "SampleTime": "1"},
+    "Lookup2D": {"BreakpointsSpecification": "Explicit values",
+                 "BreakpointsForDimension1DataTypeStr": "Inherit: Same as corresponding input",
+                 "BreakpointsForDimension2DataTypeStr": "Inherit: Same as corresponding input",
+                 "BreakpointsForDimension1FirstPoint": "0", "BreakpointsForDimension1Spacing": "1",
+                 "BreakpointsForDimension2FirstPoint": "0", "BreakpointsForDimension2Spacing": "1",
+                 "TableDataTypeStr": "Inherit: Same as output", "IntermediateResultsDataTypeStr": "Inherit: Same as output",
+                 "FractionDataTypeStr": INHERIT_RULE, "InterpMethod": "Linear point-slope", "ExtrapMethod": "Clip",
+                 "UseLastTableValue": "off", "InternalRulePriority": "Speed",
+                 "OutDataTypeStr": SAME_FIRST, "RndMeth": "Floor", "SaturateOnIntegerOverflow": "off"},
+    "Lookup1D": {"BreakpointsSpecification": "Explicit values",
+                 "BreakpointsForDimension1DataTypeStr": "Inherit: Same as corresponding input",
+                 "BreakpointsForDimension1FirstPoint": "0", "BreakpointsForDimension1Spacing": "1",
+                 "TableDataTypeStr": "Inherit: Same as output", "IntermediateResultsDataTypeStr": "Inherit: Same as output",
+                 "FractionDataTypeStr": INHERIT_RULE, "InterpMethod": "Linear point-slope", "ExtrapMethod": "Clip",
+
+
+                 "InternalRulePriority": "Speed",
+                 "OutDataTypeStr": SAME_FIRST, "RndMeth": "Floor", "SaturateOnIntegerOverflow": "off"},
+
+
+    "Prelookup": {"BreakpointsSpecification": "Explicit values", "BreakpointsDataSource": "Dialog",
+                  "BreakpointDataTypeStr": "Inherit: Same as input", "FractionDataTypeStr": "fixdt(0,32,31)",
+                  "IndexDataTypeStr": "uint32", "ExtrapMethod": "Clip", "UseLastBreakpoint": "off",
+                  "OutputSelection": "Index and fraction", "IndexSearchMethod": "Binary search",
+                  "BeginIndexSearchUsingPreviousIndexResult": "off", "DiagnosticForOutOfRangeInput": "None",
+                  "RemoveProtectionInput": "off", "RndMeth": "Floor", "LockScale": "off",
+                  "BreakpointMin": "[]", "BreakpointMax": "[]"},
+    "InterpolationUsingPrelookup": {"NumberOfTableDimensions": "2", "TableSource": "Dialog",
+                                    "TableSpecification": "Explicit values", "LookupTableObject": "",
+                                    "InterpMethod": "Linear point-slope", "ExtrapMethod": "Clip",
+                                    "DiagnosticForOutOfRangeInput": "None", "RequireIndexFractionAsBus": "off",
+                                    "RemoveProtectionIndex": "off", "ValidIndexMayReachLast": "off",
+                                    "NumSelectionDims": "0", "OutMin": "[]", "OutMax": "[]",
+                                    "OutDataTypeStr": "Inherit: Inherit via internal rule", "InternalRulePriority": "Speed",
+                                    "LockScale": "off", "RndMeth": "Floor", "SaturateOnIntegerOverflow": "off",
+                                    "TableMin": "[]", "TableMax": "[]", "TableDataTypeStr": "Inherit: Same as output",
+                                    "IntermediateResultsDataTypeStr": INHERIT_RULE},
+
+    "LookupND": dict({"BreakpointsSpecification": "Explicit values", "TableDataTypeStr": "Inherit: Same as output",
+                      "IntermediateResultsDataTypeStr": "Inherit: Same as output", "FractionDataTypeStr": INHERIT_RULE,
+                      "InterpMethod": "Linear point-slope", "ExtrapMethod": "Clip", "InternalRulePriority": "Speed",
+                      "UseLastTableValue": "off", "OutDataTypeStr": SAME_FIRST, "RndMeth": "Floor",
+                      "SaturateOnIntegerOverflow": "off", "NumberOfTableDimensions": "3"},
+                     **{"BreakpointsForDimension%dDataTypeStr" % k: "Inherit: Same as corresponding input"
+                        for k in range(1, 5)}),
+}
+
+
+
+DEFAULTS["PrelookupF"] = dict(DEFAULTS["Prelookup"])
+
+_FIR_MODE_NOTE = (
+    "Each of the four types (`firstCoeff`, `prodOutput`, `accum`, `output`) has two parameters that say the same "
+    "thing, `...Mode` and `...DataTypeStr`: write one of them, or both in agreement. An inheritance mode written "
+    "alone is used as written (`outputMode` `Same as accumulator` without `outputDataTypeStr` gives the accumulator "
+    "type; the left-out string's library default does not count). A `...DataTypeStr` written alone sets the mode: "
+    "`Inherit: X` means mode `X`, and `fixdt(1,w,f)` (signed only) means `Binary point scaling`. An explicit type "
+    "is given by the `...DataTypeStr`; `Binary point scaling` without it is refused. Written both ways and "
+    "disagreeing, the request is refused (`UNSUPPORTED`): Simulink keeps whichever was set last, which a request "
+    "cannot say. fxexport writes both, in agreement.")
+BLOCK_NOTES = {
+    "Sqrt": (
+        "Exact square root runs on the Python engine only. The supported U16.12 reciprocal root with "
+        "3 or 4 Newton iterations, Floor and saturation runs on Python and C. Forced C refuses Exact "
+        "(`UNSUPPORTED_WIDTH`, \"Python path only\") and `auto` runs it in Python. Answered with Operator `sqrt`, "
+        "AlgorithmType `Exact`, an inherited intermediate type, and an explicit fixed-point output type -- or the "
+        "library default output `Inherit: Same as first input` for the input types, roundings and hardware that "
+        "are supported."),
+    "DeadZone": (
+        "Simulink `simulink/Discontinuities/Dead Zone`. Answered for one fixed-point or integer scalar input of 4 to 48 "
+        "bits with fraction length -2 .. word length - 1; output type = input type. Start (`LowerValue`) and End "
+        "(`UpperValue`) are rounded to nearest (ties up) into the input type; up to one LSB above the maximum they "
+        "saturate (with a quantisation note), beyond that -- or one LSB or more below the minimum -- Simulink stops "
+        "with `fxpParameterOverflow` and the engine refuses with `PORT_TYPE_INVALID` at that parameter. Output: 0 "
+        "where Start <= u <= End, u - End above, u - Start below; that difference saturates "
+        "(`SaturateOnIntegerOverflow` `on`, the default) or wraps (`off`) into the input type -- it leaves the type "
+        "when Start > 0 or End < 0 (e.g. unsigned u below a positive Start). Refused: Start above End (after "
+        "rounding; not supported yet), other types, vectors, boolean / double inputs. Evidence: Simulink MATLAB results "
+        "of 50 + 48 designs (single, after a Gain, before a Sum; periods 1 and 2; host and ASIC/FPGA)."),
+    "RateLimiter": (
+        "Simulink `simulink/Discontinuities/Rate Limiter`. Answered for one fixed-point or integer scalar input of 4 "
+        "to 48 bits with fraction length -2 .. word length - 1, `SampleTimeMode` `inherited`, in a single-rate design at "
+        "sample period 1 or 2 (also inside feedback loops); output type = input type. With T the period, R = "
+        "`RisingSlewLimit` x T is rounded to nearest (ties up) into the input type (Simulink's Weighted Rise Limit: "
+        "its overflow is `fxpParameterOverflow`, refused as `PORT_TYPE_INVALID`), F = `FallingSlewLimit` x T is not "
+        "held in the input type (-1 runs with an unsigned input), the initial condition is rounded into the input "
+        "type. Each step: d = u - y_prev (y_prev = initial condition at the first step); y = y_prev + R if d > R, "
+        "y_prev + F if d < F, else u (never overflows). Refused: a negative rising or positive falling limit, a "
+        "falling limit whose magnitude x T exceeds the input type's maximum by more than one LSB or has a fraction "
+        "of an LSB of one half or more (below one half it rounds to the whole LSBs, supported at -0.25 LSB), at period 2 any limit x T that is not a whole number of LSBs within the type, "
+        "periods other than 1 and 2, multirate designs, other types, vectors. Evidence: Simulink MATLAB results of "
+        "50 + 16 designs (incl. 9 Unit Delay loops and 7 at period 2)."),
+    "LookupND": (
+        "Simulink `simulink/Lookup Tables/n-D Lookup Table` with 3 or 4 dimensions (`NumberOfTableDimensions`; use "
+        "Lookup1D / Lookup2D for 1 / 2). One scalar input per dimension, all of one type; explicit, strictly "
+        "increasing breakpoints per dimension (2 to 4 points); `Table` written reshape([values], [n1 n2 ...]) "
+        "(column-major, as MATLAB), non-negative values. Breakpoints and table are rounded to nearest into their "
+        "types. Flat / Nearest pick a table value per dimension; Linear point-slope interpolates dimension 1 first, "
+        "then 2, ..., every step y0 + floor(f (y1 - y0)) in the output type with wrap, f floored to as many fraction "
+        "bits as the output word (16, and the falling term from the magnitude, when an unsigned 8 / 16-bit table "
+        "type is the output type). ExtrapMethod must be Clip: Simulink rejects linear extrapolation on fixed point "
+        "(the library default). Answered only for the supported type combinations (input / breakpoints / table / "
+        "output): sfix8_En4 inherited; sfix8_En4 / fixdt(1,12,6) / fixdt(1,8,4) / inherited; ufix8_En4 / inherited / "
+        "fixdt(0,8,4) / inherited; sfix12_En6 / fixdt(1,8,4) / fixdt(1,12,6) / fixdt(1,16,8); sfix12_En6 / "
+        "inherited / fixdt(0,8,4) / fixdt(1,12,6); ufix8_En4 / fixdt(1,12,6) / fixdt(1,8,4) / inherited -- with "
+        "the inherited intermediate and fraction types, InternalRulePriority Speed, RndMeth Simplest, no "
+        "saturation, UseLastTableValue off, host, outside loops. Nearest needs breakpoints of the input's type "
+        "(Simulink PreLookupNearestUAndBpDataTypeMismatch). Evidence: Simulink dense MATLAB result of 60 models "
+        "(30 run, 47,700 steps)."),
+    "Prelookup": (
+        "Simulink `simulink/Lookup Tables/Prelookup`: one scalar fixed-point input, two outputs -- port 1 the "
+        "index k (uint32), port 2 the fraction f. Explicit, strictly increasing breakpoints (2 to 4 points), rounded "
+        "to nearest into the breakpoint type (inherited = the input type). k = the interval the input falls in "
+        "(clipped to the first / last interval); f = (u - bp[k]) / (bp[k+1] - bp[k]) floored into the fraction type, "
+        "0 below the first breakpoint and 1 at or above the last. ExtrapMethod must be Clip: Simulink rejects linear "
+        "extrapolation on fixed point (the library default). Answered only for the supported types: input "
+        "sfix8_En4 / sfix12_En6 / ufix8_En4, breakpoints inherited / fixdt(1,12,6) / fixdt(1,8,4), fraction "
+        "fixdt(0,32,31) (the default) / fixdt(0,16,15) / fixdt(0,8,7), index uint32, the other parameters at their "
+        "defaults, host; and inputs int16 / sfix16_En8 / sfix16_En14 / ufix8_En4 with inherited breakpoints (2 to "
+        "4, 5, 9 or 17 points) and the library fraction type (left out or 'Inherit: Inherit via internal rule': "
+        "ufix32_En31 on the host, ufix<w>_En<w-1> of the input's word length on ASIC / FPGA), host and ASIC / FPGA. "
+        "Not word-length optimised (no double reference). Evidence: Simulink dense MATLAB results of 84 + 60 + "
+        "288 models."),
+    "InterpolationUsingPrelookup": (
+        "Simulink `simulink/Lookup Tables/Interpolation Using Prelookup` with 1 or 2 dimensions; inputs 2d-1 / 2d "
+        "are the k / f outputs of one Prelookup per dimension (the supported wiring). `Table` a vector (1-D) or "
+        "reshape([values], [n1 n2]) (column-major), non-negative values, rounded to nearest into the table type "
+        "(inherited = the output type). The output type must be explicit, except the supported back-propagated "
+        "form: 1-D, Clip, fed by one fixed-point Prelookup on an Inport, every destination an untyped Outport, as "
+        "supported (engine/ipl_double_domain.json) -- Simulink compiles it to double and it runs on the "
+        "floating-point path as y0 + f (y1 - y0) in double (Flat: the table value). Linear point-slope interpolates dimension 1 first, then 2, each step y0 + floor(f (y1 - y0)) in "
+        "an intermediate type with wrap (the table type with a 32-bit fraction; otherwise the table's integer bits "
+        "in 16 or 32 bits), then floored into the output type; Flat / Nearest pick a table value. ExtrapMethod must "
+        "be Clip (Simulink CannotExtrapData). Answered only for the supported table / output combinations: "
+        "Linear point-slope -- s12En6 / s16En8, u8En4 / s12En6, s8En4 / s8En4, s8En4 / s16En8, u8En4 / u12En6, "
+        "u8En4 / s16En10, s12En6 / s12En6, s12En6 / s12En4, u16En8 / s12En6 and s16En8 / s8En4 (both with the 32-bit "
+        "fraction only: for a 16-bit table with a 16 / 8-bit fraction the intermediate type is not settled); Flat / Nearest -- s12En6 / s16En8, u8En4 / s12En6; the other parameters at their "
+        "defaults, host, outside loops. After a Prelookup on int16 / sfix16_En8 / sfix16_En14 / ufix8_En4 with the "
+        "library fraction type (1-D, host and ASIC / FPGA): table / output s16En8 / s32En16 and int16 / int16, Linear "
+        "point-slope and Flat, signed table values; there a signed 16-bit table with a 16 / 8-bit fraction (ASIC) "
+        "interpolates in the table type. Not word-length optimised. Evidence: Simulink dense MATLAB results of "
+        "84 + 60 + 288 models every answered step equal)."),
+    "WrapToZero": (
+        "Simulink `simulink/Discontinuities/Wrap To Zero` (a masked subsystem). Answered for one fixed-point or "
+        "integer scalar input of 4 to 48 bits with fraction length -2 .. word length; output type = input type. "
+        "`Threshold` (library default 255) is rounded to nearest (ties up) into the input "
+        "type, with the same overflow rule as Dead Zone. Output: 0 where u > Threshold, else u. Refused: other "
+        "types, vectors. Evidence: Simulink MATLAB results of 50 + 12 designs (thresholds inside the type, at "
+        "its maximum, on half LSBs)."),
+
+    "FIRDecimation": _FIR_MODE_NOTE,
+    "FIRInterpolation": _FIR_MODE_NOTE,
+}
+
+REQUIRED = {"BitRotate": ("mode", "N"), "BitSet": ("iBit",), "BitClear": ("iBit",), "HDLFIRFilter": ("Numerator",), "HDLFIRDecimator": ("Numerator",), "FIRDecimation": ("h",), "FIRInterpolation": ("h",), "Lookup1D": ("Table",),
+            "LookupND": ("Table", "NumberOfTableDimensions"), "Prelookup": ("BreakpointsData",), "PrelookupF": ("BreakpointsData",),
+            "InterpolationUsingPrelookup": ("Table",),
+            "Lookup2D": ("Table",)}
+
+
+
+REQUIRED_LIBRARY_TEXT = {("FIRDecimation", "h"): "designMultirateFIR(1,2)",
+                         ("FIRInterpolation", "h"): "designMultirateFIR(3,1)",
+                         ("Lookup1D", "Table"): "tanh([-5:5])",
+                         ("Lookup2D", "Table"): "[4 5 6;16 19 20;10 18 23]"}
+
+
+
+
+
+
+
+
+
+
+
+
+
+JSON_LIBRARY_DEFAULTS = {
+    "RelationalOperator": {"Operator": "<="},
+    "Delay": {"DelayLength": "2"},
+
+
+    "Constant": {"Value": "1"},
+    "Saturation": {"UpperLimit": "0.5", "LowerLimit": "-0.5"},
+    "CompareToConstant": {"relop": "<=", "const": "3.0"},
+    "DiscreteFir": {"OutDataTypeStr": "Inherit: Same as input", "TapSumDataTypeStr": "Inherit: Inherit via internal rule",
+                    "Coefficients": "[0.5 0.5]"},
+    "Gain": {"Gain": "1"},
+    "Switch": {"Criteria": "u2 > Threshold"},
+    "MinMax": {"Inputs": "1"},
+    "MultiportSwitch": {"DiagnosticForDefault": "Error"},
+    "CICDecimation": {"BPS": "[16 16 16 16]", "FLPS": "0", "outputWordLength": "32",
+                      "RateOptions": "Enforce single-rate processing"},
+    "CICInterpolation": {"BPS": "[16 16 16 16]", "FLPS": "0", "outputWordLength": "32"},
+    "DiscreteIntegrator": {"SampleTime": "-1"},
+    "Downsample": {"RateOptions": "Enforce single-rate processing"},
+    "Upsample": {"UpsamplingFactor": "3", "RateOptions": "Enforce single-rate processing"},
+    "FIRDecimation": {"FilterSource": "Auto", "framing": "Enforce single-rate processing", "outputMode": "Same as input",
+                      "outputDataTypeStr": "Inherit: Same as input"},
+    "FIRInterpolation": {"FilterSource": "Auto", "framing": "Enforce single-rate processing", "L": "3",
+                         "outputMode": "Same as input", "outputDataTypeStr": "Inherit: Same as input"},
+    "Lookup1D": {"BreakpointsForDimension1FirstPoint": "1", "ExtrapMethod": "Linear", "RndMeth": "Simplest"},
+    "LookupND": {"ExtrapMethod": "Linear", "RndMeth": "Simplest"},
+
+
+    "Prelookup": {"ExtrapMethod": "Linear", "FractionDataTypeStr": "Inherit: Inherit via internal rule"},
+    "PrelookupF": {"ExtrapMethod": "Linear", "FractionDataTypeStr": "Inherit: Inherit via internal rule"},
+    "InterpolationUsingPrelookup": {"ExtrapMethod": "Linear"},
+    "Lookup2D": {"BreakpointsForDimension1FirstPoint": "1", "BreakpointsForDimension2FirstPoint": "1",
+                 "ExtrapMethod": "Linear", "RndMeth": "Simplest"},
+    "RateTransition": {"OutPortSampleTimeOpt": "Specify"},
+
+
+
+    "HDLNCO": {"DitherSource": "Property", "PhaseIncrementSource": "Input port"},
+    "DirectLookupND": {"NumberOfTableDimensions": "2", "Table": "[4 5 6;16 19 20;10 18 23]"},
+}
+
+
+
+
+
+
+
+
+
+
+_FRAME = "Columns as channels (frame based)"
+JSON_LIBRARY_UNSUPPORTED = {
+    "Downsample": {"InputProcessing": _FRAME},
+    "Upsample": {"InputProcessing": _FRAME},
+    "FIRDecimation": {"InputProcessing": _FRAME},
+    "CICInterpolation": {"InputProcessing": _FRAME, "framing": "Enforce single-rate processing"},
+}
+
+
+
+
+
+JSON_LIBRARY_UNRECORDED = {"ManualSwitch": ("sw",)}
+
+_SAVED_UNSUPPORTED = {"InputProcessing": "Elements as channels (sample based)", "framing": "Allow multirate processing"}
+
+
+def with_saved_defaults(design):
+    import copy
+    d = copy.deepcopy(design)
+    for b in d.get("blocks", {}).values():
+        if isinstance(b, dict):
+            for k, v in JSON_LIBRARY_DEFAULTS.get(b.get("type"), {}).items():
+                if k in DEFAULTS[b["type"]]:
+                    b.setdefault(k, DEFAULTS[b["type"]][k])
+            for k in JSON_LIBRARY_UNSUPPORTED.get(b.get("type"), {}):
+                b.setdefault(k, _SAVED_UNSUPPORTED[k])
+    return d
+
+
+
+
+SEMANTIC_EXTRA = {"BitRotate": ("mode", "N"), "BitSet": ("iBit",), "BitClear": ("iBit",), "Gain": ("Gain",), "Saturation": ("UpperLimit", "LowerLimit", "OutDataTypeStr"),
+
+                  "CompareToConstant": ("relop", "const"), "DiscreteFir": ("Coefficients",),
+                  "Constant": ("Value",), "Delay": ("DelayLength",), "Abs": ("OutDataTypeStr", "RndMeth"),
+
+                  "RelationalOperator": ("OutDataTypeStr", "RndMeth"),
+                  "LogicalOperator": ("OutDataTypeStr",), "DataTypeConversion": ("OutDataTypeStr",),
+                  "Lookup1D": ("BreakpointsForDimension1", "Table"),
+                  "LookupND": ("BreakpointsForDimension1", "BreakpointsForDimension2", "BreakpointsForDimension3",
+                               "BreakpointsForDimension4", "Table", "NumberOfTableDimensions"),
+                  "Lookup2D": ("BreakpointsForDimension1", "BreakpointsForDimension2", "Table"), "Inport": (), "Outport": ("OutDataTypeStr",),
+                  "MultiportSwitch": ("DataPortIndices",),
+                  "Sqrt": ("Iterations", "IntermediateResultsDataTypeStr", "RsqrtAlgorithmType", "AlgorithmType",
+                           "SqrtAlgorithmType")}
+
+
+META_ANY = {"OutMin", "OutMax", "ParamMin", "ParamMax", "CoefMin", "CoefMax", "TableMin", "TableMax", "LockScale",
+            "IconShape", "IconDisplay", "StateName", "StateStorageClass", "StateMustResolveToSignalObject",
+            "CodeGenStateStorageTypeQualifier", "RTWStateStorageTypeQualifier", "SignalName", "StorageClass",
+            "MustResolveToSignalObject", "ZeroCross", "DiagnosticForDelayLength", "RemoveDelayLengthCheckInGeneratedCode",
+            "UseCircularBuffer", "DelayLengthUpperLimit", "Port", "Unit", "LinearizeAsGain", "CheckOORBitShift",
+            "DiagnosticForOORShift", "CollapseDim",
+            "IndexSearchMethod", "BeginIndexSearchUsingPreviousIndexResult", "MaximumIndicesForEachDimension",
+            "BreakpointsForDimension1Min", "BreakpointsForDimension1Max", "InternalRulePriority", "FractionDataTypeStr",
+            "TapSumDataTypeStr", "SignalType", "PortDimensions", "VarSizeSig", "BusOutputAsStruct", "BusVirtuality",
+            "DataMode", "Description", "Tag", "Priority", "InputPortMap", "OutputPortMap", "Position", "ZOrder",
+            "OutputSaturationStatus",
+            "VectorParamsAs1DForOutWhenUnconnected", "OutputWhenUnconnectedValue", "InitialOutput", "OutputFunctionCall",
+            "EnsureOutportIsVirtual", "OutputWhenDisabled", "OutputWhenUnConnected"}
+
+
+
+
+
+
+META_VALUES = {"OutputSignalType": (), "DiagnosticForOutOfRangeInput": ("None", "Warning"), "UseBusObject": (), "CollapseMode": ("All dimensions",), "filtFrom": ("Dialog parameters",), "framing": ("Allow multirate processing", "Maintain input frame rate"), "InputProcessing": ("Elements as channels (sample based)", "Inherited"),
+               "VectorParams1D": ("on", "off"), "AllowDiffInputSizes": ("off",), "AllPortsSameDT": ("on", "off"),
+               "ExternalReset": ("None", "none"), "ShowEnablePort": ("off",), "PreventDirectFeedthrough": ("off",),
+               "BitShiftNumberSource": ("Dialog",), "IgnoreLimit": ("off",), "ShowSaturationPort": ("off",),
+               "ShowStatePort": ("off",), "InitialConditionSetting": ("Auto", "State"),
+               "NumberOfTableDimensions": ("1",), "DataSpecification": ("Table and breakpoints",),
+               "LookupTableObject": ("",), "BreakpointsForDimension1Source": ("Dialog",), "BreakpointsForDimension2Source": (), "BreakpointsForDimension3Source": (), "BreakpointsForDimension4Source": (), "TableSource": ("Dialog",),
+               "UseOneInputPortForAllInputData": ("off",), "RemoveProtectionInput": ("off",),
+               "UseLastTableValue": ("off", "on"), "ApplyFullPrecisionForLinearInterpolation": ("off",),
+               "ApplyAccurateEfficientRounding": ("off",), "SupportTunableTableSize": ("off",),
+               "SupportTunableSize": ("off",), "InputSameDT": ("on", "off"),
+
+
+
+               "DelayLengthSource": ("Dialog",), "InitialConditionSource": ("Dialog", "internal"),
+               "CoefSource": ("Dialog parameters",),
+
+               "Multiplication": ("Element-wise(.*)", "Matrix(*)", "Element-wise(K.*u)", "Matrix(K*u)", "Matrix(u*K)",
+                                  "Matrix(K*u) (u vector)")}
+
+_UNUSED_DIM2 = re.compile(r"^(BreakpointsForDimension([3-9]|[12]\d|30)(DataTypeStr|FirstPoint|Spacing|Min|Max|Source)?|"
+                          r"BreakpointsForDimension[12](Min|Max|Source)|N([1-9]|[12]\d|30))$")
+
+_UNUSED_DIM = re.compile(r"^(BreakpointsForDimension([2-9]|[12]\d|30)(DataTypeStr|FirstPoint|Spacing|Min|Max|Source)?|N([1-9]|[12]\d|30))$")
+
+
+
+
+
+import block_lowering as _L211
+DEFAULTS.update({k: dict(v) for k, v in _L211.DEFAULTS.items()})
+
+TYPEMAP = {
+
+    "SignalSpecification": ("SignalSpecification", ("Dimensions", "OutDataTypeStr")),
+    "Math": ("Math", ("Operator", "OutDataTypeStr", "SaturateOnIntegerOverflow")),
+    "Assertion": ("Assertion", ("Enabled", "AssertionFailFcn", "StopWhenAssertionFail")),
+    "Bias": ("Bias", ("Bias", "SaturateOnIntegerOverflow")),
+    "ManualSwitch": ("ManualSwitch", ("sw",)),
+    "Reshape": ("Reshape", ("OutputDimensionality", "OutputDimensions")),
+    "BusAssignment": ("BusAssignment", ("AssignedSignals",)),
+    "Ground": ("Ground", ()),
+    "Gain": ("Gain", ("Gain", "OutDataTypeStr", "ParamDataTypeStr", "RndMeth", "SaturateOnIntegerOverflow",
+                      "Multiplication")),
+    "Sum": ("Sum", ("Inputs", "OutDataTypeStr", "AccumDataTypeStr", "RndMeth", "SaturateOnIntegerOverflow")),
+    "Product": ("Product", ("Inputs", "OutDataTypeStr", "RndMeth", "SaturateOnIntegerOverflow")),
+    "DataTypeConversion": ("DataTypeConversion", ("OutDataTypeStr", "ConvertRealWorld", "RndMeth",
+                                                  "SaturateOnIntegerOverflow")),
+    "Saturate": ("Saturation", ("UpperLimit", "LowerLimit", "RndMeth", "OutDataTypeStr")),
+
+    "RelationalOperator": ("RelationalOperator", ("Operator", "RndMeth", "OutDataTypeStr")),
+    "MinMax": ("MinMax", ("Function", "Inputs", "OutDataTypeStr", "RndMeth", "SaturateOnIntegerOverflow")),
+    "Abs": ("Abs", ("OutDataTypeStr", "RndMeth", "SaturateOnIntegerOverflow")),
+    "UnaryMinus": ("UnaryMinus", ("SaturateOnIntegerOverflow",)),
+    "UnitDelay": ("UnitDelay", ("InitialCondition",)),
+
+    "Goto": ("Goto", ("GotoTag", "TagVisibility")),
+    "Mux": ("Mux", ("Inputs",)),
+    "Demux": ("Demux", ("Outputs",)),
+    "Selector": ("Selector", ("Indices", "IndexOptions", "NumberOfDimensions", "IndexMode", "OutputSizes",
+                              "InputPortWidth")),
+    "From": ("From", ("GotoTag",)),
+
+    "GotoTagVisibility": ("GotoTagVisibility", ("GotoTag",)),
+    "DownSample": ("Downsample", ("DownsamplingFactor", "SampleOffset", "InitialConditions", "RateOptions")),
+    "RateTransition": ("RateTransition", ("Integrity", "Deterministic", "InitialCondition", "OutPortSampleTimeOpt",
+                                          "OutPortSampleTimeMultiple", "OutPortSampleTime")),
+
+    "Inport": ("Inport", ("OutDataTypeStr", "PortDimensions")),
+    "FromWorkspace": ("Inport", ("VariableName", "OutDataTypeStr")),
+    "Outport": ("Outport", ()),
+    "Constant": ("Constant", ("Value", "OutDataTypeStr")),
+    "Delay": ("Delay", ("DelayLength", "InitialCondition", "DelayLengthSource", "InitialConditionSource",
+                        "ExternalReset", "ShowEnablePort", "DelayLengthUpperLimit")),
+    "ArithShift": ("ShiftArithmetic", ("BitShiftNumber", "BinPtShiftNumber", "BitShiftDirection",
+                                       "BitShiftNumberSource")),
+    "Logic": ("LogicalOperator", ("Operator", "Inputs", "OutDataTypeStr")),
+    "Switch": ("Switch", ("Criteria", "Threshold", "OutDataTypeStr", "RndMeth", "SaturateOnIntegerOverflow")),
+    "MultiPortSwitch": ("MultiportSwitch", ("DataPortOrder", "Inputs", "DataPortForDefault", "DiagnosticForDefault", "OutDataTypeStr",
+                                            "RndMeth", "SaturateOnIntegerOverflow", "DataPortIndices")),
+
+    "Lookup_n-D": ("Lookup_n-D", ("NumberOfTableDimensions", "BreakpointsSpecification", "BreakpointsForDimension1", "BreakpointsForDimension2",
+                          "BreakpointsForDimension1FirstPoint", "BreakpointsForDimension1Spacing",
+                          "BreakpointsForDimension2FirstPoint", "BreakpointsForDimension2Spacing", "Table",
+                          "InterpMethod", "ExtrapMethod", "UseLastTableValue", "InternalRulePriority",
+                          "BreakpointsForDimension1DataTypeStr", "BreakpointsForDimension2DataTypeStr",
+                          "TableDataTypeStr", "IntermediateResultsDataTypeStr", "FractionDataTypeStr",
+                          "OutDataTypeStr", "RndMeth", "SaturateOnIntegerOverflow",
+
+                          "BreakpointsForDimension3", "BreakpointsForDimension4",
+                          "BreakpointsForDimension3DataTypeStr", "BreakpointsForDimension4DataTypeStr")),
+    "DiscreteIntegrator": ("DiscreteIntegrator", ("IntegratorMethod", "gainval", "InitialCondition",
+                                                  "InitialConditionSource", "ExternalReset", "OutDataTypeStr",
+                                                  "RndMeth", "SaturateOnIntegerOverflow", "LimitOutput",
+                                                  "UpperSaturationLimit", "LowerSaturationLimit")),
+    "Signum": ("Signum", ()),
+
+    "SwitchCase": ("SwitchCase", ("CaseConditions", "ShowDefaultCase")),
+    "ActionPort": ("ActionPort", ("InitializeStates",)),
+    "Merge": ("Merge", ("Inputs", "InitialOutput")),
+    "DataStoreMemory": ("DataStoreMemory", ("DataStoreName", "InitialValue", "OutDataTypeStr")),
+    "DataStoreRead": ("DataStoreRead", ("DataStoreName", "Priority", "IndexOptions", "Indices", "OutputSizes")),
+    "DataStoreWrite": ("DataStoreWrite", ("DataStoreName", "Priority", "IndexOptions", "Indices", "OutputSizes")),
+    "If": ("If", ()),
+
+    "ZeroOrderHold": ("ZeroOrderHold", ("SampleTime",)),
+
+    "DiscreteFilter": ("DiscreteFilter", ("Numerator", "Denominator", "InitialStates", "InitialDenominatorStates",
+                                          "FilterStructure", "a0EqualsOne", "RndMeth", "SaturateOnIntegerOverflow",
+                                          "StateDataTypeStr", "NumCoefDataTypeStr", "DenCoefDataTypeStr",
+                                          "NumProductDataTypeStr", "DenProductDataTypeStr", "NumAccumDataTypeStr",
+                                          "DenAccumDataTypeStr", "MultiplicandDataTypeStr", "OutDataTypeStr")),
+    "DiscreteTransferFcn": ("DiscreteTransferFcn", ("Numerator", "Denominator", "InitialStates",
+                                                    "InitialDenominatorStates", "FilterStructure", "a0EqualsOne",
+                                                    "RndMeth", "SaturateOnIntegerOverflow", "StateDataTypeStr",
+                                                    "NumCoefDataTypeStr", "DenCoefDataTypeStr", "NumProductDataTypeStr",
+                                                    "DenProductDataTypeStr", "NumAccumDataTypeStr",
+                                                    "DenAccumDataTypeStr", "MultiplicandDataTypeStr", "OutDataTypeStr")),
+
+    "PreLookup": ("PreLookup", ("BreakpointsSpecification", "BreakpointsData", "BreakpointsFirstPoint",
+                                "BreakpointsSpacing", "BreakpointsNumPoints", "BreakpointDataTypeStr",
+                                "IndexDataTypeStr", "FractionDataTypeStr", "ExtrapMethod", "UseLastBreakpoint",
+                                "RndMeth")),
+    "Interpolation_n-D": ("Interpolation_n-D", ("NumberOfTableDimensions", "Table", "InterpMethod", "ExtrapMethod",
+                                                "TableDataTypeStr", "OutDataTypeStr", "IntermediateResultsDataTypeStr",
+                                                "RndMeth", "InternalRulePriority", "SaturateOnIntegerOverflow")),
+
+
+    "Sqrt": ("Sqrt", ("Operator", "AlgorithmType", "SqrtAlgorithmType", "RsqrtAlgorithmType", "Iterations", "IntermediateResultsDataTypeStr",
+                      "OutDataTypeStr", "RndMeth", "SaturateOnIntegerOverflow")),
+    "Rounding": ("Rounding", ("Operator",)),
+
+    "RealImagToComplex": ("RealImagToComplex", ("Input", "ConstantPart")),
+    "ComplexToRealImag": ("ComplexToRealImag", ("Output",)),
+
+    "BusCreator": ("BusCreator", ("Inputs", "ElementNames")),
+    "BusSelector": ("BusSelector", ("OutputSignals", "OutputAsBus")),
+
+    "EnablePort": ("EnablePort", ("StatesWhenEnabling",)),
+
+    "TriggerPort": ("TriggerPort", ("TriggerType", "StatesWhenEnabling")),
+
+    "ComplexToMagnitudeAngle": ("ComplexToMagnitudeAngle", ("Output", "ApproximationMethod", "NumberOfIterations",
+                                                            "ScaleReciprocalGainFactor", "SampleTime")),
+    "MagnitudeAngleToComplex": ("MagnitudeAngleToComplex", ("Input", "ApproximationMethod", "NumberOfIterations",
+                                                            "ScaleReciprocalGainFactor", "SampleTime")),
+    "ResetPort": ("ResetPort", ("ResetTriggerType",)),
+    "StateControl": ("StateControl", ("StateControl",)),
+    "EnabledOutport": ("EnabledOutport", ("OutputWhenDisabled", "InitialOutput")),
+
+    "DataTypeDuplicate": ("DataTypeDuplicate", ("NumInputPorts",)),
+    "Concatenate": ("Concatenate", ("NumInputs", "Mode", "ConcatenateDimension")),
+    "LookupNDDirect": ("DirectLookupND", ("NumberOfTableDimensions", "InputsSelectThisObjectFromTable", "Table",
+                                          "TableDataTypeStr", "DiagnosticForOutOfRangeInput", "RemoveProtectionInput")),
+    "Trigonometry": ("Trigonometry", ("Operator", "ApproximationMethod", "NumberOfIterations")),
+    "DeadZone": ("DeadZone", ("LowerValue", "UpperValue", "SaturateOnIntegerOverflow")),
+    "RateLimiter": ("RateLimiter", ("RisingSlewLimit", "FallingSlewLimit", "InitialCondition", "SampleTimeMode")),
+    "DiscreteFir": ("DiscreteFir", ("Coefficients", "CoefSource", "FilterStructure", "InitialStates",
+                                    "CoefDataTypeStr", "ProductDataTypeStr", "AccumDataTypeStr",
+                                    "StateDataTypeStr", "OutDataTypeStr", "RndMeth", "SaturateOnIntegerOverflow",
+
+                                    "TapSumDataTypeStr")),
+}
+
+
+LIBRARY = {"Compare To Constant": ("CompareToConstant", ("relop", "const", "OutDataTypeStr")),
+
+           "Biquad Filter": ("BiquadFilter", ('FilterSource', 'CoeffSource', 'FilterObject', 'IIRFiltStruct', 'BiQuadCoeffs', 'ScaleValues', 'IC', 'ICnum', 'ICden', 'a0Flag', 'optimizeScaleValues', 'ScaleValueMode', 'InputProcessing', 'roundingMode', 'overflowMode', 'stageInputMode', 'stageInputWordLength', 'stageInputFracLength', 'stageOutputMode', 'stageOutputWordLength', 'stageOutputFracLength', 'multiplicandMode', 'multiplicandWordLength', 'multiplicandFracLength', 'firstCoeffMode', 'firstCoeffWordLength', 'firstCoeffFracLength', 'secondCoeffMode', 'secondCoeffWordLength', 'secondCoeffFracLength', 'scaleValueFracLength', 'prodOutputMode', 'prodOutputWordLength', 'prodOutputFracLength', 'denProdOutputFracLength', 'accumMode', 'accumWordLength', 'accumFracLength', 'denAccumFracLength', 'memoryMode', 'memoryWordLength', 'memoryFracLength', 'secondMemoryFracLength', 'outputMode', 'outputWordLength', 'outputFracLength', 'LockScale', 'allowOverrides')),
+
+           "Compare To Zero": ("CompareToZero", ("relop", "OutDataTypeStr")),
+           "Bit Reduce": ("BitReduce", ("mode",)),
+           "Increment Real World": ("IncrementRealWorld", ()), "Decrement Real World": ("DecrementRealWorld", ()),
+           "Increment Stored Integer": ("IncrementStoredInteger", ()),
+           "Decrement Stored Integer": ("DecrementStoredInteger", ()),
+
+           "Tapped Delay": ("TappedDelay", ("vinit", "NumDelays", "DelayOrder", "includeCurrent", "samptime")),
+           "Tapped Delay Enabled Synchronous": ("TappedDelayEnabledSynchronous",
+                                                ("vinit", "NumDelays", "DelayOrder", "includeCurrent", "samptime")),
+           "Wrap To Zero": ("WrapToZero", ("Threshold",)),
+           "Detect Rise Positive": ("DetectRisePositive", ("vinit", "OutDataTypeStr", "InputProcessing")),
+           "Detect Rise Nonnegative": ("DetectRiseNonnegative", ("vinit", "OutDataTypeStr", "InputProcessing")),
+           "Detect Fall Negative": ("DetectFallNegative", ("vinit", "OutDataTypeStr", "InputProcessing")),
+           "Detect Fall Nonpositive": ("DetectFallNonpositive", ("vinit", "OutDataTypeStr", "InputProcessing")),
+
+           "Counter Limited": ("CounterLimited", ("uplimit", "tsamp")),
+           "Counter Free-Running": ("CounterFreeRunning", ("NumBits", "tsamp")),
+           "Detect Change": ("DetectChange", ("vinit", "OutDataTypeStr", "InputProcessing")),
+           "Detect Increase": ("DetectIncrease", ("vinit", "OutDataTypeStr", "InputProcessing")),
+           "Detect Decrease": ("DetectDecrease", ("vinit", "OutDataTypeStr", "InputProcessing")),
+           "Bitwise Operator": ("BitwiseOperator", ("logicop", "UseBitMask", "NumInputPorts", "BitMask",
+                                                   "BitMaskRealWorld")),
+           "Extract Bits": ("ExtractBits", ("bitsToExtract", "numBits", "bitIdxRange", "outScalingMode")),
+
+
+           "Upsample": ("Upsample", ("UpsamplingFactor", "SampleOffset", "InitialConditions", "RateOptions")),
+           "FIR Decimation": ("FIRDecimation", ("h", "D", "filtStruct", "roundingMode", "overflowMode",
+                                                "outputBufInitCond", "firstCoeffMode", "firstCoeffDataTypeStr",
+                                                "prodOutputMode", "prodOutputDataTypeStr", "accumMode",
+                                                "accumDataTypeStr", "outputMode", "outputDataTypeStr")),
+           "FIR Interpolation": ("FIRInterpolation", ("h", "L", "roundingMode", "overflowMode", "outputBufInitCond",
+                                                      "firstCoeffMode", "firstCoeffDataTypeStr", "prodOutputMode",
+                                                      "prodOutputDataTypeStr", "accumMode", "accumDataTypeStr",
+                                                      "outputMode", "outputDataTypeStr")),
+           "CIC Decimation": ("CICDecimation", ("R", "M", "N", "ftype", "filterInternals", "BPS", "FLPS",
+                                                "outputWordLength", "outputFracLength", "RateOptions")),
+
+
+           "Discrete FIR Filter": ("HDLFIRFilter", ('NumeratorSource', 'Numerator', 'NumeratorPrototype', 'FilterStructure', 'SerializationOption', 'NumCycles', 'NumberOfMultipliers', 'roundingMode', 'overflowMode', 'CoefficientsDataTypeStr', 'OutputDataTypeStr', 'LockScale', 'ResetInputPort', 'HDLGlobalReset', 'CoeffMultiplier', 'CoeffMultiplierSystolic', 'UseMultForPow2Coeff', 'FrameInputSymmOptim', 'SimulateUsing')),
+           "NCO": ("HDLNCO", ('PhaseIncrementSource', 'PhaseIncrement', 'Frequency', 'FreqResolution', 'SamplingFreq', 'PhaseOffsetSource', 'PhaseOffset', 'PhaseOffsetR', 'DitherSource', 'NumDitherBits', 'SamplesPerFrame', 'LUTCompress', 'ResetAction', 'Waveform', 'PhasePort', 'RoundingMethod', 'OverflowAction', 'AccumulatorDataType', 'AccumulatorSigned', 'AccumulatorWL', 'AccumulatorFL', 'PhaseQuantization', 'NumQuantizerAccumulatorBits', 'OutputDataType', 'OutputSigned', 'OutputWL', 'OutputFL', 'SimulateUsing')),
+           "FIR Decimator": ("HDLFIRDecimator", ('NumeratorSource', 'Numerator', 'NumeratorPrototype', 'FilterStructure', 'DecimationFactor', 'NumCycles', 'OptimizeSymmCoeff', 'roundingMode', 'overflowMode', 'CoefficientsDataTypeStr', 'OutputDataTypeStr', 'LockScale', 'ResetInputPort', 'HDLGlobalReset', 'SimulateUsing')),
+           "HDL Counter": ("HDLCounter", ("CountType", "CountInit", "CountStep", "CountMax", "CountFromType", "CountFrom",
+                                          "CountResetPort", "CountLoadPort", "CountEnbPort", "CountDirPort",
+                                          "CountHitOutputPort", "CountDataType", "CountWordLen", "CountFracLen",
+                                          "CountSampTime")),
+           "Unit Delay Enabled Synchronous": ("UnitDelayEnabledSynchronous", ("InitialCondition", "SampleTime")),
+           "Unit Delay Enabled Resettable Synchronous": ("UnitDelayEnabledResettableSynchronous",
+                                                         ("InitialCondition", "SampleTime")),
+           "Unit Delay Resettable Synchronous": ("UnitDelayResettableSynchronous", ("InitialCondition", "SampleTime")),
+           "Bit Slice": ("BitSlice", ("lidx", "ridx")),
+           "Bit Concat": ("BitConcat", ("numInputs",)),
+           "Bit Shift": ("BitShift", ("mode", "N")),
+           "Bit Rotate": ("BitRotate", ("mode", "N")),
+           "Bit Set": ("BitSet", ("iBit",)),
+           "Bit Clear": ("BitClear", ("iBit",)),
+
+           "Simple Dual Port RAM": ("HDLRAM", ("ram_size",)),
+
+           "Simple Dual Port RAM System": ("HDLRAM", ("RAMType", "WriteOutputValue", "RAMInitialValue")),
+           "Dual Port RAM System": ("HDLRAM", ("RAMType", "WriteOutputValue", "RAMInitialValue")),
+           "Single Port RAM System": ("HDLRAM", ("RAMType", "WriteOutputValue", "RAMInitialValue")),
+           "Dual Port RAM": ("HDLRAM", ("ram_size",)),
+           "Single Port RAM": ("HDLRAM", ("ram_size", "dout_type")),
+
+           "HDL FIFO": ("HDLFIFO", ("fifo_size", "mode", "ratio", "dataDim", "push_msg", "pop_msg", "show_empty",
+                                    "show_full", "show_num", "rst_port")),
+
+           "Detect Rise Positive": ("DetectRisePositive", ("vinit", "InputProcessing", "OutDataTypeStr")),
+           "Repeat": ("Repeat", ("N", "ic", "InputProcessing", "RateOptions", "FactorSource")),
+
+           "Signal From Workspace": ("Inport", ("SampleTime",)),
+           "CIC Interpolation": ("CICInterpolation", ("R", "M", "N", "ftype", "filterInternals", "BPS", "FLPS",
+                                                      "outputWordLength", "outputFracLength", "RateOptions"))}
+
+
+MUST = {
+
+
+
+
+
+
+
+
+
+
+        "EnablePort": {"ShowOutputPort": "off"}}
+
+VIRTUAL = ("SubSystem",)
+
+NUMERIC = {"Gain": ("Gain",), "Saturate": ("UpperLimit", "LowerLimit"), "UnitDelay": ("InitialCondition",),
+           "Delay": ("DelayLength", "InitialCondition"), "Switch": ("Threshold",),
+           "ArithShift": ("BitShiftNumber", "BinPtShiftNumber")}
+
+VECTOR_OK = {"Gain": ("Gain",), "Saturate": ("UpperLimit", "LowerLimit"), "UnitDelay": ("InitialCondition",),
+             "Delay": ("InitialCondition",)}
+
+
+
+
+
+SLX_DEFAULTS = {"Delay": {"DelayLength": "2"},
+
+
+
+                "PreLookup": {"ExtrapMethod": "Clip"},
+
+
+                "Bias": {"SaturateOnIntegerOverflow": "on"},
+
+
+
+
+
+
+
+
+                "DiscreteFir": {"OutDataTypeStr": "Inherit: Same as input",
+                                "TapSumDataTypeStr": "Inherit: Inherit via internal rule",
+                                "Coefficients": "[0.5 0.5]"},
+
+
+                "DataTypeDuplicate": {"NumInputPorts": "2"},
+                "Concatenate": {"NumInputs": "2", "Mode": "Vector"},
+                "LookupNDDirect": {"NumberOfTableDimensions": "2", "InputsSelectThisObjectFromTable": "Element",
+                                   "TableDataTypeStr": "Inherit: Inherit from 'Table data'",
+                                   "DiagnosticForOutOfRangeInput": "Warning", "RemoveProtectionInput": "off"},
+
+
+
+                "Selector": {"InputPortWidth": "-1"},
+
+
+
+
+                "DataTypeConversion": {"RndMeth": "Zero", "SaturateOnIntegerOverflow": "on"},
+
+
+
+
+                "Switch": {"SaturateOnIntegerOverflow": "on"},
+
+
+
+
+                "MultiPortSwitch": {"SaturateOnIntegerOverflow": "on", "DiagnosticForDefault": "Error"},
+                "MinMax": {"Inputs": "1"},
+                "Saturate": {"UpperLimit": "0.5", "LowerLimit": "-0.5"},
+                "Gain": {"Gain": "1"},
+                "ArithShift": {"BitShiftNumber": "0", "BinPtShiftNumber": "0", "BitShiftDirection": "Bidirectional"},
+                "RateTransition": {"OutPortSampleTimeOpt": "Specify"},
+                "Abs": {"SaturateOnIntegerOverflow": "on"},
+                "Constant": {"Value": "1"},
+
+
+
+
+                "Lookup_n-D": {"NumberOfTableDimensions": "2", "BreakpointsSpecification": "Explicit values",
+                               "InterpMethod": "Linear point-slope", "ExtrapMethod": "Linear",
+                               "UseLastTableValue": "off", "SaturateOnIntegerOverflow": "off",
+
+
+                               "RndMeth": "Floor",
+
+                               "InternalRulePriority": "Precision"}}
+
+
+SLX_UNKNOWN_DEFAULT = {"Lookup_n-D": ("Table",)}
+
+
+HAS_SAMPLE_TIME = ("UnitDelay", "Delay", "Constant", "FromWorkspace", "DiscreteFir", "Inport")
+
+
+COSMETIC = {"Position", "ZOrder", "Port", "ContentPreviewEnabled", "BackgroundColor", "ForegroundColor",
+            "ShowName", "NamePlacement", "FontName", "FontSize", "FontWeight", "FontAngle", "Orientation",
+            "DropShadow", "HideAutomaticName", "LibraryVersion", "SourceType", "SourceBlock", "InputPortMap",
+            "OutputPortMap", "Description", "Tag", "AttributesFormatString", "BlockMirror", "BlockRotation",
+            "Commented", "Priority", "IconDisplay", "Name", "SID"}
+
+
+
+import fxrecords as _R
+
+
+VARBLOCKS = {**{bt: tuple(k for k, _ in rc.TYPE_ROLES) for bt, rc in _R.RECORD_OF.items()},
+             "DataTypeConversion": ("OutDataTypeStr",),
+             "MinMax": ("OutDataTypeStr",), "Switch": ("OutDataTypeStr",), "MultiportSwitch": ("OutDataTypeStr",),
+             "Constant": ("OutDataTypeStr",),
+             "Lookup1D": ("OutDataTypeStr",), "Lookup2D": ("OutDataTypeStr",),
+
+             "Saturation": ("OutDataTypeStr",), "Abs": ("OutDataTypeStr",)}
+
+INNER = ("ParamDataTypeStr", "AccumDataTypeStr", "CoefDataTypeStr", "ProductDataTypeStr")
+
+LUTS = ("Lookup1D", "Lookup2D")
+
+
+
+
+
+LUT1D_BP, LUT1D_TAB, LUT1D_IT, LUT1D_FR = ("BreakpointsForDimension1DataTypeStr", "TableDataTypeStr",
+                                           "IntermediateResultsDataTypeStr", "FractionDataTypeStr")
+
+LUT2D_BP = ("BreakpointsForDimension1DataTypeStr", "BreakpointsForDimension2DataTypeStr")
+
+
+
+
+
+
+
+PORT_COUNTS = {"Sum": ("Inputs", "+-|"), "Product": ("Inputs", "*/|"), "MinMax": ("Inputs", ""),
+               "LogicalOperator": ("Inputs", ""), "MultiportSwitch": ("Inputs", ""),
+               "BitwiseOperator": ("NumInputPorts", ""), "Mux": ("Inputs", "")}
+
+NUMERIC_VALUES = {"Gain": {"Gain": "any"}, "Saturation": {"UpperLimit": "any", "LowerLimit": "any"},
+           "UnitDelay": {"InitialCondition": "any"}, "Delay": {"InitialCondition": "any", "DelayLength": "int"},
+           "DiscreteFir": {"Coefficients": "vector", "InitialStates": "vector"},
+           "DiscreteIntegrator": {"InitialCondition": "scalar", "gainval": "scalar", "UpperSaturationLimit": "scalar",
+                                  "LowerSaturationLimit": "scalar"},
+           "Switch": {"Threshold": "scalar"},
+           "DeadZone": {"LowerValue": "scalar", "UpperValue": "scalar"}, "Trigonometry": {"NumberOfIterations": "int"}, "WrapToZero": {"Threshold": "scalar"},
+           "RateLimiter": {"RisingSlewLimit": "scalar", "FallingSlewLimit": "scalar", "InitialCondition": "scalar"}, "CompareToConstant": {"const": "typed"}, "Constant": {"Value": "typed_any"},
+           "CounterLimited": {"uplimit": "int"}, "CounterFreeRunning": {"NumBits": "int"},
+           "DetectChange": {"vinit": "scalar"}, "DetectIncrease": {"vinit": "scalar"},
+           "DetectRisePositive": {"vinit": "scalar"}, "DetectRiseNonnegative": {"vinit": "scalar"},
+           "DetectFallNegative": {"vinit": "scalar"}, "DetectFallNonpositive": {"vinit": "scalar"},
+           "DetectDecrease": {"vinit": "scalar"},
+           "Hold": {"InitialCondition": "scalar"}, "RateTransition": {"InitialCondition": "scalar"},
+           "Downsample": {"InitialConditions": "scalar", "DownsamplingFactor": "int", "SampleOffset": "int"},
+           "Upsample": {"InitialConditions": "scalar", "UpsamplingFactor": "int", "SampleOffset": "int"},
+           "Prelookup": {"BreakpointsData": "vector"},
+           "PrelookupF": {"BreakpointsData": "vector"},
+           "InterpolationUsingPrelookup": {"Table": "any", "NumberOfTableDimensions": "int"},
+           "LookupND": dict({"Table": "any", "NumberOfTableDimensions": "int"},
+                            **{"BreakpointsForDimension%d" % k: "vector" for k in range(1, 5)}),
+           "Lookup1D": {"Table": "vector", "BreakpointsForDimension1": "vector",
+                        "BreakpointsForDimension1FirstPoint": "scalar", "BreakpointsForDimension1Spacing": "scalar"},
+           "Lookup2D": {"Table": "any", "BreakpointsForDimension1": "vector", "BreakpointsForDimension2": "vector",
+                        "BreakpointsForDimension1FirstPoint": "scalar", "BreakpointsForDimension1Spacing": "scalar",
+                        "BreakpointsForDimension2FirstPoint": "scalar", "BreakpointsForDimension2Spacing": "scalar"},
+           "FIRDecimation": {"h": "vector", "outputBufInitCond": "scalar", "D": "int"},
+           "FIRInterpolation": {"h": "vector", "outputBufInitCond": "scalar", "L": "int"},
+           "CICDecimation": {"R": "int", "M": "int", "N": "int", "outputWordLength": "int", "outputFracLength": "int",
+                             "BPS": "vector", "FLPS": "vector"},
+           "CICInterpolation": {"R": "int", "M": "int", "N": "int", "outputWordLength": "int",
+                                "outputFracLength": "int", "BPS": "vector", "FLPS": "vector"},
+           "ExtractBits": {"numBits": "int"},
+           "ShiftArithmetic": {"BitShiftNumber": "int", "BinPtShiftNumber": "int"}}
+
+
+
+STRUCTURAL = ("Inport", "Outport", "Goto", "From", "GotoTagVisibility", "Mux", "Demux", "Selector", "BusCreator",
+              "BusSelector")
+SLX_ADAPTED = {"Lookup_n-D": ("Lookup1D", "Lookup2D")}
+
+
+def engine_params(et):
+    return (set(DEFAULTS.get(et, {})) | set(REQUIRED.get(et, ())) | set(SEMANTIC_EXTRA.get(et, ())) | set(META_ANY)
+            | set(META_VALUES) | {"SampleTime", "type"})
+
+
+
+
+
+LOWERED_FIRST = ("SwitchCase", "ActionPort", "Merge", "DataStoreMemory", "DataStoreRead", "DataStoreWrite", "If",
+                 "PreLookup", "Interpolation_n-D", "DiscreteFilter", "DiscreteTransferFcn",
+                 "ZeroOrderHold", "BiquadFilter", "TriggerPort", "ResetPort", "ComplexToMagnitudeAngle",
+                 "MagnitudeAngleToComplex")
+
+
+def check():
+    bad = []
+    for table, entries in (("TYPEMAP", TYPEMAP), ("LIBRARY", LIBRARY)):
+        for src, (et, keys) in entries.items():
+            targets = SLX_ADAPTED.get(src, (et,))
+            for t in targets:
+                if t not in DEFAULTS and t not in STRUCTURAL and t not in LOWERED_FIRST:
+                    bad.append("%s %s -> %s: not an engine block type" % (table, src, t))
+                    continue
+                if t in STRUCTURAL or t in LOWERED_FIRST:
+                    continue
+
+                consumed = {"NumberOfTableDimensions", "tsamp", "InputProcessing", "InitialConditionSource",
+                            "ExternalReset", "VariableName", "SampleTime",
+                            "ram_size", "dout_type"}
+                extra = sorted(k for k in keys if k not in engine_params(t) and k not in consumed
+                               and not _UNUSED_DIM2.match(k) and not re.match(r"BreakpointsForDimension2", k))
+                if extra and t != "Lookup1D":
+                    bad.append("%s %s -> %s carries parameters the engine does not know: %s" % (table, src, t, extra))
+    for et, keys in VARBLOCKS.items():
+        for k in keys:
+            if k not in engine_params(et):
+                bad.append("VARBLOCKS %s.%s is not an engine parameter of %s" % (et, k, et))
+    for et, rc in _R.RECORD_OF.items():
+        fields = getattr(rc, "__dataclass_fields__", {})
+        for k, f in rc.TYPE_ROLES:
+            if f not in fields:
+                bad.append("record %s type role %s -> %s is not a field" % (rc.__name__, k, f))
+            if k not in engine_params(et):
+                bad.append("record %s type role %s is not an engine parameter of %s" % (rc.__name__, k, et))
+    for et in ("Lookup1D", "Lookup2D"):
+        for k in (LUT1D_TAB, LUT1D_IT, LUT1D_FR) + ((LUT1D_BP,) if et == "Lookup1D" else LUT2D_BP):
+            if k not in engine_params(et):
+                bad.append("lookup type role %s.%s is not an engine parameter" % (et, k))
+    return bad
+
+
+
+
+
+
+
+
+
+
+
+
+
+RECORDED_VALID_PARAMS = {"Prelookup": frozenset(["ProcessOutOfRangeInput"])}
+LIB_DIALOG_PARAMS = {
+    'Abs': frozenset(['LockScale', 'OutDataTypeStr', 'OutMax', 'OutMin', 'RndMeth', 'SampleTime', 'SaturateOnIntegerOverflow', 'ZeroCross']),
+    'BitwiseOperator': frozenset(['BitMask', 'BitMaskRealWorld', 'NumInputPorts', 'UseBitMask', 'logicop']),
+    'CICDecimation': frozenset(['BPS', 'FLPS', 'M', 'N', 'R', 'RateOptions', 'filtFrom', 'filterInternals', 'filtobj', 'framing', 'ftype', 'launchFVT', 'outputFracLength', 'outputWordLength']),
+    'CICInterpolation': frozenset(['BPS', 'FLPS', 'InputProcessing', 'M', 'N', 'OutputFrames', 'R', 'filtFrom', 'filterInternals', 'filtobj', 'framing', 'ftype', 'launchFVT', 'outputFracLength', 'outputWordLength']),
+    'CompareToConstant': frozenset(['OutDataTypeStr', 'ZeroCross', 'const', 'relop']),
+    'CompareToZero': frozenset(['OutDataTypeStr', 'ZeroCross', 'relop']),
+
+    'DeadZone': frozenset(['LowerValue', 'UpperValue', 'SaturateOnIntegerOverflow', 'LinearizeAsGain', 'ZeroCross',
+                           'SampleTime']),
+    'RateLimiter': frozenset(['RisingSlewLimit', 'FallingSlewLimit', 'SampleTimeMode', 'InitialCondition',
+                              'LinearizeAsGain']),
+    'WrapToZero': frozenset(['Threshold']),
+    'Trigonometry': frozenset(['Operator', 'ApproximationMethod', 'NumberOfIterations', 'OutputSignalType',
+                               'SampleTime']),
+    'DetectRisePositive': frozenset(['InputProcessing', 'OutDataTypeStr', 'vinit']),
+    'DetectRiseNonnegative': frozenset(['InputProcessing', 'OutDataTypeStr', 'vinit']),
+    'DetectFallNegative': frozenset(['InputProcessing', 'OutDataTypeStr', 'vinit']),
+    'DetectFallNonpositive': frozenset(['InputProcessing', 'OutDataTypeStr', 'vinit']),
+    'Constant': frozenset(['LockScale', 'OutDataTypeStr', 'OutMax', 'OutMin', 'SampleTime', 'Value', 'VectorParams1D']),
+    'CounterFreeRunning': frozenset(['NumBits', 'tsamp']),
+    'CounterLimited': frozenset(['tsamp', 'uplimit']),
+    'DataTypeConversion': frozenset(['ConvertRealWorld', 'LockScale', 'OutDataTypeStr', 'OutMax', 'OutMin', 'RndMeth', 'SampleTime', 'SaturateOnIntegerOverflow']),
+    'Delay': frozenset(['CodeGenStateStorageTypeQualifier', 'DelayLength', 'DelayLengthSource', 'DelayLengthUpperLimit', 'DiagnosticForDelayLength', 'ExternalReset', 'InitialCondition', 'InitialConditionSource', 'InputProcessing', 'PreventDirectFeedthrough', 'RemoveDelayLengthCheckInGeneratedCode', 'SampleTime', 'ShowEnablePort', 'StateMustResolveToSignalObject', 'StateName', 'StateSignalObject', 'StateStorageClass', 'UseCircularBuffer']),
+    'DelayPort': frozenset(['CodeGenStateStorageTypeQualifier', 'DelayLength', 'DelayLengthSource', 'DelayLengthUpperLimit', 'DiagnosticForDelayLength', 'ExternalReset', 'InitialCondition', 'InitialConditionSource', 'InputProcessing', 'PreventDirectFeedthrough', 'RemoveDelayLengthCheckInGeneratedCode', 'SampleTime', 'ShowEnablePort', 'StateMustResolveToSignalObject', 'StateName', 'StateSignalObject', 'StateStorageClass', 'UseCircularBuffer']),
+    'DetectChange': frozenset(['InputProcessing', 'OutDataTypeStr', 'vinit']),
+    'DetectDecrease': frozenset(['InputProcessing', 'OutDataTypeStr', 'vinit']),
+    'DetectIncrease': frozenset(['InputProcessing', 'OutDataTypeStr', 'vinit']),
+    'DiscreteFir': frozenset(['AccumDataTypeStr', 'CoefDataTypeStr', 'CoefMax', 'CoefMin', 'CoefSource', 'Coefficients', 'ExternalReset', 'FilterStructure', 'InitialStates', 'InputProcessing', 'LockScale', 'OutDataTypeStr', 'OutMax', 'OutMin', 'ProductDataTypeStr', 'RTWStateStorageTypeQualifier', 'RndMeth', 'SampleTime', 'SaturateOnIntegerOverflow', 'ShowEnablePort', 'StateDataTypeStr', 'StateMustResolveToSignalObject', 'StateName', 'StateSignalObject', 'StateStorageClass', 'TapSumDataTypeStr']),
+    'DiscreteIntegrator': frozenset(['ExternalReset', 'IgnoreLimit', 'InitialCondition', 'InitialConditionSetting', 'InitialConditionSource', 'IntegratorMethod', 'LimitOutput', 'LockScale', 'LowerSaturationLimit', 'OutDataTypeStr', 'OutMax', 'OutMin', 'RTWStateStorageTypeQualifier', 'RndMeth', 'SampleTime', 'SaturateOnIntegerOverflow', 'ShowSaturationPort', 'ShowStatePort', 'StateMustResolveToSignalObject', 'StateName', 'StateSignalObject', 'StateStorageClass', 'UpperSaturationLimit', 'gainval']),
+    'DTIStateFB': frozenset(['ExternalReset', 'IgnoreLimit', 'InitialCondition', 'InitialConditionSetting', 'InitialConditionSource', 'IntegratorMethod', 'LimitOutput', 'LockScale', 'LowerSaturationLimit', 'OutDataTypeStr', 'OutMax', 'OutMin', 'RTWStateStorageTypeQualifier', 'RndMeth', 'SampleTime', 'SaturateOnIntegerOverflow', 'ShowSaturationPort', 'ShowStatePort', 'StateMustResolveToSignalObject', 'StateName', 'StateSignalObject', 'StateStorageClass', 'UpperSaturationLimit', 'gainval', '_SFGain', '_SFGainOut']),
+    'DTIStateFBGain': frozenset(['ExternalReset', 'IgnoreLimit', 'InitialCondition', 'InitialConditionSetting', 'InitialConditionSource', 'IntegratorMethod', 'LimitOutput', 'LockScale', 'LowerSaturationLimit', 'OutDataTypeStr', 'OutMax', 'OutMin', 'RTWStateStorageTypeQualifier', 'RndMeth', 'SampleTime', 'SaturateOnIntegerOverflow', 'ShowSaturationPort', 'ShowStatePort', 'StateMustResolveToSignalObject', 'StateName', 'StateSignalObject', 'StateStorageClass', 'UpperSaturationLimit', 'gainval', '_SFGain', '_SFGainOut']),
+    'Downsample': frozenset(['AllowArbitraryFixedInput', 'DownsamplingFactor', 'FactorSource', 'InitialConditions', 'InputProcessing', 'RateOptions', 'SampleOffset']),
+    'ExtractBits': frozenset(['bitIdxRange', 'bitsToExtract', 'numBits', 'outScalingMode']),
+    'FIRDecimation': frozenset(['AllowArbitraryInputLength', 'D', 'FilterObject', 'FilterSource', 'InputProcessing', 'LockScale', 'accumDataTypeStr', 'accumFracLength', 'accumLastDataTypeStr', 'accumMode', 'accumWordLength', 'filtStruct', 'firstCoeffDataTypeStr', 'firstCoeffFracLength', 'firstCoeffLastDataTypeStr', 'firstCoeffMax', 'firstCoeffMin', 'firstCoeffMode', 'firstCoeffWordLength', 'framing', 'h', 'outputBufInitCond', 'outputDataTypeStr', 'outputFracLength', 'outputLastDataTypeStr', 'outputMax', 'outputMin', 'outputMode', 'outputWordLength', 'overflowMode', 'prodOutputDataTypeStr', 'prodOutputFracLength', 'prodOutputLastDataTypeStr', 'prodOutputMode', 'prodOutputWordLength', 'roundingMode']),
+    'FIRInterpolation': frozenset(['FilterObject', 'FilterSource', 'InputProcessing', 'L', 'LockScale', 'accumDataTypeStr', 'accumFracLength', 'accumLastDataTypeStr', 'accumMode', 'accumWordLength', 'firstCoeffDataTypeStr', 'firstCoeffFracLength', 'firstCoeffLastDataTypeStr', 'firstCoeffMax', 'firstCoeffMin', 'firstCoeffMode', 'firstCoeffWordLength', 'framing', 'h', 'outputBufInitCond', 'outputDataTypeStr', 'outputFracLength', 'outputLastDataTypeStr', 'outputMax', 'outputMin', 'outputMode', 'outputWordLength', 'overflowMode', 'prodOutputDataTypeStr', 'prodOutputFracLength', 'prodOutputLastDataTypeStr', 'prodOutputMode', 'prodOutputWordLength', 'roundingMode']),
+    'Gain': frozenset(['Gain', 'LockScale', 'Multiplication', 'OutDataTypeStr', 'OutMax', 'OutMin', 'ParamDataTypeStr', 'ParamMax', 'ParamMin', 'RndMeth', 'SampleTime', 'SaturateOnIntegerOverflow']),
+    'Inport': frozenset(['BusOutputAsStruct', 'BusVirtuality', 'DataMode', 'ExecSpecEvents', 'IconDisplay', 'InputConnect', 'Interpolate', 'LatchByDelayingOutsideSignal', 'LatchInputForFeedbackSignals', 'LockScale', 'MessageQueueCapacity', 'MessageQueueOverwriting', 'MessageQueueType', 'MessageQueueUseDefaultAttributes', 'OutDataTypeStr', 'OutMax', 'OutMin', 'OutputFunctionCall', 'Port', 'PortDimensions', 'SampleTime', 'SignalType', 'Unit', 'VarSizeSig']),
+    'LogicalOperator': frozenset(['AllPortsSameDT', 'IconShape', 'Inputs', 'Operator', 'OutDataTypeStr', 'SampleTime']),
+    'Lookup1D': frozenset(['ApplyAccurateEfficientRounding', 'ApplyFullPrecisionForLinearInterpolation', 'BeginIndexSearchUsingPreviousIndexResult', 'BreakpointsForDimension1', 'BreakpointsForDimension10', 'BreakpointsForDimension10DataTypeStr', 'BreakpointsForDimension10FirstPoint', 'BreakpointsForDimension10Max', 'BreakpointsForDimension10Min', 'BreakpointsForDimension10Spacing', 'BreakpointsForDimension11', 'BreakpointsForDimension11DataTypeStr', 'BreakpointsForDimension11FirstPoint', 'BreakpointsForDimension11Max', 'BreakpointsForDimension11Min', 'BreakpointsForDimension11Spacing', 'BreakpointsForDimension12', 'BreakpointsForDimension12DataTypeStr', 'BreakpointsForDimension12FirstPoint', 'BreakpointsForDimension12Max', 'BreakpointsForDimension12Min', 'BreakpointsForDimension12Spacing', 'BreakpointsForDimension13', 'BreakpointsForDimension13DataTypeStr', 'BreakpointsForDimension13FirstPoint', 'BreakpointsForDimension13Max', 'BreakpointsForDimension13Min', 'BreakpointsForDimension13Spacing', 'BreakpointsForDimension14', 'BreakpointsForDimension14DataTypeStr', 'BreakpointsForDimension14FirstPoint', 'BreakpointsForDimension14Max', 'BreakpointsForDimension14Min', 'BreakpointsForDimension14Spacing', 'BreakpointsForDimension15', 'BreakpointsForDimension15DataTypeStr', 'BreakpointsForDimension15FirstPoint', 'BreakpointsForDimension15Max', 'BreakpointsForDimension15Min', 'BreakpointsForDimension15Spacing', 'BreakpointsForDimension16', 'BreakpointsForDimension16DataTypeStr', 'BreakpointsForDimension16FirstPoint', 'BreakpointsForDimension16Max', 'BreakpointsForDimension16Min', 'BreakpointsForDimension16Spacing', 'BreakpointsForDimension17', 'BreakpointsForDimension17DataTypeStr', 'BreakpointsForDimension17FirstPoint', 'BreakpointsForDimension17Max', 'BreakpointsForDimension17Min', 'BreakpointsForDimension17Spacing', 'BreakpointsForDimension18', 'BreakpointsForDimension18DataTypeStr', 'BreakpointsForDimension18FirstPoint', 'BreakpointsForDimension18Max', 'BreakpointsForDimension18Min', 'BreakpointsForDimension18Spacing', 'BreakpointsForDimension19', 'BreakpointsForDimension19DataTypeStr', 'BreakpointsForDimension19FirstPoint', 'BreakpointsForDimension19Max', 'BreakpointsForDimension19Min', 'BreakpointsForDimension19Spacing', 'BreakpointsForDimension1DataTypeStr', 'BreakpointsForDimension1FirstPoint', 'BreakpointsForDimension1Max', 'BreakpointsForDimension1Min', 'BreakpointsForDimension1Source', 'BreakpointsForDimension1Spacing', 'BreakpointsForDimension2', 'BreakpointsForDimension20', 'BreakpointsForDimension20DataTypeStr', 'BreakpointsForDimension20FirstPoint', 'BreakpointsForDimension20Max', 'BreakpointsForDimension20Min', 'BreakpointsForDimension20Spacing', 'BreakpointsForDimension21', 'BreakpointsForDimension21DataTypeStr', 'BreakpointsForDimension21FirstPoint', 'BreakpointsForDimension21Max', 'BreakpointsForDimension21Min', 'BreakpointsForDimension21Spacing', 'BreakpointsForDimension22', 'BreakpointsForDimension22DataTypeStr', 'BreakpointsForDimension22FirstPoint', 'BreakpointsForDimension22Max', 'BreakpointsForDimension22Min', 'BreakpointsForDimension22Spacing', 'BreakpointsForDimension23', 'BreakpointsForDimension23DataTypeStr', 'BreakpointsForDimension23FirstPoint', 'BreakpointsForDimension23Max', 'BreakpointsForDimension23Min', 'BreakpointsForDimension23Spacing', 'BreakpointsForDimension24', 'BreakpointsForDimension24DataTypeStr', 'BreakpointsForDimension24FirstPoint', 'BreakpointsForDimension24Max', 'BreakpointsForDimension24Min', 'BreakpointsForDimension24Spacing', 'BreakpointsForDimension25', 'BreakpointsForDimension25DataTypeStr', 'BreakpointsForDimension25FirstPoint', 'BreakpointsForDimension25Max', 'BreakpointsForDimension25Min', 'BreakpointsForDimension25Spacing', 'BreakpointsForDimension26', 'BreakpointsForDimension26DataTypeStr', 'BreakpointsForDimension26FirstPoint', 'BreakpointsForDimension26Max', 'BreakpointsForDimension26Min', 'BreakpointsForDimension26Spacing', 'BreakpointsForDimension27', 'BreakpointsForDimension27DataTypeStr', 'BreakpointsForDimension27FirstPoint', 'BreakpointsForDimension27Max', 'BreakpointsForDimension27Min', 'BreakpointsForDimension27Spacing', 'BreakpointsForDimension28', 'BreakpointsForDimension28DataTypeStr', 'BreakpointsForDimension28FirstPoint', 'BreakpointsForDimension28Max', 'BreakpointsForDimension28Min', 'BreakpointsForDimension28Spacing', 'BreakpointsForDimension29', 'BreakpointsForDimension29DataTypeStr', 'BreakpointsForDimension29FirstPoint', 'BreakpointsForDimension29Max', 'BreakpointsForDimension29Min', 'BreakpointsForDimension29Spacing', 'BreakpointsForDimension2DataTypeStr', 'BreakpointsForDimension2FirstPoint', 'BreakpointsForDimension2Max', 'BreakpointsForDimension2Min', 'BreakpointsForDimension2Source', 'BreakpointsForDimension2Spacing', 'BreakpointsForDimension3', 'BreakpointsForDimension30', 'BreakpointsForDimension30DataTypeStr', 'BreakpointsForDimension30FirstPoint', 'BreakpointsForDimension30Max', 'BreakpointsForDimension30Min', 'BreakpointsForDimension30Spacing', 'BreakpointsForDimension3DataTypeStr', 'BreakpointsForDimension3FirstPoint', 'BreakpointsForDimension3Max', 'BreakpointsForDimension3Min', 'BreakpointsForDimension3Source', 'BreakpointsForDimension3Spacing', 'BreakpointsForDimension4', 'BreakpointsForDimension4DataTypeStr', 'BreakpointsForDimension4FirstPoint', 'BreakpointsForDimension4Max', 'BreakpointsForDimension4Min', 'BreakpointsForDimension4Spacing', 'BreakpointsForDimension5', 'BreakpointsForDimension5DataTypeStr', 'BreakpointsForDimension5FirstPoint', 'BreakpointsForDimension5Max', 'BreakpointsForDimension5Min', 'BreakpointsForDimension5Spacing', 'BreakpointsForDimension6', 'BreakpointsForDimension6DataTypeStr', 'BreakpointsForDimension6FirstPoint', 'BreakpointsForDimension6Max', 'BreakpointsForDimension6Min', 'BreakpointsForDimension6Spacing', 'BreakpointsForDimension7', 'BreakpointsForDimension7DataTypeStr', 'BreakpointsForDimension7FirstPoint', 'BreakpointsForDimension7Max', 'BreakpointsForDimension7Min', 'BreakpointsForDimension7Spacing', 'BreakpointsForDimension8', 'BreakpointsForDimension8DataTypeStr', 'BreakpointsForDimension8FirstPoint', 'BreakpointsForDimension8Max', 'BreakpointsForDimension8Min', 'BreakpointsForDimension8Spacing', 'BreakpointsForDimension9', 'BreakpointsForDimension9DataTypeStr', 'BreakpointsForDimension9FirstPoint', 'BreakpointsForDimension9Max', 'BreakpointsForDimension9Min', 'BreakpointsForDimension9Spacing', 'BreakpointsSpecification', 'DataSpecification', 'DiagnosticForOutOfRangeInput', 'ExtrapMethod', 'FractionDataTypeStr', 'IndexSearchMethod', 'InputSameDT', 'IntermediateResultsDataTypeStr', 'InternalRulePriority', 'InterpMethod', 'LockScale', 'LookupTableObject', 'MaximumIndicesForEachDimension', 'N1', 'N10', 'N11', 'N12', 'N13', 'N14', 'N15', 'N16', 'N17', 'N18', 'N19', 'N2', 'N20', 'N21', 'N22', 'N23', 'N24', 'N25', 'N26', 'N27', 'N28', 'N29', 'N3', 'N30', 'N4', 'N5', 'N6', 'N7', 'N8', 'N9', 'NumberOfTableDimensions', 'OutDataTypeStr', 'OutMax', 'OutMin', 'RemoveProtectionInput', 'RndMeth', 'SampleTime', 'SaturateOnIntegerOverflow', 'SupportTunableSize', 'SupportTunableTableSize', 'Table', 'TableDataTypeStr', 'TableMax', 'TableMin', 'TableSource', 'UseLastTableValue', 'UseOneInputPortForAllInputData']),
+    'Lookup2D': frozenset(['ApplyAccurateEfficientRounding', 'ApplyFullPrecisionForLinearInterpolation', 'BeginIndexSearchUsingPreviousIndexResult', 'BreakpointsForDimension1', 'BreakpointsForDimension10', 'BreakpointsForDimension10DataTypeStr', 'BreakpointsForDimension10FirstPoint', 'BreakpointsForDimension10Max', 'BreakpointsForDimension10Min', 'BreakpointsForDimension10Spacing', 'BreakpointsForDimension11', 'BreakpointsForDimension11DataTypeStr', 'BreakpointsForDimension11FirstPoint', 'BreakpointsForDimension11Max', 'BreakpointsForDimension11Min', 'BreakpointsForDimension11Spacing', 'BreakpointsForDimension12', 'BreakpointsForDimension12DataTypeStr', 'BreakpointsForDimension12FirstPoint', 'BreakpointsForDimension12Max', 'BreakpointsForDimension12Min', 'BreakpointsForDimension12Spacing', 'BreakpointsForDimension13', 'BreakpointsForDimension13DataTypeStr', 'BreakpointsForDimension13FirstPoint', 'BreakpointsForDimension13Max', 'BreakpointsForDimension13Min', 'BreakpointsForDimension13Spacing', 'BreakpointsForDimension14', 'BreakpointsForDimension14DataTypeStr', 'BreakpointsForDimension14FirstPoint', 'BreakpointsForDimension14Max', 'BreakpointsForDimension14Min', 'BreakpointsForDimension14Spacing', 'BreakpointsForDimension15', 'BreakpointsForDimension15DataTypeStr', 'BreakpointsForDimension15FirstPoint', 'BreakpointsForDimension15Max', 'BreakpointsForDimension15Min', 'BreakpointsForDimension15Spacing', 'BreakpointsForDimension16', 'BreakpointsForDimension16DataTypeStr', 'BreakpointsForDimension16FirstPoint', 'BreakpointsForDimension16Max', 'BreakpointsForDimension16Min', 'BreakpointsForDimension16Spacing', 'BreakpointsForDimension17', 'BreakpointsForDimension17DataTypeStr', 'BreakpointsForDimension17FirstPoint', 'BreakpointsForDimension17Max', 'BreakpointsForDimension17Min', 'BreakpointsForDimension17Spacing', 'BreakpointsForDimension18', 'BreakpointsForDimension18DataTypeStr', 'BreakpointsForDimension18FirstPoint', 'BreakpointsForDimension18Max', 'BreakpointsForDimension18Min', 'BreakpointsForDimension18Spacing', 'BreakpointsForDimension19', 'BreakpointsForDimension19DataTypeStr', 'BreakpointsForDimension19FirstPoint', 'BreakpointsForDimension19Max', 'BreakpointsForDimension19Min', 'BreakpointsForDimension19Spacing', 'BreakpointsForDimension1DataTypeStr', 'BreakpointsForDimension1FirstPoint', 'BreakpointsForDimension1Max', 'BreakpointsForDimension1Min', 'BreakpointsForDimension1Source', 'BreakpointsForDimension1Spacing', 'BreakpointsForDimension2', 'BreakpointsForDimension20', 'BreakpointsForDimension20DataTypeStr', 'BreakpointsForDimension20FirstPoint', 'BreakpointsForDimension20Max', 'BreakpointsForDimension20Min', 'BreakpointsForDimension20Spacing', 'BreakpointsForDimension21', 'BreakpointsForDimension21DataTypeStr', 'BreakpointsForDimension21FirstPoint', 'BreakpointsForDimension21Max', 'BreakpointsForDimension21Min', 'BreakpointsForDimension21Spacing', 'BreakpointsForDimension22', 'BreakpointsForDimension22DataTypeStr', 'BreakpointsForDimension22FirstPoint', 'BreakpointsForDimension22Max', 'BreakpointsForDimension22Min', 'BreakpointsForDimension22Spacing', 'BreakpointsForDimension23', 'BreakpointsForDimension23DataTypeStr', 'BreakpointsForDimension23FirstPoint', 'BreakpointsForDimension23Max', 'BreakpointsForDimension23Min', 'BreakpointsForDimension23Spacing', 'BreakpointsForDimension24', 'BreakpointsForDimension24DataTypeStr', 'BreakpointsForDimension24FirstPoint', 'BreakpointsForDimension24Max', 'BreakpointsForDimension24Min', 'BreakpointsForDimension24Spacing', 'BreakpointsForDimension25', 'BreakpointsForDimension25DataTypeStr', 'BreakpointsForDimension25FirstPoint', 'BreakpointsForDimension25Max', 'BreakpointsForDimension25Min', 'BreakpointsForDimension25Spacing', 'BreakpointsForDimension26', 'BreakpointsForDimension26DataTypeStr', 'BreakpointsForDimension26FirstPoint', 'BreakpointsForDimension26Max', 'BreakpointsForDimension26Min', 'BreakpointsForDimension26Spacing', 'BreakpointsForDimension27', 'BreakpointsForDimension27DataTypeStr', 'BreakpointsForDimension27FirstPoint', 'BreakpointsForDimension27Max', 'BreakpointsForDimension27Min', 'BreakpointsForDimension27Spacing', 'BreakpointsForDimension28', 'BreakpointsForDimension28DataTypeStr', 'BreakpointsForDimension28FirstPoint', 'BreakpointsForDimension28Max', 'BreakpointsForDimension28Min', 'BreakpointsForDimension28Spacing', 'BreakpointsForDimension29', 'BreakpointsForDimension29DataTypeStr', 'BreakpointsForDimension29FirstPoint', 'BreakpointsForDimension29Max', 'BreakpointsForDimension29Min', 'BreakpointsForDimension29Spacing', 'BreakpointsForDimension2DataTypeStr', 'BreakpointsForDimension2FirstPoint', 'BreakpointsForDimension2Max', 'BreakpointsForDimension2Min', 'BreakpointsForDimension2Source', 'BreakpointsForDimension2Spacing', 'BreakpointsForDimension3', 'BreakpointsForDimension30', 'BreakpointsForDimension30DataTypeStr', 'BreakpointsForDimension30FirstPoint', 'BreakpointsForDimension30Max', 'BreakpointsForDimension30Min', 'BreakpointsForDimension30Spacing', 'BreakpointsForDimension3DataTypeStr', 'BreakpointsForDimension3FirstPoint', 'BreakpointsForDimension3Max', 'BreakpointsForDimension3Min', 'BreakpointsForDimension3Source', 'BreakpointsForDimension3Spacing', 'BreakpointsForDimension4', 'BreakpointsForDimension4DataTypeStr', 'BreakpointsForDimension4FirstPoint', 'BreakpointsForDimension4Max', 'BreakpointsForDimension4Min', 'BreakpointsForDimension4Spacing', 'BreakpointsForDimension5', 'BreakpointsForDimension5DataTypeStr', 'BreakpointsForDimension5FirstPoint', 'BreakpointsForDimension5Max', 'BreakpointsForDimension5Min', 'BreakpointsForDimension5Spacing', 'BreakpointsForDimension6', 'BreakpointsForDimension6DataTypeStr', 'BreakpointsForDimension6FirstPoint', 'BreakpointsForDimension6Max', 'BreakpointsForDimension6Min', 'BreakpointsForDimension6Spacing', 'BreakpointsForDimension7', 'BreakpointsForDimension7DataTypeStr', 'BreakpointsForDimension7FirstPoint', 'BreakpointsForDimension7Max', 'BreakpointsForDimension7Min', 'BreakpointsForDimension7Spacing', 'BreakpointsForDimension8', 'BreakpointsForDimension8DataTypeStr', 'BreakpointsForDimension8FirstPoint', 'BreakpointsForDimension8Max', 'BreakpointsForDimension8Min', 'BreakpointsForDimension8Spacing', 'BreakpointsForDimension9', 'BreakpointsForDimension9DataTypeStr', 'BreakpointsForDimension9FirstPoint', 'BreakpointsForDimension9Max', 'BreakpointsForDimension9Min', 'BreakpointsForDimension9Spacing', 'BreakpointsSpecification', 'DataSpecification', 'DiagnosticForOutOfRangeInput', 'ExtrapMethod', 'FractionDataTypeStr', 'IndexSearchMethod', 'InputSameDT', 'IntermediateResultsDataTypeStr', 'InternalRulePriority', 'InterpMethod', 'LockScale', 'LookupTableObject', 'MaximumIndicesForEachDimension', 'N1', 'N10', 'N11', 'N12', 'N13', 'N14', 'N15', 'N16', 'N17', 'N18', 'N19', 'N2', 'N20', 'N21', 'N22', 'N23', 'N24', 'N25', 'N26', 'N27', 'N28', 'N29', 'N3', 'N30', 'N4', 'N5', 'N6', 'N7', 'N8', 'N9', 'NumberOfTableDimensions', 'OutDataTypeStr', 'OutMax', 'OutMin', 'RemoveProtectionInput', 'RndMeth', 'SampleTime', 'SaturateOnIntegerOverflow', 'SupportTunableSize', 'SupportTunableTableSize', 'Table', 'TableDataTypeStr', 'TableMax', 'TableMin', 'TableSource', 'UseLastTableValue', 'UseOneInputPortForAllInputData']),
+    'MinMax': frozenset(['CollapseDim', 'CollapseMode', 'Function', 'InputSameDT', 'Inputs', 'LockScale', 'OutDataTypeStr', 'OutMax', 'OutMin', 'RndMeth', 'SampleTime', 'SaturateOnIntegerOverflow', 'ZeroCross']),
+    'MultiportSwitch': frozenset(['AllowDiffInputSizes', 'DataPortForDefault', 'DataPortIndices', 'DataPortOrder', 'DiagnosticForDefault', 'InputSameDT', 'Inputs', 'LockScale', 'OutDataTypeStr', 'OutMax', 'OutMin', 'RndMeth', 'SampleTime', 'SaturateOnIntegerOverflow']),
+    'Outport': frozenset(['BusOutputAsStruct', 'BusVirtuality', 'DataMode', 'EnsureOutportIsVirtual', 'IconDisplay', 'InitialOutput', 'LockScale', 'MustResolveToSignalObject', 'OutDataTypeStr', 'OutMax', 'OutMin', 'OutputFunctionCall', 'OutputWhenDisabled', 'OutputWhenUnConnected', 'OutputWhenUnconnectedValue', 'Port', 'PortDimensions', 'SampleTime', 'SignalName', 'SignalObject', 'SignalType', 'StorageClass', 'Unit', 'VarSizeSig', 'VectorParamsAs1DForOutWhenUnconnected']),
+    'Product': frozenset(['CollapseDim', 'CollapseMode', 'InputSameDT', 'Inputs', 'LockScale', 'Multiplication', 'OutDataTypeStr', 'OutMax', 'OutMin', 'RndMeth', 'SampleTime', 'SaturateOnIntegerOverflow']),
+    'RateTransition': frozenset(['Deterministic', 'InitialCondition', 'Integrity', 'OutPortSampleTime', 'OutPortSampleTimeMultiple', 'OutPortSampleTimeOpt']),
+    'RelationalOperator': frozenset(['InputSameDT', 'Operator', 'OutDataTypeStr', 'RndMeth', 'SampleTime', 'ZeroCross']),
+    'Rounding': frozenset(['Operator', 'SampleTime']),
+    'Saturation': frozenset(['LinearizeAsGain', 'LockScale', 'LowerLimit', 'OutDataTypeStr', 'OutMax', 'OutMin', 'OutputSaturationStatus', 'RndMeth', 'SampleTime', 'UpperLimit', 'ZeroCross']),
+    'ShiftArithmetic': frozenset(['BinPtShiftNumber', 'BitShiftDirection', 'BitShiftNumber', 'BitShiftNumberSource', 'CheckOORBitShift', 'DiagnosticForOORShift']),
+    'Signum': frozenset(['SampleTime', 'ZeroCross']),
+    'Sqrt': frozenset(['AlgorithmType', 'SqrtAlgorithmType', 'RsqrtAlgorithmType', 'IntermediateResultsDataTypeStr', 'Iterations', 'LockScale', 'Operator',
+                       'OutDataTypeStr', 'OutMax', 'OutMin', 'OutputSignalType', 'RndMeth', 'SampleTime',
+                       'SaturateOnIntegerOverflow']),
+    'Sum': frozenset(['AccumDataTypeStr', 'CollapseDim', 'CollapseMode', 'IconShape', 'InputSameDT', 'Inputs', 'LockScale', 'OutDataTypeStr', 'OutMax', 'OutMin', 'RndMeth', 'SampleTime', 'SaturateOnIntegerOverflow']),
+    'Switch': frozenset(['AllowDiffInputSizes', 'Criteria', 'InputSameDT', 'LockScale', 'OutDataTypeStr', 'OutMax', 'OutMin', 'RndMeth', 'SampleTime', 'SaturateOnIntegerOverflow', 'Threshold', 'ZeroCross']),
+    'UnaryMinus': frozenset(['SampleTime', 'SaturateOnIntegerOverflow']),
+    'UnitDelay': frozenset(['CodeGenStateStorageTypeQualifier', 'InitialCondition', 'InputProcessing', 'SampleTime', 'StateMustResolveToSignalObject', 'StateName', 'StateSignalObject', 'StateStorageClass']),
+    'Upsample': frozenset(['FactorSource', 'InitialConditions', 'InputProcessing', 'MaxUpsamplingFactor', 'RateOptions', 'SampleOffset', 'UpsamplingFactor', 'mode']),
+}
+LIB_DIALOG_PARAMS["LookupND"] = LIB_DIALOG_PARAMS["Lookup2D"]
+
+
+for _bt in ("Outport", "Inport"):
+    if _bt in LIB_DIALOG_PARAMS:
+        LIB_DIALOG_PARAMS[_bt] = frozenset(LIB_DIALOG_PARAMS[_bt]) | {"UseBusObject"}
+
+
+LIB_DIALOG_PARAMS["Prelookup"] = frozenset(set(DEFAULTS["Prelookup"]) | {
+    "BreakpointsData", "BreakpointsFirstPoint", "BreakpointsSpacing", "BreakpointsNumPoints", "BreakpointObject",
+    "OutputOnlyTheIndex", "SampleTime", "LockScale"})
+LIB_DIALOG_PARAMS["PrelookupF"] = LIB_DIALOG_PARAMS["Prelookup"]
+LIB_DIALOG_PARAMS["InterpolationUsingPrelookup"] = frozenset(set(DEFAULTS["InterpolationUsingPrelookup"]) | {
+    "Table", "TableObject", "SampleTime", "LockScale", "TableMin", "TableMax", "OutMin", "OutMax"})
+META_VALUES_BY_TYPE = {
+    'CICDecimation': {'framing': ('Maintain input frame rate',)},
+    'CICInterpolation': {'InputProcessing': ('Elements as channels (sample based)',), 'framing': ('Allow multirate processing',)},
+    'Constant': {'VectorParams1D': ('on', 'off')},
+    'Delay': {'DelayLengthSource': ('Dialog',), 'ExternalReset': ('None',), 'InitialConditionSource': ('Dialog',), 'InputProcessing': ('Elements as channels (sample based)',), 'PreventDirectFeedthrough': ('off',), 'ShowEnablePort': ('off',)},
+    'DetectChange': {'InputProcessing': ('Elements as channels (sample based)',)},
+    'DetectDecrease': {'InputProcessing': ('Elements as channels (sample based)',)},
+    'DetectIncrease': {'InputProcessing': ('Elements as channels (sample based)',)},
+    'DiscreteFir': {'CoefSource': ('Dialog parameters', 'Input port'), 'ExternalReset': ('None',), 'InputProcessing': ('Elements as channels (sample based)',), 'ShowEnablePort': ('off',)},
+    'DiscreteIntegrator': {'ExternalReset': ('none', 'rising', 'falling', 'either', 'level', 'sampled level'), 'IgnoreLimit': ('off',), 'InitialConditionSetting': ('Auto',), 'InitialConditionSource': ('internal', 'external'), 'ShowSaturationPort': ('off',), 'ShowStatePort': ('off',)},
+    'Downsample': {'InputProcessing': ('Elements as channels (sample based)',)},
+    'FIRDecimation': {'InputProcessing': ('Elements as channels (sample based)',), 'framing': ('Allow multirate processing',)},
+    'FIRInterpolation': {'InputProcessing': ('Elements as channels (sample based)',), 'framing': ('Allow multirate processing',)},
+    'Gain': {'Multiplication': ('Element-wise(K.*u)', 'Matrix(K*u)', 'Matrix(u*K)', 'Matrix(K*u) (u vector)')},
+    'Lookup1D': {'ApplyAccurateEfficientRounding': ('off',), 'ApplyFullPrecisionForLinearInterpolation': ('off',), 'BreakpointsForDimension1Source': ('Dialog',), 'DataSpecification': ('Table and breakpoints',), 'LookupTableObject': ('',), 'NumberOfTableDimensions': ('1',), 'RemoveProtectionInput': ('off',), 'SupportTunableSize': ('off',), 'SupportTunableTableSize': ('off',), 'TableSource': ('Dialog',), 'UseLastTableValue': ('off', 'on'), 'UseOneInputPortForAllInputData': ('off',)},
+    'Lookup2D': {'ApplyAccurateEfficientRounding': ('off',), 'ApplyFullPrecisionForLinearInterpolation': ('off',), 'BreakpointsForDimension1Source': ('Dialog',), 'BreakpointsForDimension2Source': ('Dialog',), 'DataSpecification': ('Table and breakpoints',), 'LookupTableObject': ('',), 'NumberOfTableDimensions': ('2',), 'RemoveProtectionInput': ('off',), 'SupportTunableSize': ('off',), 'SupportTunableTableSize': ('off',), 'TableSource': ('Dialog',), 'UseLastTableValue': ('off', 'on'), 'UseOneInputPortForAllInputData': ('off',)},
+    'MinMax': {'CollapseMode': ('All dimensions',)},
+    'MultiportSwitch': {'AllowDiffInputSizes': ('off',)},
+    'Product': {'CollapseMode': ('All dimensions',), 'Multiplication': ('Element-wise(.*)', 'Matrix(*)')},
+    'ShiftArithmetic': {'BitShiftNumberSource': ('Dialog', 'Input port')},
+    'Sqrt': {'OutputSignalType': ('auto',)},
+
+    'Outport': {'UseBusObject': ('off',)},
+    'Inport': {'UseBusObject': ('off',)},
+    'Sum': {'CollapseMode': ('All dimensions',)},
+    'Switch': {'AllowDiffInputSizes': ('off',)},
+    'UnitDelay': {'InputProcessing': ('Elements as channels (sample based)',)},
+    'Upsample': {'InputProcessing': ('Elements as channels (sample based)',)},
+}
+
+
+META_VALUES_BY_TYPE["LookupND"] = dict(META_VALUES_BY_TYPE["Lookup2D"], NumberOfTableDimensions=("3", "4"),
+                                      **{"BreakpointsForDimension%dSource" % k: ("Dialog",) for k in range(1, 5)})

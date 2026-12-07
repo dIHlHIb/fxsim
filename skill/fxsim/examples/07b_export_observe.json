@@ -2,10 +2,10 @@
  "design": {
   "blocks": {
    "x1": {
-    "type": "Inport"
+    "type": "Inport", "SampleTime": "1"
    },
    "x2": {
-    "type": "Inport"
+    "type": "Inport", "SampleTime": "1"
    },
    "Mix": {
     "type": "Sum",

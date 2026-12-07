@@ -1,7 +1,7 @@
 {
  "command": "cd <fxsim tree root> && python3 -I engine/fxcert < <skill dir>/examples/12b_cert_counterexample.json",
  "exit_code": 0,
- "wall_s": 0.3,
+ "wall_s": 0.14,
  "note": "Example output captured from fxsim. Long lists are trimmed to their first items.",
  "stdout": {
   "status": "ok",
@@ -9,7 +9,7 @@
    "overflow": "bounded",
    "error": "violated",
    "overflow_witness": null,
-   "max_error_over_tolerance": 1.01125,
+   "max_error_over_tolerance": 1.015,
    "worst": {
     "outport": "y",
     "input_set": 0,
@@ -35,7 +35,7 @@
     "parameters": "constants, gains, coefficients, table values, limits and initial values are quantised to their types once, when the design is compiled (nearest, saturating, as Simulink does); the certificate is about the design so compiled -- a parameter that saturated there is not reported as an overflow",
     "counters": "a counter wraps or resets by definition; not an overflow"
    },
-   "fingerprint": "639a09f5b6b186e781655966c3be4642da7799483500f4bcc8e0267e933b8098",
+   "fingerprint": "3fff49dde4bda264d9d40007699b9d7d06de68be04548cc68b4c9604ccc48741",
    "status": "bounded",
    "loops": [],
    "points_checked": 24,
@@ -127,7 +127,7 @@
      "samples": 31,
      "outports": {
       "y": {
-       "max_abs_diff": 0.0009875488281250178,
+       "max_abs_diff": 0.0009912109374998757,
        "at_sample": 21,
        "tolerance": 0.0009765625,
        "within": false
@@ -139,9 +139,9 @@
    "outports_not_judged": {},
    "claim": "at least one input set exceeds a tolerance (see outports)"
   },
-  "input_sha256": "b4308add345754945dde693f98b86a587a7d0938ee25299b02c78fcbe8cd125f",
+  "input_sha256": "dbb71524704dc4f26c760d84d2012328bf7a113eda369042ebbd30a4880ae837",
   "run": {
-   "elapsed_s": 0.023
+   "elapsed_s": 0.016
   }
  }
 }

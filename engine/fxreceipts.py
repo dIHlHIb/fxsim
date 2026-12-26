@@ -1,5 +1,6 @@
-"""Request-level admission for the listed held-clock, fixed accumulator and clock spelling designs."""
+"""Request-level admission for the public held-clock, fixed accumulator and clock spelling recordings."""
 import json
+import math
 import re
 from collections import defaultdict
 from fractions import Fraction
@@ -136,6 +137,120 @@ def _value(kind, key, value, where=None):
     return text
 
 
+def _dcsum_row(req, design, host=False, edge=0):
+    """The class of a recording (R2026b): ASIC / FPGA named, one Sum of one or two fixed-point Inports and one
+    double Constant, straight into the Outport. Decided by the wiring, the types and the settings; the Constant may
+    have any finite value and the samples are not read. The design's own settings as one row, the form the matching
+    below compares every written field with, or None when it is not of the class."""
+    blocks = design["blocks"]
+    kinds = sorted(b.get("type") for b in blocks.values())
+    device = str((req.get("hw") or {}).get("ProdHWDeviceType", "")).strip()
+    if kinds not in (["Constant", "Inport", "Outport", "Sum"], ["Constant", "Inport", "Inport", "Outport", "Sum"]) or             device not in (("ASIC/FPGA", "ASIC/FPGA->ASIC/FPGA") if not host else
+                       ("", HOST)):
+        return None
+    role = {b["type"]: n for n, b in blocks.items() if b["type"] != "Inport"}
+    const, total, out = role["Constant"], role["Sum"], role["Outport"]
+    ports = [ln["src"] for ln in sorted((ln for ln in design["lines"] if ln["dst"] == total),
+                                        key=lambda ln: ln.get("dport", 1))]
+    s, c = dict(F.lib_defaults("Sum"), **blocks[total]), dict(F.lib_defaults("Constant"), **blocks[const])
+    if len(ports) != len(blocks) - 2 or set(ports) != set(blocks) - {total, out} or             not re.fullmatch(r"[|+-]+", str(s["Inputs"])) or len(str(s["Inputs"]).replace("|", "")) != len(ports) or             [ln["src"] for ln in design["lines"] if ln["dst"] == out] != [total] or len(design["lines"]) != len(ports) + 1:
+        return None
+
+    def fixed(text):
+        try:
+            t = F.parse_type(text)
+        except F.FloatError:
+            return False
+        return isinstance(t, tuple) and 4 <= t[1] <= 32 and -edge <= t[2] <= t[1] + edge
+    types, sizes = _signal_info(req, design)
+    if not all(fixed(t) for t in types.values()) or             not (str(s["AccumDataTypeStr"]).strip() in (F.INHERIT_RULE, "Inherit: Same as first input") or fixed(str(s["AccumDataTypeStr"]))) or             not (str(s["OutDataTypeStr"]).strip() in (F.INHERIT_RULE, "Inherit: Same as first input") or fixed(str(s["OutDataTypeStr"]))) or             str(s["RndMeth"]).strip() not in ("Ceiling", "Convergent", "Floor", "Nearest", "Round", "Simplest", "Zero") or             str(s["SaturateOnIntegerOverflow"]).strip() not in ("on", "off") or             str(c["OutDataTypeStr"]).strip() not in ("double", "Inherit: Inherit from 'Constant value'") or             not re.fullmatch(r"[-+*/^(). 0-9eE]*(pi)?", str(c["Value"]).strip()):
+        return None   # (a value written with a class, single(1) or true, is not a double Constant)
+    try:
+        value = F._const_value(c["Value"])
+    except (F.FloatError, TypeError, ValueError, ZeroDivisionError, OverflowError):
+        return None
+    if type(value) is not float or not math.isfinite(value) or value == 0 and math.copysign(1, value) < 0:
+        return None
+    row = {const: {k: c[k] for k in ("type", "Value", "OutDataTypeStr")}, out: {"type": "Outport"},
+           total: {k: s[k] for k in ("type", "Inputs", "AccumDataTypeStr", "OutDataTypeStr", "RndMeth",
+                                     "SaturateOnIntegerOverflow")}}
+    row.update({n: {"type": "Inport"} for n in types})
+    return dict(design=dict(blocks=row, lines=design["lines"]), inputs=types, hw=device, steps=max(sizes.values()))
+
+
+def dcsum_host(req, design):
+    """ Whether the request is a host Sum of one or two fixed-point Inports and one double Constant with the
+    accumulator GIVEN -- written as fixdt, or 'Inherit: Same as first input' with a fixed-point first operand -- and
+    the output written or as the first input, that no older path answers. The steps are those of fxfloatsim._dcsum. Left
+    out: 'Simplest' where rounding the Constant into the accumulator toward zero and down differ (no record decides)."""
+    try:
+        row = _dcsum_row(req, design, host=True)
+        if row is None:
+            return False
+        types = {x: F.parse_type(t) if isinstance(t, str) else t for x, t in row["inputs"].items()}
+        blocks = row["design"]["blocks"]
+        types.update({x: F.DOUBLE for x, b in blocks.items() if b["type"] != "Inport"})
+        name, acc, out, rnd, _sat, _terms = F.dcsum_form(row["design"], types)
+        given = str(blocks[name]["AccumDataTypeStr"]).strip() != F.INHERIT_RULE and \
+            str(blocks[name]["OutDataTypeStr"]).strip() != F.INHERIT_RULE
+        if not given or not isinstance(acc, tuple) or not isinstance(out, tuple):
+            return False
+        value, = [F._const_value(b["Value"]) for b in blocks.values() if b["type"] == "Constant"]
+        wide = (1, 128, acc[2])
+        if rnd == "Simplest" and F.float_to_fixed(value, wide, "Zero", False) != F.float_to_fixed(value, wide, "Floor", False):
+            return False
+        try:
+            _match(req, design, "accumulator")
+            return False   # a recorded tuple of the older path
+        except G.GraphError as e:
+            if "-step grid" in e.message or "recorded time axis" in e.message:
+                return False   # one of its recorded tuples asked for more steps: it keeps its own limit
+        if F.dcsum_answered_before(req, design, asic=False):
+            return False
+        _match(req, design, "dcsum", own=_index([dict(row, hw=HOST)], "dcsum"))
+    except (G.GraphError, F.FloatError, ValueError, KeyError, TypeError):
+        return False
+    return True
+
+
+def dcsum_internal(req, design):
+    """Whether the request is a Sum of one or two fixed-point Inports and one double Constant with the accumulator by the
+    internal rule -- a double -- on the host or on ASIC / FPGA, that the older paths refuse as UNSUPPORTED: the output
+    written, as a fixed-point first input, or by the internal rule too (double). Types of 4 to 32 bits with a fraction
+    length from -1 to one more than the word. Left out: the output 'Same as first input' with the Constant first."""
+    try:
+        asic = G.fc._asic(req.get("hw"))
+        row = _dcsum_row(req, design, host=not asic, edge=1)
+        if row is None:
+            return False
+        types = {x: F.parse_type(t) if isinstance(t, str) else t for x, t in row["inputs"].items()}
+        blocks = row["design"]["blocks"]
+        types.update({x: F.DOUBLE for x, b in blocks.items() if b["type"] != "Inport"})
+        name, _acc, out, _rnd, _sat, _terms = F.dcsum_form(row["design"], types)
+        if str(blocks[name]["AccumDataTypeStr"]).strip() != F.INHERIT_RULE or \
+                not isinstance(out, tuple) and str(blocks[name]["OutDataTypeStr"]).strip() != F.INHERIT_RULE:
+            return False
+        _match(req, design, "dcsum", own=_index([row if asic else dict(row, hw=HOST)], "dcsum"))
+        return F.dcsum_refused_before(req, design, asic)
+    except (G.GraphError, F.FloatError, ValueError, KeyError, TypeError):
+        return False   # the earlier path keeps its own answer or refusal
+
+
+def dcsum_recorded(req, design):
+    """Whether the request is an ASIC double-Constant Sum of the class of _dcsum_row."""
+    try:
+        row = _dcsum_row(req, design)
+        if row is None:
+            return False
+        s, = [b for b in row["design"]["blocks"].values() if b["type"] == "Sum"]
+        if str(s["Inputs"]).replace("|", "") == "--+" and str(s["AccumDataTypeStr"]).strip() == F.INHERIT_RULE:
+            return False   # a double accumulator adds the plus operand first in Simulink: other words
+        _match(req, design, "dcsum", own=_index([row], "dcsum"))
+    except G.GraphError:
+        return False   # the earlier path keeps its own answer or refusal
+    return True
+
+
 def _fields(design, names, inputs, family):
     """Fields keyed by role index, never by the user's block names."""
     result = {}
@@ -148,15 +263,17 @@ def _fields(design, names, inputs, family):
                 continue
             value = (MR.canonical_sample_time(block, "design.blocks." + name) if key == "SampleTime"
                      else _value(kind, key, raw, "design.blocks.%s.%s" % (name, key)))
-            if key == "SampleTime" and kind == "Inport" and family == "accumulator" and value == "1":
+            if key == "SampleTime" and kind == "Inport" and family in ("accumulator", "dcsum") and value == "1":
                 # No other periodic block, scalar feed-forward addition, unit solver step.
                 value = "-1"
+            if key == "InputSameDT" and kind == "Sum" and family == "dcsum" and value == "off":
+                continue   # the library value, written out by the exporter
             if key == "Port" and kind in ("Inport", "Outport"):
                 # The wire format binds stimuli and returns signals by name. Numbered
-                # roots are checked against their listed graph role in _match.
+                # roots are checked against their recorded graph role in _match.
                 continue
-            if key == "OutDataTypeStr" and kind == "Constant" and value == "double":
-                # Every listed Constant with its default output type has a scalar double literal.
+            if key == "OutDataTypeStr" and kind == "Constant" and value == "double" and family != "dcsum":
+                # Every recorded Constant with its default output type has a scalar double literal.
                 value = _value(kind, key, defaults[key])
             if key not in defaults or value != _value(kind, key, defaults[key]):
                 result[i, key] = value
@@ -184,6 +301,10 @@ def _rows(family, legacy_comma):
         rows = table["designs"]
         if legacy_comma:
             rows = rows + table["baseline_edge_comma"]
+    return _index(rows, family)
+
+
+def _index(rows, family):
     index = defaultdict(list)
     for row in rows:
         shape, names = _layout(row["design"])
@@ -253,19 +374,19 @@ def _horizon(req, stop, sizes, limit, period):
     if stop is not None:
         index = round(stop / period)
         if index >= limit or (stop != index * period and stop != Fraction(float(index * period))):
-            _unsupported("stop_time", "listed time axis is 0 through %s in increments of %s" %
+            _unsupported("stop_time", "recorded time axis is 0 through %s in increments of %s" %
                          ((limit - 1) * period, period))
         n = int(index) + 1
     else:
         n = req.get("nsteps", min(sizes.values()))
         if n > limit:
-            _unsupported("nsteps" if "nsteps" in req else "inputs", "listed time axis contains %d steps" % limit)
+            _unsupported("nsteps" if "nsteps" in req else "inputs", "recorded time axis contains %d steps" % limit)
     maximum = max(sizes.values())
     for name, size in sizes.items():
         if size < n:
             raise G.GraphError("BAD_INPUT", "inputs." + name, "time prefix needs %d samples, received %d" % (n, size))
         if size > limit or size != maximum:
-            _unsupported("inputs." + name, "supply a common input prefix on the listed %d-step grid" % limit)
+            _unsupported("inputs." + name, "supply a common input prefix on the recorded %d-step grid" % limit)
 
 
 def _receipt_ports(design):
@@ -290,7 +411,7 @@ def _receipt_ports(design):
             _unsupported("design.blocks." + n, "input port %d is not connected in the supplied design" % missing)
 
 
-def _match(req, design, family, legacy_comma=False):
+def _match(req, design, family, legacy_comma=False, own=None):
     types, sizes = _signal_info(req, design)
     constraints = design.get("port_types", [])
     if not isinstance(constraints, list):
@@ -304,7 +425,7 @@ def _match(req, design, family, legacy_comma=False):
         if node not in design["blocks"]:
             raise G.GraphError("BAD_PARAM", loc, "constraint names an unknown block")
         if node not in types:
-            _unsupported("design.port_types", "only a constraint on a listed input can be verified here")
+            _unsupported("design.port_types", "only a constraint on a recorded input can be verified here")
         declared = _value("Inport", "OutDataTypeStr", entry["type"])
         if types[node] != declared:
             raise G.GraphError("TYPE_MISMATCH", str(entry.get("where", loc)),
@@ -328,28 +449,30 @@ def _match(req, design, family, legacy_comma=False):
             raise G.GraphError(e.code, e.where, e.message) from e
     stop = _stop(req)
     if family != "clock" and stop is not None and stop.denominator != 1:
-        _unsupported("stop_time", "only integer stop times on this design's listed time grid are supported")
-    rows = _rows(family, legacy_comma).get(shape)
+        _unsupported("stop_time", "only integer stop times on this design's recorded time grid are supported")
+    rows = (_rows(family, legacy_comma) if own is None else own).get(shape)
+    if not rows and own is not None:
+        _unsupported("design.lines", "the wiring is not that of the recorded Sums")
     if not rows:
         for other in _rows(family, legacy_comma):
             if shape and [edges for _, edges in other] == [edges for _, edges in shape]:
                 diff = [names[i] for i in range(len(shape)) if shape[i][0] != other[i][0]]
                 if len(diff) == 1:
-                    _unsupported("design.blocks.%s.type" % diff[0], "this block type differs from the listed %s design" % family)
-        _unsupported("design.lines", "the complete directed wiring and block types do not match a listed %s design" % family)
+                    _unsupported("design.blocks.%s.type" % diff[0], "this block type differs from the recorded %s design" % family)
+        _unsupported("design.lines", "the complete directed wiring and block types do not match a recorded %s design" % family)
     fields = _fields(design, names, types, family)
     hw = req.get("hw") or {}
     device = hw.get("ProdHWDeviceType", HOST)
     if family != "clock" and G.fixed_step(hw) not in (None, 1):
-        _unsupported("hw.FixedStep", "this design is listed with fixed step 1")
+        _unsupported("hw.FixedStep", "this design was recorded with fixed step 1")
     if str(hw.get("SolverMode", "SingleTasking")).strip() != "SingleTasking":
-        _unsupported("hw.SolverMode", "this design is listed with SingleTasking")
+        _unsupported("hw.SolverMode", "this design was recorded with SingleTasking")
     for key, value in hw.items():
         if key in ("FixedStep", "SolverMode", "ProdHWDeviceType"):
             continue
         recorded = G.PARAM_OVERFLOW_DEFAULT if key == "ParameterOverflowMsg" else G.HW_RECORDED[key][0]
         if str(value).strip() != recorded:
-            _unsupported("hw." + key, "this setting differs from the listed hardware configuration")
+            _unsupported("hw." + key, "this setting differs from the recorded hardware configuration")
     best = None
     explicit = {i: str(design["blocks"][n]["Port"]).strip() for i, n in enumerate(names)
                 if "Port" in design["blocks"][n] and design["blocks"][n]["type"] in ("Inport", "Outport")}
@@ -364,13 +487,13 @@ def _match(req, design, family, legacy_comma=False):
     else:
         _, differences, target = best
         if not differences:
-            _unsupported("hw.ProdHWDeviceType", "this design is listed on %s" % target)
+            _unsupported("hw.ProdHWDeviceType", "this design was recorded on %s" % target)
         i, key = differences[0]
         where = "inputs." + names[i] if key == "@input" else "design.blocks.%s.%s" % (names[i], key)
-        _unsupported(where, "the effective %s differs from the listed %s design" %
+        _unsupported(where, "the effective %s differs from the recorded %s design" %
                      ("input type" if key == "@input" else key, family))
     if G.fixed_step(hw) not in (None, period):
-        _unsupported("hw.FixedStep", "this design is listed on the %s solver grid" % period)
+        _unsupported("hw.FixedStep", "this design was recorded on the %s solver grid" % period)
     _horizon(req, stop, sizes, limit, period)
 
 
@@ -416,8 +539,8 @@ def prepare(req, design):
         G.fixed_step(hw)
     for name, b in design["blocks"].items():
         blocks[name] = b
-        # A floating-point integrator resolves its own listed scalar/bracket grammar
-        # with the solver step, including Simulink's diagnostics on an invalid integrator clock.
+        # A floating-point integrator resolves its own recorded scalar/bracket grammar
+        # with the solver step, including native diagnostics on an invalid integrator clock.
         if integrator_clock and b["type"] == "DiscreteIntegrator":
             continue
         if "SampleTime" in b:
@@ -427,6 +550,12 @@ def prepare(req, design):
                 changed[name] = clock
                 blocks[name] = dict(b, SampleTime=clock)
     canonical = dict(design, blocks=blocks)
+    if not changed and dcsum_recorded(req, canonical):
+        return canonical, "dcsum", None
+    if not changed and dcsum_host(req, canonical):
+        return canonical, "dcsum", None
+    if not changed and dcsum_internal(req, canonical):
+        return canonical, "dcsum", None
     family = None
     if "Inport" in kinds and "Constant" in kinds and F.looks_float(req, design) and not kinds.intersection(G.MR_BLOCKS):
         # Do not displace a purely fixed-point path just because a Constant uses fi(...).
@@ -455,7 +584,7 @@ def prepare(req, design):
         _match(req, canonical, family)
         return canonical, family, step_error
     if changed:
-        # Old paths keep their own supported spellings. Only a complete listed design can enable new syntax
+        # Old paths keep their own supported spellings. Only a complete recording can enable new syntax
         # by replacing the text before dispatch (notably Direct form II inherited sample times).
         special = [name for name in changed if MR.receipt_expression(design["blocks"][name]["SampleTime"])]
         legacy_comma = (len(special) == 1 and blocks[special[0]]["type"] == "Gain" and
@@ -472,10 +601,10 @@ def prepare(req, design):
                     if e.where != "design.lines":
                         raise
                     _unsupported("design.blocks.%s.SampleTime" % name,
-                                 "this sample-time expression requires an exact listed design")
+                                 "this sample-time expression requires an exact recorded design")
         else:
             return canonical, "clock", step_error
-    # Without a listed design the public planner normalized scalar and vector
+    # Before recording-based admission the public planner normalized scalar and vector
     # literals on this path. Its integer-ratio reader consumes the original spelling.
     if not changed:
         return design, None, step_error
@@ -487,5 +616,5 @@ def prepare(req, design):
             ordinary[name] = blocks[name]
         elif clock == "-1":
             _unsupported("design.blocks.%s.SampleTime" % name,
-                         "this spelling of the inherited clock is outside the listed design")
+                         "this spelling of the inherited clock is outside the recorded design")
     return dict(design, blocks=ordinary), None, step_error

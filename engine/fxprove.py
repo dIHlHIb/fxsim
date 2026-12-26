@@ -253,7 +253,7 @@ class Prover:
         return (tmin, tmax)
 
     def _table_point(self, k, a, t, desc, record):
-        """the conversion of the table values into the output / intermediate type is a quantisation
+        """recordings: the conversion of the table values into the output / intermediate type is a quantisation
         point like any other: a table value that only fits after saturating (or wrapping) is an overflow."""
         conv = getattr(a, "table_conv", None)
         if conv is None:
@@ -261,7 +261,7 @@ class Prover:
         self._point((k, 9), desc, conv[0], conv[1], t[0], t[1], 1 if getattr(a, "saturate", False) else 0, record)
 
     def _frac_guard(self, a, tag):
-        """the interpolation bound assumes the quantised fraction lies in [0, 1]; a fraction type with a
+        """recordings: the interpolation bound assumes the quantised fraction lies in [0, 1]; a fraction type with a
         negative fraction length can round it above 1 (Ceiling: 0.5 -> 2), so such a lookup is not proven."""
         ft = getattr(a, "frac_type", None)
         if ft is not None and ft[2] < 0:
@@ -497,7 +497,7 @@ class Prover:
             return (0, 1) if t == G.BOOL else trange(t[0], t[1])
         st = getattr(self.d, "slot_types", {}).get(x)
         if st is not None:   # a hidden slot with its own storage type (FIR taps, transposed partial sums in the
-            return trange(st[0], st[1])   # accumulator type; the output type was used)
+            return trange(st[0], st[1])   # accumulator type; recordings: the output type was used)
         src = self.dly[x][0] if x in self.dly else None
         if src is None or x in seen:
             t = self.d.otype[blk]
@@ -991,9 +991,9 @@ def find_witness(d, in_ints, max_runs=40, seed=0):
     os.makedirs(root, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=root) as tmp:
         c, exe = os.path.join(tmp, "w.c"), os.path.join(tmp, "w")
-        with open(c, "w") as f:
+        with open(c, "w", encoding="utf-8") as f:
             f.write(src)
-        if subprocess.run(["clang", "-O1", "-std=c99", "-w", "-o", exe, c], capture_output=True).returncode:
+        if subprocess.run(["sh", os.path.join(os.path.dirname(os.path.abspath(__file__)), "cc.sh"), "-O1", "-std=c99", "-w", "-o", exe, c], capture_output=True).returncode:
             return None
         L = min(512, 64 + 8 * sum(len(v) for v in d.vm_dly.values()))
         rng = random.Random(seed)
@@ -1079,9 +1079,9 @@ def find_witness_any(d, in_ints, pr, n_states=12, n_inputs=24, seed=0):
     os.makedirs(root, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=root) as tmp:
         c, exe = os.path.join(tmp, "w.c"), os.path.join(tmp, "w")
-        with open(c, "w") as f:
+        with open(c, "w", encoding="utf-8") as f:
             f.write(src)
-        if subprocess.run(["clang", "-O1", "-std=c99", "-w", "-o", exe, c], capture_output=True).returncode:
+        if subprocess.run(["sh", os.path.join(os.path.dirname(os.path.abspath(__file__)), "cc.sh"), "-O1", "-std=c99", "-w", "-o", exe, c], capture_output=True).returncode:
             return None
         parts = ["%d" % len(cases)]
         for st, q in cases:

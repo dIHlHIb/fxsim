@@ -20,7 +20,7 @@ ELEMENTWISE = ("ExtractBits", "Gain", "Sum", "Product", "UnitDelay", "Delay", "D
                "UnaryMinus", "MinMax", "Switch", "RelationalOperator", "LogicalOperator", "Outport", "Inport",
                "Constant", "ShiftArithmetic", "CompareToConstant", "Rounding", "Signum", "DiscreteFir",
                "DataTypeDuplicate",   # a sink: one copy per element, each checking its elements' types
-               # (engine/block_lowering.py): element by element
+               # recordings (engine/block_lowering.py): element by element
                "SignalSpecification", "Reshape", "ManualSwitch", "Assertion", "Bias", "Math", "BitReduce",
                "IncrementRealWorld", "DecrementRealWorld", "IncrementStoredInteger", "DecrementStoredInteger",
                "MultiportSwitch",   # a scalar control picks the same port for every element
@@ -30,8 +30,8 @@ ELEMENTWISE = ("ExtractBits", "Gain", "Sum", "Product", "UnitDelay", "Delay", "D
 FOREACH_RECORDED = ("Inport", "Outport", "Gain", "Sum", "UnitDelay", "Saturation", "Constant", "ForEach")
 VEC_WIDTH_TYPES = ("TappedDelay", "TappedDelayEnabledSynchronous", "Concatenate", "BusAssignment")
 TAPPED = ("TappedDelay", "TappedDelayEnabledSynchronous")   # a scalar in, a vector out
-DEMUX_UNEVEN = ((4, 3),)   # 2 + 1 + 1
-TAPPED_COUNTS = (1, 2, 3, 4, 5, 8)   # Tapped Delay NumDelays supported
+DEMUX_UNEVEN = ((4, 3),)   # recordings: 2 + 1 + 1
+TAPPED_COUNTS = (1, 2, 3, 4, 5, 8)   # Tapped Delay NumDelays recorded equal (recordings 3 / 4; recordings)
 STRUCT = ("Mux", "Demux", "Selector", "BusCreator", "BusSelector")
 # virtual buses: a Bus Creator is a Mux whose elements have names (ElementNames, the signal
 # names on its input lines in a model); a Bus Selector picks elements by name -- one output port per element, or one
@@ -44,8 +44,8 @@ VECPARAM = {"Gain": ("Gain",), "UnitDelay": ("InitialCondition",), "EnabledOutpo
             "ShiftArithmetic": ("BitShiftNumber",),   # per element
             "BitwiseOperator": ("BitMask",)}   # a vector mask, element k on element k
 # one-input blocks over a vector that reduce it to a scalar (Simulink: sum / extremum along the elements)
-COLLAPSE = ("Sum", "MinMax", "LogicalOperator", "BitwiseOperator")   # LogicalOperator: (Inputs 1
-# over a vector); BitwiseOperator: (one input without a
+COLLAPSE = ("Sum", "MinMax", "LogicalOperator", "BitwiseOperator")   # LogicalOperator: recordings (Inputs 1
+# over a vector), recordings; BitwiseOperator: recordings (one input without a
 # mask: reduced)
 
 
@@ -76,7 +76,7 @@ def _ints(text, where="design"):
         raise G.GraphError("UNSUPPORTED", where, "a column of integers %r is not supported here; write a row "
                            "('[a b ...]')" % str(text)[:60])
     if len(rows) > 1 or not rows or not rows[0]:
-        # '[]' and matrices ('[1 1; 2 2]') are rejected by Simulink at set_param; the engine had
+        # recordings: '[]' and matrices ('[1 1; 2 2]') are rejected by Simulink at set_param; the engine had
         # answered (no outputs / flattened)
         raise G.GraphError("BAD_PARAM", where, "a non-empty row of integers is required, got %r" % str(text)[:60])
     vals = [float(v) for r in rows for v in r]
@@ -88,8 +88,18 @@ def _ints(text, where="design"):
     return [int(v) for v in vals]
 
 
+# widest For Each input recorded (element-wise partition)
+FOREACH_MAX_WIDTH = 64
 FOREACH_OK = {"InputPartition": "on", "InputPartitionDimension": "1", "InputPartitionWidth": "1",
               "InputPartitionOffset": "0", "OutputConcatenationDimension": "1"}
+
+
+def _is_vector_text(text):
+    """A parameter text holding several values (a vector the For Each partitions per element)."""
+    try:
+        return len(_ints_or_vals(str(text), "design", count_only=True)) > 1
+    except G.GraphError:
+        return str(text).strip().startswith("[")
 
 
 def _drop_foreach(spec):
@@ -145,7 +155,7 @@ def _md_dim1_cone(spec, n, where):
                     todo.append(d)
                 continue
             raise G.GraphError("UNSUPPORTED", where + ".Mode", "Concatenate in 'Multidimensional array' mode builds an "
-                               "n x 1 matrix; it reaches %s (%s), which is not supported yet with a matrix input "
+                               "n x 1 matrix; it reaches %s (%s), which was not recorded with a matrix input "
                                "(Outport, element-wise Gain, Sum, Unit Delay, Data Type Conversion, "
                                "Mux of 2, Selector of one element)" % (d, t))
 
@@ -171,7 +181,7 @@ def _concat_to_mux(spec):
             if p.get("Mode") != "Multidimensional array" or str(p.get("ConcatenateDimension", "1")).strip() != "1":
                 raise G.GraphError("UNSUPPORTED", where + ".Mode", "Concatenate in %r mode, dimension %s, builds "
                                    "matrices (supported: 'Vector' mode, and 'Multidimensional array' along dimension "
-                                   "1 into the supported downstream blocks)" % (p["Mode"], p.get("ConcatenateDimension",
+                                   "1 into the recorded downstream blocks)" % (p["Mode"], p.get("ConcatenateDimension",
                                                                                                  "1")))
             _md_dim1_cone(spec, n, where)
         try:
@@ -202,7 +212,7 @@ def _width(b, n):
 
 # matrix signals on element-wise blocks. An m x n signal is
 # lowered to m*n element copies in column-major order (MATLAB's x(:)), the vector convention x[1] .. x[m*n]; matrix
-# parameters are flattened the same way. Only these blocks are supported with matrices; the support domain is checked
+# parameters are flattened the same way. Only these blocks were recorded with matrices; the support domain is checked
 # after typing (fxgraph_lib, engine/matrix_domain.json) on the key each lowered element carries (_MatKey)
 MATRIX_BLOCKS = ("Gain", "Sum", "Product", "Abs", "Saturation", "DataTypeConversion", "UnitDelay", "Constant", "Outport")
 
@@ -260,17 +270,17 @@ def _matrix_w(n, b, t, ins, ws, ish, psh, shape, key, mkey, mcollapse):
     collapsing Sum / Product reduces all elements, the columns (CollapseDim 1: a 1 x n result) or the rows (2: m x 1)."""
     where = "design.blocks." + n
     if t not in MATRIX_BLOCKS:
-        raise G.GraphError("UNSUPPORTED", where, "%s %s on a matrix signal or with a matrix parameter is not supported yet "
-                           "(supported with matrices: %s)" % (t, n, ", ".join(MATRIX_BLOCKS)))
+        raise G.GraphError("UNSUPPORTED", where, "%s %s on a matrix signal or with a matrix parameter is not recorded "
+                           "(recorded with matrices: %s)" % (t, n, ", ".join(MATRIX_BLOCKS)))
     if t in ("Gain", "Product"):
         mult = str(b.get("Multiplication", "Element-wise(K.*u)" if t == "Gain" else "Element-wise(.*)")).strip()
         if not mult.startswith("Element-wise"):
             raise G.GraphError("UNSUPPORTED", where + ".Multiplication", "%s %s with Multiplication %r on a matrix: "
-                               "only element-wise multiplication is supported" % (t, n, mult))
+                               "only element-wise multiplication is recorded" % (t, n, mult))
     if t in ("Sum", "Product") and len(ins) == 1 and _collapse_form(b, t):
         sh = ish[0]
         if sh is None:
-            raise G.GraphError("UNSUPPORTED", where, "a collapsing %s with a matrix parameter is not supported yet" % t)
+            raise G.GraphError("UNSUPPORTED", where, "a collapsing %s with a matrix parameter is not recorded" % t)
         mode, d = _collapse_mode(b, n)
         if mode == "All dimensions":
             w, out = 1, None
@@ -280,7 +290,7 @@ def _matrix_w(n, b, t, ins, ws, ish, psh, shape, key, mkey, mcollapse):
             w, out = sh[0], (sh[0], 1)
         else:
             raise G.GraphError("UNSUPPORTED", where + ".CollapseDim", "%s %s: CollapseDim %d on a %d x %d matrix is "
-                               "not supported yet (supported: 1 and 2)" % (t, n, d, sh[0], sh[1]))
+                               "not recorded (recorded: 1 and 2)" % (t, n, d, sh[0], sh[1]))
         mcollapse[n] = ("matrix", mode, d, sh)
         mkey[n] = {"block": t, "shape": list(sh), "params": {}, "collapse": [mode, d]}
         if out is not None:
@@ -296,8 +306,8 @@ def _matrix_w(n, b, t, ins, ws, ish, psh, shape, key, mkey, mcollapse):
                 ops.append((k_, psh.get(k_), cnt))
     shapes = {sh for _, sh, _ in ops}
     if any(not lab.startswith("input") and sh is None for lab, sh, _ in ops) and any(ish):
-        # a 1-D vector parameter on a matrix signal: not supported yet (what Simulink does with it is not known)
-        raise G.GraphError("UNSUPPORTED", where, "%s %s: a 1-D vector parameter on a matrix signal is not supported yet; "
+        # a 1-D vector parameter on a matrix signal: not recorded (what Simulink does with it is not known)
+        raise G.GraphError("UNSUPPORTED", where, "%s %s: a 1-D vector parameter on a matrix signal is not recorded; "
                            "write the parameter as a matrix of the signal's shape or as a scalar" % (t, n))
     if len(shapes) != 1 or None in shapes:
         desc = ", ".join("%s %s" % (lab, "%d x %d" % sh if sh else "a 1-D vector of %d" % cnt) for lab, sh, cnt in ops)
@@ -308,7 +318,7 @@ def _matrix_w(n, b, t, ins, ws, ish, psh, shape, key, mkey, mcollapse):
         raise G.GraphError("TYPE_MISMATCH", where, "%s %s: operands of different dimensions (%s; Simulink reports a "
                            "port dimension mismatch)" % (t, n, desc))
     if any(w_ == 1 for w_ in ws) and t != "Outport":
-        raise G.GraphError("UNSUPPORTED", where, "%s %s: a scalar signal with a matrix operand is not supported yet"
+        raise G.GraphError("UNSUPPORTED", where, "%s %s: a scalar signal with a matrix operand is not recorded"
                            % (t, n))
     sh = shapes.pop()
     shape[key] = sh
@@ -322,7 +332,7 @@ def _mux_inputs(b, n):
     where = "design.blocks.%s.Inputs" % n
     v = _num(fxnum.canonical(b.get("Inputs", "2"), "vector"), where)
     if str(b.get("Inputs", "2")).strip().startswith("[") and not v.startswith("["):
-        return 1   # '[2]' is ONE input of width 2 (a one-element width list), not two inputs
+        return 1   # recordings: '[2]' is ONE input of width 2 (a one-element width list), not two inputs
     if v.startswith("["):
         # a list of input widths ([2 1 1], [1 2 1], [-1 2]) -- one input per entry; each
         # width (-1: any) is checked against the connected signal (fxvector widths)
@@ -366,8 +376,8 @@ STRUCT_PARAMS = {"Selector": {"NumberOfDimensions", "IndexMode", "IndexOptions",
 
 
 def check_ports(spec):
-    """Outport numbers must run 1..N (Simulink BadOutportNum), and an Outport declaring more than one
-    element on a design without vectors is a dimension mismatch (PortDimsMismatch); both are refused."""
+    """recordings: Outport numbers must run 1..N (Simulink BadOutportNum), and an Outport declaring more than one
+    element on a design without vectors is a dimension mismatch (PortDimsMismatch); both were answered."""
     outs = [(n, b) for n, b in spec["blocks"].items() if isinstance(b, dict) and b.get("type") == "Outport"]
     G.ordered_ports(spec["blocks"], "Outport")
     G.ordered_ports(spec["blocks"], "Inport")
@@ -390,18 +400,18 @@ def check_ports(spec):
                                    "mismatch)" % (n, b["PortDimensions"]))
 
 
-# A Constant whose Value is a row of 2 or 3
+# recordings (13 designs, x86-64 host): a Constant whose Value is a row of 2 or 3
 # values (literal arithmetic around the list, '[1 2 3]*2+1', '(1+2)*[1 2]'), typed fixdt(1,32,16), straight into the
-# design's one Outport -- Simulink logs a 1 x m signal, element k the k-th value (every value exact in the
-# type). Only that shape is lowered into one Constant per element; a vector Constant into anything else, of
+# design's one Outport -- Simulink logs a 1 x m signal, element k the k-th value (every recorded value exact in the
+# type). Only that recorded shape is lowered into one Constant per element; a vector Constant into anything else, of
 # another width or type, or with a value the type does not hold exactly stays refused. The double one stays
-# refused: the float path has no supported double Constant straight into an Outport
+# refused: the float path has no recorded double Constant straight into an Outport
 VEC_CONST_WIDTHS = (2, 3)
 VEC_CONST_TYPES = ("fixdt(1,32,16)",)
 
 
 def vec_const_outport(spec):
-    """The name of the Constant when the design is the supported vector-Constant shape (one row Constant of 2 or 3
+    """The name of the Constant when the design is the recorded vector-Constant shape (one row Constant of 2 or 3
     values, typed fixdt(1,32,16) and exact in it, into the one Outport, nothing else), else None. Lowered by the fxgraph
     entry on host hardware only (has_vectors leaves it out: every other tool keeps refusing it at the Constant;
     a Value that starts with "[" is a vector source of its own, see _vec_const)."""
@@ -440,15 +450,15 @@ def vec_const_outport(spec):
             any(x != x or x in (float("inf"), float("-inf")) for x in vals):
         return None
     if any(x * 65536 != int(x * 65536) or not -2 ** 31 <= x * 65536 < 2 ** 31 for x in vals):
-        return None   # fixdt(1,32,16): every value is exact and in range
+        return None   # fixdt(1,32,16): every recorded value is exact and in range
     return k
 
 
 def has_vectors(spec):
     """True when the design needs this pass: vector signals, structural blocks, or a Delay whose initial
-    condition gives one value per step (expanded into a chain of Unit Delays). (A matrix
-    parameter on a scalar-only design does not count -- that design stays refused, "a list where one value
-    is used": a scalar signal with a matrix operand is not supported yet.)"""
+    condition gives one value per step (expanded into a chain of Unit Delays). (Main recordings also counts a matrix
+    parameter on a scalar-only design; recorded does not -- that design stays refused as before, "a list where one value
+    is used", which is what main answers too: a scalar signal with a matrix operand is not recorded.)"""
     if any(b.get("type") in ("Concatenate", "ForEach", "BusAssignment") + TAPPED for b in spec["blocks"].values()):
         return True
     for b in spec["blocks"].values():
@@ -473,9 +483,9 @@ def has_vectors(spec):
         any(b.get("type") == "DiscreteFir" and _fir_col(b) for b in spec["blocks"].values())
 
 
-# A Discrete FIR Filter whose Coefficients
+# Recordings (8 designs Simulink ran, plus 6 more with [1;2] and [1;2;3]): a Discrete FIR Filter whose Coefficients
 # are a column [c1; c2; ...] on a scalar int8 input is one 1-tap filter per row -- the output is a vector of the
-# column's height, element i being c_i * u (dims_out [1 3]); every supported design has the default parameters, host
+# column's height, element i being c_i * u (dims_out [1 3]); every recorded design has the default parameters, host
 # hardware and the FIR straight into an Outport. Only that shape is lowered (one 1-tap FIR per row); the nonzero
 # integers |c| <= 127 are exact in every best-precision 8-bit coefficient type, so each element equals the row's own
 # 1-tap filter. Anything else that Simulink also runs as several filters (other heights, a matrix, other types or
@@ -499,17 +509,17 @@ def _fir_col(b):
 
 
 def _fir_col_gate(n, b, ws, ins, consumers, blocks, looped):
-    """The supported column-FIR shape, else UNSUPPORTED with what differs. The input type (int8) and the hardware
+    """The recorded column-FIR shape, else UNSUPPORTED with what differs. The input type (int8) and the hardware
     (host) are checked after typing (fxgraph_lib, the _FirCol marker)."""
     where = "design.blocks.%s.Coefficients" % n
     rows = _fir_col(b)
     head = "Discrete FIR Filter %s: a column of coefficients %r gives one filter per row (a vector output) in " \
-        "Simulink; supported only for" % (n, str(b.get("Coefficients"))[:60])
+        "Simulink; recorded and answered only for" % (n, str(b.get("Coefficients"))[:60])
     shape = " a 2 x 1 or 3 x 1 column of nonzero integers in -127..127 on a scalar int8 input, host hardware, every " \
         "other FIR parameter at its default and the output straight into Outports"
     if len(rows) not in FIR_COL_ROWS:
         raise G.GraphError("UNSUPPORTED", where, "%s%s (this one has %d rows); write the coefficients as a row "
-                           "[b0 b1 ...] for one filter" % (head, shape, len(rows)))
+                           "[b0 b1 ...] for one filter, or record this shape to open it" % (head, shape, len(rows)))
     try:
         vals = [float(v) for v in rows]
     except ValueError:
@@ -545,7 +555,7 @@ def _vec_const(b):
 def _vec_gain(b):
     """A Gain whose K holds several values (a row or column): on a scalar input Simulink expands the input and the
     output is a vector of numel(K) (with
-    Multiplication Matrix(K*u) an m x 1 K), so the
+    Multiplication Matrix(K*u) an m x 1 K, recordings 2x1 and recordings), so the
     design needs this pass."""
     k_ = str(b.get("Gain", "1")).strip()
     rows_ = [r_ for r_ in k_.strip("[]").replace("\n", ";").split(";") if r_.strip()]
@@ -560,7 +570,7 @@ def _vec_gain(b):
 
 
 def _vec_shift(b):
-    """A BitShiftNumber with several values makes the
+    """recordings (and recordings): a BitShiftNumber with several values makes the
     output a vector of that width (a scalar input is expanded), so the design needs this pass."""
     t = str(b.get("BitShiftNumber", "0")).strip().rstrip(";").strip()
     if not (t.startswith("[") and t.endswith("]")):
@@ -601,7 +611,7 @@ def _delay_ic(n, b, w):
     if str(b.get("DelayLengthSource", "Dialog")).strip() == "Input port" and w == 1 and len(m) == 1 and \
             str(b.get("InitialConditionSource", "Dialog")).strip() != "Input port":
         # a row of initial values on a scalar signal with the length from a port runs in Simulink; it stays one
-        # Delay (the engine's gate admits the supported shape only)
+        # Delay (the engine's gate admits the recorded shape only)
         return [tuple(flat)]
     if str(b.get("DelayLengthSource", "Dialog")).strip() == "Input port":
         # with the length from a port the dialog DelayLength is not the delay -- [1 2 3 4] with upper
@@ -609,14 +619,14 @@ def _delay_ic(n, b, w):
         raise G.GraphError("UNSUPPORTED", "design.blocks.%s.InitialCondition" % n, "a non-scalar initial condition "
                            "with the delay length from a port is not supported here; give one scalar value")
     if w == 1 and (N == 1 or (len(m) == N and all(len(r) == 1 for r in m))):
-        # on a scalar signal Simulink accepts a Delay(1) with several initial values and a Delay(N)
-        # with a column [1;2;3]; what it does with them is not supported yet -- not answered, and not called a Simulink
-        # error (the supported refusals are on vector signals)
+        # recordings (c): on a scalar signal Simulink accepts a Delay(1) with several initial values and a Delay(N)
+        # with a column [1;2;3]; what it does with them is not recorded -- not answered, and not called a Simulink
+        # error as before (the recorded refusals are on vector signals)
         raise G.GraphError("UNSUPPORTED", "design.blocks.%s.InitialCondition" % n, "initial condition %r on a scalar "
-                           "signal with delay length %d: Simulink accepts this shape but its meaning is not supported yet; "
+                           "signal with delay length %d: Simulink accepts this shape but its meaning is not recorded; "
                            "write a scalar or a row of %d values" % (b.get("InitialCondition"), N, N))
-    # (Simulink runs a row of one value per element on a Delay of length 1; a
-    # case that looks like a refusal has DelayLength left out, i.e. the library's 2)
+    # (Simulink runs a row of one value per element on a Delay of length 1 -- 8 of 8 recorded; the
+    # recorded case that looked like a refusal had DelayLength left out, i.e. the library's 2)
     if N == 1:   # one value per element (a w x 1 column, or a matrix read column by column)
         # A one-step delay reads one initial value per signal element.
         # Matrix initial conditions are stored in column-major order.
@@ -632,7 +642,7 @@ def _delay_ic(n, b, w):
         if w > 1:
             # Simulink refuses a length-N vector on
             # a vector signal (SimulinkBlocks:Delay:InvalidICForSampleBasedNonScalarInput); the engine gave every
-            # element the same per-step values. Only the width x N matrix is supported
+            # element the same per-step values. Only the width x N matrix is recorded (slx_struct_vecparams)
             raise G.GraphError("BAD_PARAM", "design.blocks.%s.InitialCondition" % n, "a length-%d initial condition "
                                "vector on a signal of width %d: Simulink needs a scalar or a %d x %d matrix (one row "
                                "per element; SimulinkBlocks:Delay:InvalidICForSampleBasedNonScalarInput)"
@@ -652,8 +662,8 @@ def _delay_ic(n, b, w):
                        "(SimulinkBlocks:Delay:ICDimensionAndDelayLengthMismatch)" % N)
 
 
-# Selector library defaults (the library block selects [1 3] of a width-3 input,
-# not a scalar). Reported as assumed_defaults.
+# Selector library defaults (the library block selects [1 3] of a width-3 input; the
+# independent model gave y = [10 12] where the engine answered the scalar 10). Reported as assumed_defaults.
 SEL_DEFAULTS = {"NumberOfDimensions": "1", "IndexMode": "One-based", "IndexOptions": "Index vector (dialog)",
                 "Indices": "[1 3]", "OutputSizes": "1", "InputPortWidth": "3"}
 
@@ -701,7 +711,7 @@ def _demux_parts(n, b):
 
 
 def _sel_port(b):
-    """A one-dimensional Selector whose indices come from its second input port."""
+    """recordings: a one-dimensional Selector whose indices come from its second input port."""
     return str(b.get("IndexOptions", "")) == "Index vector (port)" and str(b.get("NumberOfDimensions", "1")) == "1"
 
 
@@ -710,16 +720,17 @@ def _sel_indices(n, b, in_width=None):
     'Starting index (dialog)' takes OutputSizes consecutive elements from the starting index. Parameters left out take
     the library values (SEL_DEFAULTS)."""
     if "IndexOptionArray" in b:
-        # the forms of IndexOptionArray are not supported yet: refused, without claiming which spellings Simulink takes
+        # IndexOptionArray was ignored ("{'Select all'}" and "{'bogus'}" answered from Indices);
+        # its forms are not recorded -- refused, without claiming which spellings Simulink takes
         raise G.GraphError("UNSUPPORTED", "design.blocks.%s.IndexOptionArray" % n, "Selector: IndexOptionArray is not "
-                           "read by this engine (which of its spellings Simulink accepts is not supported yet); give the "
+                           "read by this engine (which of its spellings Simulink accepts is not recorded); give the "
                            "option in IndexOptions and the indices in Indices")
     if "IndexParamArray" in b:
-        # Simulink rejects the string form "{'2'}"; Indices is the parameter
+        # the string form "{'2'}" was silently ignored (and Simulink rejects it); Indices is the parameter
         raise G.GraphError("BAD_PARAM", "design.blocks.%s.IndexParamArray" % n, "Selector: IndexParamArray is not "
                            "supported; give the indices in Indices (e.g. \"[2]\")")
     if "OutputSizeArray" in b:
-        # ('["1"]' is rejected at set_param, InvSelBlkMxArrayParam): the
+        # recordings (native: '["1"]' rejected at set_param, InvSelBlkMxArrayParam; the engine ignored it): the
         # array form of OutputSizes is not supported, and Simulink accepts only a cell array of character vectors
         txt = str(b["OutputSizeArray"]).strip()
         raise G.GraphError("UNSUPPORTED" if txt.startswith("{") else "BAD_PARAM",
@@ -736,15 +747,15 @@ def _sel_indices(n, b, in_width=None):
     # a zero-based index k is element k + 1
     base = 1 if mode == "Zero-based" else 0
     if "IndexParamArray" in b:
-        # the cell-array index form is not accepted (Simulink rejects
+        # recordings (helper recordings): the cell-array index form was ignored silently (Simulink rejects
         # its string form) -- write Indices
         raise G.GraphError("UNSUPPORTED", "design.blocks.%s.IndexParamArray" % n, "Selector IndexParamArray is not "
                            "read; write the indices as Indices")
     opt = str(b.get("IndexOptions", "Index vector (dialog)"))
     if opt == "Index vector (dialog)":
-        # a parameter a design leaves out is the library block's value --
-        # a library Selector placed new has Indices [1 3] (output [x1 x3]);
-        # A saved .slx without Indices means the built-in 1: the .slx reader writes that in
+        # recordings (silent wrong) / recordings: a parameter a design leaves out is the library block's value --
+        # a library Selector placed new has Indices [1 3] (output [x1 x3]; the model and recordings alike;
+        # main does the same). A saved .slx without Indices means the built-in 1: the .slx reader writes that in
         return [i + base for i in _ints(b.get("Indices", "[1 3]"), "design.blocks.%s.Indices" % n)]
     if opt == "Starting index (dialog)":
         if "Indices" not in given:   # (was tested after the defaults were merged in: never reached)
@@ -758,8 +769,10 @@ def _sel_indices(n, b, in_width=None):
         return [st[0] + base + j for j in range(size[0])]
     if opt == "Select all" and in_width is not None:
         return list(range(1, in_width + 1))   # every element, in order
-    raise G.GraphError("UNSUPPORTED", "design.blocks." + n, "Selector: here only 'Index vector (dialog)', 'Index "
-                       "vector (port)', 'Starting index (dialog)', or 'Select all' outside a feedback loop are supported")
+    raise G.GraphError("UNSUPPORTED", "design.blocks." + n, "Selector IndexOptions %r%s is not supported (supported: "
+                       "'Index vector (dialog)', 'Index vector (port)', 'Starting index (dialog)', and 'Select all' "
+                       "where the input width is known)" % (opt, " with an input of unknown width (inside a feedback "
+                                                             "loop)" if opt == "Select all" else ""))
 
 
 # blocks that keep their input's dimensions (element-wise, delays); any other block driven by a 2-D signal gives an
@@ -845,14 +858,64 @@ _DELAYS_IC = ("UnitDelay", "Memory", "UnitDelayEnabledSynchronous", "UnitDelayRe
               "UnitDelayEnabledResettableSynchronous")
 
 
+_ML_ROWS = {}   # MATLAB Function -> its sources of the shape row, matrix or unknown (_check_delay_ic_orientation)
+
+
+def _check_ml_vectors(blocks, srcs, width):
+    """A vector out of a MATLAB Function is n x 1 or 1 x n in Simulink, never 1-D. Which of the two it is,
+    is not followed, so every block that would tell them apart is refused."""
+    made = {(n, p) for (n, p), w in width.items() if w > 1 and (blocks.get(n) or {}).get("type") == "MATLABFunction"}
+    for n, at in sorted(srcs.items()):
+        if any(x[0] in _ML_ROWS.get(n, ()) and width.get((x[0], int(x[1])), 1) > 1 for x in at.values()):
+            # (CROSS_10_11 X3) its code sees every vector port as a column
+            raise G.GraphError("UNSUPPORTED", "design.blocks." + n, "a row or a matrix into a MATLAB Function: not supported -- give "
+                               "a 1-D vector (Reshape to a 1-D array first)")
+    if not made:
+        return
+    more = True
+    while more:
+        more = False
+        for n, at in srcs.items():
+            if (blocks.get(n) or {}).get("type") in ("Reshape", "MATLABFunction") or \
+                    not any((x[0], int(x[1])) in made for x in at.values()):
+                continue
+            new = {q for q, w in width.items() if q[0] == n and w > 1} - made
+            made |= new
+            more = more or bool(new)
+
+    def refuse(n, what):
+        raise G.GraphError("UNSUPPORTED", "design.blocks." + n, "%s behind a vector output of a MATLAB Function: Simulink makes that "
+                           "output a column or a row, which this engine does not follow; put a Reshape to a 1-D array behind the "
+                           "MATLAB Function" % what)
+    for n, at in sorted(srcs.items()):
+        b = blocks.get(n) or {}
+        t = b.get("type")
+        ins = [(x[0], int(x[1])) for x in at.values()]
+        if not any(x in made for x in ins) or t in (
+                "Outport", "Reshape", "Demux", "Mux", "Selector", "Terminator", "BusCreator", "BusSelector"):
+            continue
+        if t in ("MATLABFunction", "Concatenate"):
+            refuse(n, "a " + t)
+        if len([x for x in ins if width.get(x, 1) > 1]) > 1:
+            refuse(n, "a %s of two vectors" % t)
+        if str(b.get("Multiplication", "Element-wise")).startswith("Matrix"):
+            refuse(n, "a matrix product")
+        if str(b.get("CollapseMode", "All dimensions")).strip() == "Specified dimension":
+            refuse(n, "a %s over one dimension" % t)
+        for k in dict.fromkeys(_SHAPED_PARAMS.get(t, ()) + ("InitialCondition", "Bias", "const")):
+            s = _lit_shape(b.get(k)) if k in b else None
+            if s is not None and s[0] != "s":
+                refuse(n, "a %s with a vector %s" % (t, k))
+
+
 def _check_delay_ic_orientation(spec):
     """the 2-D shape of every signal (scalar, 1-D vector, row 1 x n, column n x 1, matrix r x c),
     from a Reshape, an Inport with dimensions [r c] or a Constant's literal (VectorParams1D on: rows and columns are
-    1-D, matrices stay), carried through blocks that keep their input's dimensions. Simulink refuses (PortDimsMismatch):
-    a matrix meeting a vector, a column meeting a row, a matrix parameter (gain, limits, mask,
+    1-D, matrices stay), carried through blocks that keep their input's dimensions. Simulink refuses (PortDimsMismatch;
+    recordings 22 fresh designs): a matrix meeting a vector, a column meeting a row, a matrix parameter (gain, limits, mask,
     shift, initial condition) on another shape, a row parameter on a column or matrix, a matrix into a reduction /
     Demux / Selector / Mux. Shapes the engine does not follow ("?") never receive a 2-D parameter. Only 1-D vectors,
-    rows, columns of one class and same-shaped matrices are answered."""
+    rows, columns of one class and same-shaped matrices are answered (recordings show)."""
     blocks = spec.get("blocks", {})
     shape = {}
     for n, b in blocks.items():
@@ -860,7 +923,7 @@ def _check_delay_ic_orientation(spec):
             continue
         t = b.get("type")
         if t == "Reshape":
-            od = str(b.get("OutputDimensionality", "")).strip()
+            od = str(b.get("OutputDimensionality", "1-D array")).strip()
             shape[n] = {"Column vector (2-D)": ("col", 0), "Row vector (2-D)": ("row", 0),
                         "1-D array": ("1d",)}.get(od) or (_dims_shape(b.get("OutputDimensions")) or ("?",)
                                                           if od == "Customize" else ("?",))
@@ -884,7 +947,7 @@ def _check_delay_ic_orientation(spec):
         if isinstance(b, dict) and b.get("type") == "Concatenate" and \
                 str(b.get("Mode", "Vector")).strip().startswith("Multidimensional"):
             # a multidimensional concatenation of 1-D vectors is 2-D in Simulink (a row IC after it
-            # is refused); its shape is not followed -- 2-D parameters after it are refused as not supported yet
+            # is refused); its shape is not followed -- 2-D parameters after it are refused as not recorded
             shape[n] = ("?",)
     mux1 = set()   # a one-input Mux keeps a row / column / matrix (Simulink then refuses a
     for n, b in blocks.items():   # mismatched IC or gain after it); it was taken as a 1-D vector
@@ -939,7 +1002,7 @@ def _check_delay_ic_orientation(spec):
             t = b.get("type")
             if t == "Product" and str(b.get("Multiplication", "Element-wise(.*)")).startswith("Matrix") and ins:
                 # a matrix product of 2-D signals is not refused by Simulink as mismatched
-                # dimensions; not supported yet here
+                # dimensions; not recorded here
                 raise G.GraphError("UNSUPPORTED", where_(n) + ".Multiplication", "Product Matrix(*) of 2-D signals: "
                                    "not supported")
             if n in seeded and not [x for p_, x in ins if p_ == 1]:
@@ -972,30 +1035,37 @@ def _check_delay_ic_orientation(spec):
                         shape[n] = o
                         changed = True
                     continue
-                raise G.GraphError("UNSUPPORTED", where_(n), "%s combines a 1-D vector with a 2-D %s: not supported yet "
+                raise G.GraphError("UNSUPPORTED", where_(n), "%s combines a 1-D vector with a 2-D %s: not recorded "
                                    "(give the inputs one shape)" % (t, "/".join(k[0] for k in ks if k[0] != "1d")))
+            if t == "Math" and str(b.get("Operator", "")).strip() in ("transpose", "hermitian"):
+                o = ("col", 0) if o[0] == "row" else ("row", 0) if o[0] == "col" else (
+                    ("mat", o[2], o[1]) if o[0] == "mat" and len(o) == 3 else o)
             if shape.get(n) != o:
                 shape[n] = o
                 changed = True
     for n, b in blocks.items():
-        # a row, column or matrix into a several-input Mux or a
+        # recordings (silent wrong) / recordings: a row, column or matrix into a several-input Mux or a
         # Concatenate -- Simulink keeps or refuses the 2-D shape (a1 b1 a2 b2 for two rows along dimension 1; a row
-        # with a column is refused); the engine flattened it. Not supported yet: refused
+        # with a column is refused); the engine flattened it. Not recorded: refused
         if isinstance(b, dict) and (b.get("type") == "Concatenate" or (b.get("type") == "Mux" and n not in mux1)):
             twod = sorted({shape[x][0] for _, x in srcs.get(n, []) if x in shape and shape[x][0] not in ("s", "1d")})
             multidim = str(b.get("Mode", "Vector")).strip().startswith("Multidimensional")
-            # a Mux of 2-D signals runs in Simulink but keeps a 2-D shape the
-            # engine does not follow: its output is '?' (2-D parameters after it are refused); a row
+            # a Mux of 2-D signals runs in Simulink (recordings) but keeps a 2-D shape the
+            # engine does not follow: its output is '?' (2-D parameters after it are refused, recordings); a row
             # with a column and a multidimensional concatenation of 2-D signals (a1 b1 a2 b2)
             # are refused
             # (a matrix into a vector Concatenate or a Mux is refused by Simulink; a row / column into
-            # a vector Concatenate is not supported yet -- only a row or column into a Mux is followed, as '?')
+            # a vector Concatenate is not recorded -- only a row or column into a Mux is followed, as '?')
             if twod and b.get("type") == "Mux" and not ({"row", "col"} <= set(twod)) and "mat" not in twod:
                 continue
             if twod:
                 raise G.GraphError("UNSUPPORTED", where_(n), "%s of 2-D signals (%s): not supported -- give 1-D "
                                    "vectors (Reshape to a 1-D array first)" % (b.get("type"), ", ".join(
                                        {"row": "row", "col": "column", "mat": "matrix", "?": "2-D"}[k] for k in twod)))
+    _ML_ROWS.clear()
+    for n, b in blocks.items():
+        if isinstance(b, dict) and b.get("type") == "MATLABFunction":
+            _ML_ROWS[n] = [x for _, x in srcs.get(n, []) if x in shape and shape[x][0] in ("row", "mat", "?")]
     for n, b in blocks.items():
         if not isinstance(b, dict):
             continue
@@ -1005,9 +1075,31 @@ def _check_delay_ic_orientation(spec):
             # a scalar input: a delay's vector IC makes the vector (handled by the vector pass); other parameters
             # keep their own rules
             continue
-        # a one-input Sum / MinMax / Bitwise reduction over a matrix runs in Simulink; it reduces over all
+        if t == "Sum" and x[0] in ("mat", "?") and len(srcs.get(n, [])) == 1 and \
+                str(b.get("Inputs", "+")).replace("|", "").strip() == "-":
+            raise G.GraphError("UNSUPPORTED", where_(n) + ".Inputs", "a one-input Sum '-' over a matrix: not recorded; use '+' and a "
+                               "Unary Minus behind it")
+        if t in ("Sum", "Product") and x[0] == "row" and len(srcs.get(n, [])) == 1 and \
+                str(b.get("CollapseMode", "All dimensions")).strip() == "Specified dimension" and \
+                str(b.get("CollapseDim", "1")).strip() == "1":
+            raise G.GraphError("UNSUPPORTED", where_(n) + ".CollapseDim", "a %s over dimension 1 of a row gives the elements "
+                               "themselves in Simulink, which this engine does not follow; use dimension 2 or 'All dimensions'" % t)
+        if x[0] == "mat" and t in ("Sum", "Product", "MinMax") and len(srcs.get(n, [])) == 1 and \
+                (blocks.get(data_in.get(n)) or {}).get("type") != "Inport" and \
+                str(b.get("CollapseMode", "All dimensions")).strip() == "Specified dimension":
+            raise G.GraphError("UNSUPPORTED", where_(n) + ".CollapseMode", "a %s over one dimension of a %s matrix that comes through "
+                               "other blocks gives one value per column or row, which this engine does not follow; use 'All "
+                               "dimensions'" % (t, _shape_text(x)))
+        if x[0] in ("row", "?") and (blocks.get(data_in.get(n)) or {}).get("type") != "Inport":   # (a column is right; an Inport's own rows: older checks)
+            what = "a %s over one dimension" % t if t in ("Sum", "Product", "MinMax") and len(srcs.get(n, [])) == 1 and \
+                str(b.get("CollapseMode", "All dimensions")).strip() == "Specified dimension" else \
+                "a matrix gain" if t == "Gain" and str(b.get("Multiplication", "")).startswith("Matrix") else None
+            if what:
+                raise G.GraphError("UNSUPPORTED", where_(n), "%s of a %s signal that comes through other blocks: not supported; give "
+                                   "it a 1-D vector (Reshape to a 1-D array first)" % (what, _shape_text(x) if x[0] != "?" else "2-D"))
+        # a one-input Sum / MinMax / Bitwise reduction over a matrix runs in Simulink (D4a-g); it reduces over all
         # elements like a vector
-        # (a one-input Logical Operator over a matrix stays refused: Simulink refuses it)
+        # (a one-input Logical Operator over a matrix stays refused: Simulink refuses it, recordings -- true per recordings)
         if x[0] == "mat" and (t in ("Demux", "Selector") or (t == "Mux" and n not in mux1) or
                               (t == "LogicalOperator" and len(srcs.get(n, [])) == 1 and _one_input(b, t))):
             raise G.GraphError("TYPE_MISMATCH", where_(n), '%s of a %s matrix: Simulink refuses it (%s'
@@ -1016,10 +1108,11 @@ def _check_delay_ic_orientation(spec):
         if t == "Delay" and x[0] in ("row", "col", "mat") and "InitialCondition" in b:
             ps_ = _lit_shape(b.get("InitialCondition"))
             if ps_ is not None and ps_[0] != "s" and str(b.get("DelayLength", _DL_LIB)).strip() != "1":
-                # a non-scalar IC of a Delay(N > 1) on a 2-D signal: its layout is not supported yet
+                # a non-scalar IC of a Delay(N > 1) on a 2-D signal (Simulink refused the
+                # recorded ones: InvalidICFor...); its layout for 2-D signals is not recorded
                 raise G.GraphError("UNSUPPORTED", where_(n) + ".InitialCondition", "a non-scalar initial condition "
-                                   "of a Delay of length %s on a %s signal: not supported yet; use a scalar "
-                                   "initial condition or a 1-D signal"
+                                   "of a Delay of length %s on a %s signal: not recorded (Simulink refused the "
+                                   "probed shapes); use a scalar initial condition or a 1-D signal"
                                    % (str(b.get("DelayLength")).strip(), _shape_text(x)))
         delay1 = t == "Delay" and str(b.get("DelayLength", _DL_LIB)).strip() == "1"
         for k in _SHAPED_PARAMS.get(t, ()) + (("InitialCondition",) if (t in _DELAYS_IC or delay1) and
@@ -1029,7 +1122,7 @@ def _check_delay_ic_orientation(spec):
             if t == "BitwiseOperator" and str(b.get("UseBitMask", "on")).strip() != "on":
                 continue
             if t == "Gain" and not str(b.get("Multiplication", "Element-wise(K.*u)")).startswith("Element-wise"):
-                continue   # a matrix product (K*u, u*K): its own rules (refused as not supported yet), not element shapes
+                continue   # a matrix product (K*u, u*K): its own rules (refused as not recorded), not element shapes
             ps = _lit_shape(b.get(k))
             if ps is None or ps[0] == "s":
                 continue
@@ -1041,7 +1134,8 @@ def _check_delay_ic_orientation(spec):
                 if x[0] in ("col", "mat"):
                     ok = False
             elif ps[0] == "col":
-                # 1-D + column: supported for a delay IC and an element-wise Gain
+                # 1-D + column: recorded for a delay IC and an element-wise Gain (recordings
+                # recordings*_Kcol_elementwiseku, equal)
                 col_1d = _DELAYS_IC + ("Gain",)
                 ok = x[0] == "col" or (x[0] == "1d" and t in col_1d)
                 if x[0] in ("row", "mat"):
@@ -1059,7 +1153,7 @@ def _check_delay_ic_orientation(spec):
                                                               "matrix of the signal's size") if x[0] != "?" else ""))
             if ok is None:
                 raise G.GraphError("UNSUPPORTED", where_(n) + "." + k, "%s %s of the shape %s on a %s input: not "
-                                   "supported -- not computed" % (t, k, _shape_text(ps), _shape_text(x)))
+                                   "recorded -- not computed" % (t, k, _shape_text(ps), _shape_text(x)))
 
 
 def _shape_text(x):
@@ -1068,8 +1162,8 @@ def _shape_text(x):
 
 
 def named_port_check(spec):
-    """A line on a named port (the integrator's sport 'state') reached the later passes, which take ports as
-    numbers (INTERNAL ValueError); the state port is refused -- said here first."""
+    """recordings: a line on a named port (the integrator's sport 'state') reached the recorded passes, which take ports as
+    numbers (INTERNAL ValueError); the state port is refused (main, recordings) -- said here first."""
     for ln in (spec.get("lines") or []) if isinstance(spec, dict) else []:
         if not isinstance(ln, dict):
             continue
@@ -1092,7 +1186,7 @@ def scalarise(spec):
     """Returns (scalar spec, info{"width", "element", "ties", "outports"})."""
     named_port_check(spec)
     import parameter_bounds
-    parameter_bounds.check(spec)   # supported ranges first
+    parameter_bounds.check(spec)   # recorded ranges first
     spec = {k: v for k, v in spec.items() if k != parameter_bounds.VEC_KEY}   # only this pass writes it
     # the user blocks this pass replaces (their compiled widths are checked on their elements)
     # a 2-D column / row vector reaching a delay
@@ -1102,7 +1196,7 @@ def scalarise(spec):
     vec_user = {n: b.get("type") for n, b in spec["blocks"].items() if isinstance(b, dict) and INTERNAL not in n
                 and b.get("type") in VEC_WIDTH_TYPES}
     vec_params = {n: {k: str(v) for k, v in spec["blocks"][n].items() if k != "type"} for n in vec_user}
-    # the rows supported with a scalar boolean only (parameter_bounds.BOOL_SHAPES)
+    # the rows recorded with a scalar boolean only (parameter_bounds.BOOL_SHAPES)
     bool_rows = [n for n, b in spec["blocks"].items() if isinstance(b, dict) and INTERNAL not in n
                  and b.get("type") in parameter_bounds.BOOL_SHAPES]
     # For Each subsystems: inside a partition every signal is one element, so a block there acts on
@@ -1116,17 +1210,28 @@ def scalarise(spec):
             raise G.GraphError("UNSUPPORTED", "design.blocks." + n_, "%s inside a For Each subsystem: only "
                                "element-wise blocks are supported there (each partition is one element)"
                                % b_.get("type"))
-        # For Each is supported with these blocks inside only
-        # (Gain, Sum '++', Unit Delay; also Saturation, Constant)
+        # For Each was recorded with these blocks inside only
+        # (Gain, Sum '++', Unit Delay; recordings: Saturation, Constant)
         if fe_pre and n_.startswith(fe_pre) and isinstance(b_, dict):
             t_ = b_.get("type")
             if t_ not in FOREACH_RECORDED:
                 raise G.GraphError("UNSUPPORTED", "design.blocks." + n_, "%s inside a For Each subsystem is not "
-                                   "supported (supported: %s)"
+                                   "recorded (recorded: %s)"
                                    % (t_, ", ".join(FOREACH_RECORDED)))
+            # a vector (partitioned) parameter whose type is inherited from its value: Simulink types the whole
+            # mask parameter from one value, not per element (native grid: other elements quantised, parameter
+            # overflow errors); recorded with an explicit parameter / output type only
+            if t_ in ("Gain", "Constant"):
+                k_, tk_ = ("Gain", "ParamDataTypeStr") if t_ == "Gain" else ("Value", "OutDataTypeStr")
+                if _is_vector_text(b_.get(k_, "")) and \
+                        not str(b_.get(tk_, "")).strip().startswith("fixdt("):
+                    raise G.GraphError("UNSUPPORTED", "design.blocks.%s.%s" % (n_, tk_), "a vector %s.%s inside a "
+                                       "For Each subsystem (partitioned per element) with %s %r: Simulink types the "
+                                       "whole parameter from its values, not per element; give an explicit fixdt %s"
+                                       % (t_, k_, tk_, b_.get(tk_, "inherited"), tk_))
             if t_ == "Sum" and str(b_.get("Inputs", "++")).strip() not in ("++", "2"):
                 raise G.GraphError("UNSUPPORTED", "design.blocks.%s.Inputs" % n_, "a Sum %s inside a For Each "
-                                   "subsystem is not supported yet (only '++')" % b_.get("Inputs"))
+                                   "subsystem is not recorded (only '++')" % b_.get("Inputs"))
     spec = _concat_to_mux(_drop_foreach(spec))
     blocks = spec["blocks"]
     # declared port types: only those sitting on an Inport are carried over (onto each of its elements)
@@ -1146,11 +1251,11 @@ def scalarise(spec):
         try:
             sp_, dp_ = int(str(ln.get("sport", 1)).strip()), int(str(ln.get("dport", 1)).strip())
         except ValueError:
-            # a text port in a vector design is refused as a bad connection
+            # a previous version: a text port in a vector design gave INTERNAL
             raise G.GraphError("BAD_CONNECTION", "design.lines", "line %s -> %s: sport / dport must be integers"
                                % (ln.get("src"), ln.get("dst")))
         if sp_ != 1 and (blocks.get(ln["src"]) or {}).get("type") in _ONE_OUTPUT:
-            # a line from port 2 of a single-output block in a vector design is refused (supported: only
+            # a previous version: a line from port 2 of a single-output block in a vector design was answered (recorded: only
             # for the basic one-output blocks -- the vector pass has multi-output the extended blocks besides the Demux)
             raise G.GraphError("BAD_CONNECTION", "design.blocks." + str(ln["src"]), "%s has no output port %d"
                                % (ln["src"], sp_))
@@ -1166,7 +1271,7 @@ def scalarise(spec):
             nin[n] = _mux_inputs(b, n)
             hi = max(srcs.get(n, {}).keys(), default=0)
             if hi > nin[n]:
-                # a line into port 3 of a Mux whose Inputs is 2 (the library's value
+                # recordings (sim/b05): a line into port 3 of a Mux whose Inputs is 2 (the library's value
                 # when left out) -- Simulink has no such port (InvSimulinkObjectName); the engine sized the Mux from
                 # its lines
                 raise G.GraphError("BAD_CONNECTION", "design.blocks.%s.Inputs" % n, "a line enters input %d of a Mux "
@@ -1183,8 +1288,8 @@ def scalarise(spec):
     width = {}   # (block, out port) -> width
     layouts = {}
     shape = {}   # (block, out port) -> (m, n): a matrix signal, elements column-major:
-    # only a matrix Inport (PortDimensions [m n]) and what the engine's matrix path builds from it -- own
-    # matrices (Constants, Reshape) keep their own rules
+    # only a matrix Inport (PortDimensions [m n]) and what the engine's matrix path builds from it -- recorded own
+    # matrices (Constants, Reshape) keep recorded rules
     lut_tshape = {}   # a 2-D Lookup Table's table port shape, from the width pass for the lowering
     col_gain = set()   # Gain Matrix(K*u) with an m x 1 K on a scalar input: lowered element-wise
     fir_col = {}   # Discrete FIR Filter with a column of coefficients -> its rows (one 1-tap filter per row)
@@ -1211,9 +1316,9 @@ def scalarise(spec):
         return sel
 
     def check_creator_names(n):
-        """A Bus Selector output keeps the selected element's name; a Bus Creator cannot
+        """recordings: a Bus Selector output keeps the selected element's name; a Bus Creator cannot
         give it another (Simulink: SigHierPropBusSelOutputDoesNotMatchInput, or BusSelectorCantChangeSignalLabel when no
-        Bus Selector reads the bus). Checked for every Bus Creator, read or not."""
+        Bus Selector reads the bus). Checked for every Bus Creator, read or not (D2: only a read bus was checked)."""
         ins = [srcs[n][k] for k in sorted(srcs.get(n, {}))]
         nms_ = bus_names(n)
         for k_, (s_, sp_) in enumerate(ins):
@@ -1330,7 +1435,7 @@ def scalarise(spec):
     def tapped(n):
         """The elements of a Tapped Delay's output, oldest first (DelayOrder Oldest) or newest first: ('d', k) the
         input delayed k steps (k = 1 .. NumDelays), ('x', 0) the current input (includeCurrent on, at the newest
-        end)."""
+        end) -- recordings."""
         b = blocks[n]
         try:
             nd = _int1(b.get("NumDelays", "4"), "design.blocks.%s.NumDelays" % n)
@@ -1346,7 +1451,7 @@ def scalarise(spec):
         if not 1 <= nd <= 1024:
             raise G.GraphError("UNSUPPORTED", "design.blocks.%s.NumDelays" % n, "1 .. 1024 delays")
         if nd not in TAPPED_COUNTS:
-            raise G.GraphError("UNSUPPORTED", "design.blocks.%s.NumDelays" % n, 'NumDelays %d: supported %s'
+            raise G.GraphError("UNSUPPORTED", "design.blocks.%s.NumDelays" % n, 'NumDelays %d: recorded %s'
                                "" % (nd, ", ".join(map(str, sorted(TAPPED_COUNTS)))))
         inc = str(b.get("includeCurrent", "off")).strip()
         order = str(b.get("DelayOrder", "Oldest")).strip()
@@ -1423,8 +1528,8 @@ def scalarise(spec):
             raise G.GraphError("UNSUPPORTED", "design.blocks." + n, "signal width undetermined (a loop with no input "
                                "of known width)")
         if key in back_edges and w != 1 and not (fe_pre and n.startswith(fe_pre)):
-            # a feedback loop that carries a vector is not supported yet; the only supported
-            # vector loop is the accumulator inside a For Each, which stays accepted
+            # recordings (main): a feedback loop that carries a vector was not recorded; recorded
+            # recorded vector loop is the accumulator inside a For Each, which stays accepted
             raise G.GraphError("UNSUPPORTED", "design.blocks." + n, "feedback loop through a vector signal (width %d) "
                                "is not supported outside a For Each subsystem: write the loop per element" % w)
         if unresolved[0] == before or not busy:
@@ -1437,7 +1542,7 @@ def scalarise(spec):
         t = b["type"]
         ins = [srcs[n][k] for k in sorted(srcs.get(n, {}))]
         need = nin.get(n) if t == "Mux" else (1 if t == "Demux" else (2 if _sel_port(b) else 1) if t == "Selector"
-                                              else None)   # (a Selector with an index port has two inputs)
+                                              else None)   # (recorded: a Selector with an index port has two inputs)
         if t == "Selector" and _sel_port(b) and 2 not in srcs.get(n, {}) and 1 in srcs.get(n, {}) and \
                 str(b.get("IndexMode", "One-based")).strip() == "One-based":
             # the grounded index port reads 0, outside the one-based indices -- Simulink stops the
@@ -1450,13 +1555,13 @@ def scalarise(spec):
             raise G.GraphError("BAD_CONNECTION", "design.blocks." + n, "%s %s has %d input port(s) but a line goes into "
                                "port %d; Simulink cannot connect it" % (t, n, need, extra_[0]))
         if need is not None and sorted(srcs.get(n, {})) != list(range(1, need + 1)):
-            # a Mux of Inputs 3 with port 3 unwired is not answered 2 wide (Simulink
-            # grounds the port and outputs 3 elements); a Demux / Selector without its input is refused
+            # recordings (silently wrong: a Mux of Inputs 3 with port 3 unwired was answered 2 wide; Simulink
+            # grounds the port and outputs 3 elements) and F8 (a Demux / Selector without its input gave INTERNAL)
             raise G.GraphError("UNSUPPORTED", "design.blocks." + n, "%s %s: input port(s) %s not connected; Simulink "
                                "grounds an unconnected input (0), which is not supported here -- connect "
                                "every input (a Constant 0 of the right type where a zero is meant)"
                                % (t, n, ", ".join(str(k) for k in range(1, need + 1) if k not in srcs.get(n, {}))))
-            # (Simulink then runs the model, or stops on another check -- MuxInValidPortWidths -- either way
+            # (Simulink then runs the model, or stops on another check -- recordings MuxInValidPortWidths -- either way
             # the engine does not take it)
         if t == "Inport":
             w, sh_ = _dims2(b, n)
@@ -1467,7 +1572,7 @@ def scalarise(spec):
             w = len(_ints_or_vals(b.get("Value", "0"), "design.blocks.%s.Value" % n, _CONST_KIND))
             sh_ = _pmat(b.get("Value", "0"))
             if sh_:
-                cshape[key] = sh_   # an operand shape for the engine's matrix path (no _MatKey: the Constant is answered as it is)
+                cshape[key] = sh_   # an operand shape for the engine's matrix path (no _MatKey: recorded answers the Constant)
         elif t in ("Mux", "BusCreator"):
             dw = _mux_widths(b, n) if t == "Mux" else None
             if dw is not None:
@@ -1502,15 +1607,15 @@ def scalarise(spec):
                                    "not supported" % b.get("BusSelectionMode"))
             parts = _ints(outs, "design.blocks.%s.Outputs" % n)
             if str(outs).strip().startswith("[") and len(parts) == 1:
-                # [4] is ONE output of width 4 (a width list), not four outputs
+                # recordings (silent wrong): [4] is ONE output of width 4 (a width list), not four outputs
                 raise G.GraphError("UNSUPPORTED", "design.blocks.%s.Outputs" % n, "Demux Outputs %s: a one-element "
                                    "width list (one output of that width) is not supported; write the number of "
                                    "outputs without brackets" % str(outs).strip())
             if len(parts) > 1 and (0 in parts or parts.count(-1) > 1 or any(x < -1 for x in parts)):
                 # a zero width (Simulink refuses), several -1 (Simulink runs them) -- not
-                # supported either way, so not a request error
+                # recorded either way, so not a request error
                 raise G.GraphError("UNSUPPORTED", "design.blocks.%s.Outputs" % n, "Demux width list %s: only positive "
-                                   "widths with at most one -1 are supported" % parts)
+                                   "widths with at most one -1 were recorded" % parts)
             if len(parts) == 1:
                 k = parts[0]
                 if k < 1 or k > total:
@@ -1521,7 +1626,7 @@ def scalarise(spec):
                 q, r_ = divmod(total, k)
                 if r_ and (total, k) not in DEMUX_UNEVEN:
                     raise G.GraphError("UNSUPPORTED", "design.blocks." + n, "Demux: width %d not divisible by %d (only "
-                                       "%s supported)" % (total, k, ", ".join("%d into %d" % x for x in DEMUX_UNEVEN)))
+                                       "%s recorded)" % (total, k, ", ".join("%d into %d" % x for x in DEMUX_UNEVEN)))
                 parts = [q + 1] * r_ + [q] * (k - r_)
             elif parts.count(-1) == 1 and all(x > 0 for x in parts if x != -1):
                 # one -1 takes the rest of the width
@@ -1533,8 +1638,8 @@ def scalarise(spec):
             if sum(parts) != total:
                 raise G.GraphError("BAD_PARAM", "design.blocks." + n + ".Outputs", "widths %s do not sum to %d" % (parts, total))
             if not 1 <= sp <= len(parts):
-                # a line from a port the Demux does not have
-                # is refused; Simulink cannot build the model either
+                # a previous version: a line from a port the Demux does not have
+                # crashed (INTERNAL); Simulink cannot build the model either
                 raise G.GraphError("BAD_CONNECTION", "design.blocks." + n, "Demux %s has %d output port(s) (Outputs "
                                    "%s); a line leaves its port %d" % (n, len(parts), b.get("Outputs", "2"), sp))
             w = parts[sp - 1]
@@ -1558,18 +1663,18 @@ def scalarise(spec):
             win_ = wof(*ins[0])
             in_loop_ = unresolved[0] > u0_ or tuple(ins[0]) in back_edges
             if win_ is None:
-                # inside a feedback loop the input width is not known yet; the output
+                # recordings (was INTERNAL): inside a feedback loop the input width is not known yet; the output
                 # width is the number of indices -- the checks run again once the loop is resolved (not cached)
                 return len(_sel_indices(n, b, None))
             idx = _sel_indices(n, b, win_)
-            ipw = _ipw_text(n, b)   # '3.0' is 3
+            ipw = _ipw_text(n, b)   # recordings (main): '3.0' is 3
             if in_loop_ and ((ipw not in ("-1", "") and ipw != str(win_)) or any(i > win_ for i in idx)):
-                # the input is a loop's back edge whose width is taken as a scalar
+                # a previous version: the input is a loop's back edge whose width was taken as a scalar
                 # -- a loop through a vector Selector, not a dimension mismatch Simulink reports
                 raise G.GraphError("UNSUPPORTED", "design.blocks." + n, "a feedback loop through Selector %s (a vector "
                                    "signal) is not supported: write the loop per element" % n)
             if ipw not in ("-1", "") and ipw != str(wof(*ins[0])):
-                # InputPortWidth 4 on a width-3 signal -- Simulink rejects the model
+                # recordings (F7): InputPortWidth 4 on a width-3 signal -- Simulink rejects the model
                 # (PortDimsMismatch); the engine ignored the parameter
                 raise G.GraphError("TYPE_MISMATCH", "design.blocks." + n + ".InputPortWidth",
                                    "Selector %s: InputPortWidth %s but the input signal has width %d (Simulink reports "
@@ -1589,7 +1694,7 @@ def scalarise(spec):
                                        "(StateEnableSignalMustBeScalar)" % (n, wof(*ins[1])))
                 # an enable computed from the block's own output with no delay on the way is an
                 # algebraic loop for Simulink (UnableToSolveAlgLoop through its enabled subsystem); the same loop with
-                # a Unit Delay runs (and on a Unit Delay Enabled Synchronous it runs)
+                # a Unit Delay runs (and on a Unit Delay Enabled Synchronous it runs: recorded M2b / M2c)
                 nofb_ = ("UnitDelay", "Delay", "Memory", "DiscreteIntegrator", "TappedDelay")
                 seen_, stack_ = set(), [ins[1][0]]
                 while stack_:
@@ -1606,7 +1711,7 @@ def scalarise(spec):
             # taken as a scalar here and checked when known (it was refused as "a vector input")
             if (wof(*ins[0]) or 1) != 1:
                 raise G.GraphError("UNSUPPORTED", "design.blocks." + n, "Tapped Delay of a vector input (scalar inputs "
-                                   "supported)")
+                                   "recorded)")
             w = len(tapped(n))
         elif t == "BusAssignment":
             w = wof(*ins[0])
@@ -1615,14 +1720,14 @@ def scalarise(spec):
             w = wof(*ins[0]) if ins else 1
             import block_lowering
             dims = block_lowering.dims_of(b.get("Dimensions", "-1"), "design.blocks." + n + ".Dimensions")
-            # a row or higher-dimension shape with one non-1 dimension equal to
+            # recordings (sim/b01 A5_06 / 12 / 14): a row or higher-dimension shape with one non-1 dimension equal to
             # the width ([1 2], [1 3], [2 1 1]) is accepted by Simulink on a 1-D signal of that width
             big = [x for x in (dims or []) if x != 1]
             want = None if dims is None else (dims[0] if len(dims) == 1 else
                                               ((big[0] if big else 1) if len(big) <= 1 else -2))
             if want == -2 or (want is not None and want != w):
                 raise G.GraphError("TYPE_MISMATCH", "design.blocks." + n + ".Dimensions", "Signal Specification "
-                                   "Dimensions %s, the input has width %d (Simulink stops on this mismatch)"
+                                   "Dimensions %s, the input has width %d (Simulink: PortDimsMismatch42)"
                                    % (b.get("Dimensions"), w))
         elif t == "MATLABFunction":
             # the function sees its vector arguments whole; output widths from the script
@@ -1636,12 +1741,12 @@ def scalarise(spec):
                                    "element-wise blocks are supported there (each partition is one element)" % t)
             if t == "MultiportSwitch" and ins and (wof(*ins[0]) or 1) > 1:
                 raise G.GraphError("UNSUPPORTED", "design.blocks." + n, "Multiport Switch with a vector control (a "
-                                   "scalar control over vector data is supported)")
+                                   "scalar control over vector data is recorded)")
             if t == "MultiportSwitch" and len(ins) == 2 and (wof(*ins[1]) or 1) > 1 and \
                     str(b.get("DataPortOrder", "One-based contiguous")).strip() not in (
                         "One-based contiguous", "Zero-based contiguous"):
                 raise G.GraphError("UNSUPPORTED", "design.blocks.%s.DataPortOrder" % n, "Multiport Switch with one "
-                                   "data port on a vector and DataPortOrder %r: supported with One-based / Zero-based "
+                                   "data port on a vector and DataPortOrder %r: recorded with One-based / Zero-based "
                                    "contiguous only" % b.get("DataPortOrder"))
             if t == "Repeat" and (wof(*ins[0]) or 1) > 1 and \
                     str(b.get("InputProcessing", "Columns as channels (frame based)")).strip() != \
@@ -1651,11 +1756,19 @@ def scalarise(spec):
                 raise G.GraphError("UNSUPPORTED", "design.blocks." + n + ".InputProcessing", "Repeat frame based on a "
                                    "vector (width %d): a frame, not separate elements -- not supported; use sample "
                                    "based (Elements as channels)" % wof(*ins[0]))
+            if t in ("Downsample", "Upsample") and (wof(*ins[0]) or 1) > 1 and \
+                    str(b.get("InputProcessing", "Columns as channels (frame based)")).strip() != \
+                    "Elements as channels (sample based)":
+                # frame based, a vector is one frame of several samples (the scalar case is recorded equal to sample
+                # based, a recording ds_frame); not recorded on vectors
+                raise G.GraphError("UNSUPPORTED", "design.blocks." + n + ".InputProcessing", t + " frame based "
+                                   "on a vector (width %d): a frame, not separate elements -- not supported; use "
+                                   "sample based (Elements as channels)" % wof(*ins[0]))
             if t == "Reshape" and str(b.get("OutputDimensionality", "")).strip() == "Customize":
-                # [4 1], [1 4], [2 2] of a width-4 signal -- the elements in MATLAB's
+                # recordings: [4 1], [1 4], [2 2] of a width-4 signal -- the elements in MATLAB's
                 # column-major order, which is the engine's element order; the dimensions must hold the width
                 dims_ = _ints(str(b.get("OutputDimensions", "[1,1]")), "design.blocks.%s.OutputDimensions" % n)
-                if not dims_ or any(d_ <= 0 for d_ in dims_):   # (as block_lowering.params)
+                if not dims_ or any(d_ <= 0 for d_ in dims_):   # recordings (as block_lowering.params)
                     raise G.GraphError("BAD_PARAM", "design.blocks.%s.OutputDimensions" % n, "Reshape OutputDimensions "
                                        "%s: Simulink rejects dimensions that are not positive integers "
                                        "(Simulink:Engine:InvSignalDims)" % b.get("OutputDimensions"))
@@ -1663,9 +1776,9 @@ def scalarise(spec):
                 for d_ in dims_:
                     pr_ *= d_
                 if pr_ == (wof(*ins[0]) or 1) and len(dims_) != 2:
-                    # Customize [4] of a width-4 signal runs in Simulink -- not supported yet here
+                    # Customize [4] of a width-4 signal runs in Simulink -- not recorded here
                     raise G.GraphError("UNSUPPORTED", "design.blocks.%s.OutputDimensions" % n, "Reshape Customize "
-                                       "with %d dimension(s) %s: only two dimensions are supported" % (len(dims_), dims_))
+                                       "with %d dimension(s) %s: only two dimensions were recorded" % (len(dims_), dims_))
                 if len(dims_) != 2 or pr_ != (wof(*ins[0]) or 1):
                     raise G.GraphError("TYPE_MISMATCH", "design.blocks.%s.OutputDimensions" % n, "Reshape to %s of a "
                                        "width-%d signal (Simulink: the element counts must agree)" % (dims_, wof(*ins[0]) or 1))
@@ -1677,7 +1790,7 @@ def scalarise(spec):
                 ws = [wof(*s) for s in ins]
                 if unresolved[0] > u0_ or key in back_edges or any(x is None for x in ws) or \
                         any(tuple(x) in back_edges for x in ins):
-                    # (the engine's 'assumed' check; the full check tracks loops with unresolved / back_edges)
+                    # (the engine's 'assumed' check; recorded tracks loops with unresolved / back_edges)
                     raise G.GraphError("UNSUPPORTED", "design.blocks." + n, "a feedback loop through a 1-D Lookup "
                                        "Table with its table / breakpoints from ports is not supported")
                 tsh_ = shape.get(tuple(ins[len(ins) - len(_lut_port_srcs(b, t))])) if "T" in _lut_port_srcs(b, t) \
@@ -1698,10 +1811,10 @@ def scalarise(spec):
                 ws_raw_ = [wof(*s) for s in ins]
                 in_loop0_ = unresolved[0] > u0_ or any(tuple(x) in back_edges for x in ins)
                 ws = [x for x in ws_raw_ if x is not None] or [1]
-                # (the engine's two Multiport Switch refusals are not taken: one vector data port is answered as such,
-                # and a vector control is refused above)
+                # (the engine's two Multiport Switch refusals are not taken: recorded answers one vector data port as recorded,
+                # recordings, and refuses a vector control above)
                 if any(shape.get(tuple(s)) for s in ins):
-                    # a signal from a matrix Inport -- the engine's matrix rules
+                    # main recordings: a signal from a matrix Inport -- the engine's matrix rules
                     # and support domain (engine/matrix_domain.json, checked after typing on _MatKey)
                     if in_loop0_ or any(x is None for x in ws_raw_):
                         raise G.GraphError("UNSUPPORTED", "design.blocks." + n, "a feedback loop through %s %s (a "
@@ -1713,10 +1826,10 @@ def scalarise(spec):
                     return _matrix_w(n, b, t, ins, ws_raw_, ish, psh, shape, key, mkey, mcollapse)
                 if len(ins) == 1 and ws[0] > 1 and t in ("Sum", "Product") and _collapse_form(b, t) and \
                         str(b.get("CollapseMode", "All dimensions")).strip() == "Specified dimension":
-                    # 'Specified
+                    # main recordings (recordings SumCollapse / ProdCollapse on a 1-D vector): 'Specified
                     # dimension' 1 reduces every element; dimension 2 Simulink rejects (InvalidOperationDimExceedsBound).
-                    # Checked against the supported tuples after typing (_MatKey). (The scalar path keeps its own 'All
-                    # dimensions' reductions.)
+                    # Checked against the recorded tuples after typing (_MatKey). (recorded keeps its own 'All
+                    # dimensions' reductions, recordings.)
                     if in_loop0_:
                         raise G.GraphError("UNSUPPORTED", "design.blocks." + n, "a feedback loop through %s %s (a "
                                            "vector collapse) is not supported" % (t, n))
@@ -1739,9 +1852,10 @@ def scalarise(spec):
                                            "initial condition from port 2: Simulink rejects a %d-wide signal there "
                                            "(the length port is scalar; a vector initial condition is not accepted "
                                            "for sample-based input)" % (n, ws[1]))
-                    # port-sourced parameters are supported on scalar signals only
+                    # port-sourced parameters are recorded on scalar signals only
                     raise G.GraphError("UNSUPPORTED", "design.blocks." + n, "%s with a parameter from an input port on "
-                                       "a vector signal is not supported yet; use scalar signals" % t)
+                                       "a vector signal is not recorded; use scalar signals, or record this shape to "
+                                       "open it" % t)
                 if t == "DiscreteFir" and _fir_col(b):
                     cons_ = sorted({d_ for d_, m_ in srcs.items() if any(s_ == n for s_, _ in m_.values())})
                     fir_col[n] = _fir_col_gate(n, b, ws, ins, cons_, blocks,
@@ -1756,9 +1870,9 @@ def scalarise(spec):
                 if t == "MultiportSwitch" and len(ins) == 2 and (wof(*ins[1]) or 1) > 1:
                     w = 1   # one data port on a vector -- the control picks one element
                 if t == "Gain" and str(b.get("Multiplication", "")).strip() == "Matrix(K*u)":
-                    # K an m x n
+                    # recordings (18 models, 45,056 element-steps equal): K an m x n
                     # matrix, u a vector of n -> a vector of m; lowered to n element Gains (the whole matrix's best
-                    # precision) and a Sum per row (_matgain_lower); supported shapes only (MATGAIN_SHAPES)
+                    # precision) and a Sum per row (_matgain_lower); recorded shapes only (MATGAIN_SHAPES)
                     K = _matrix(b.get("Gain", "1"), "design.blocks.%s.Gain" % n)
                     if any(str(v).strip().lstrip("+-").lower() in ("inf", "nan") for r in K for v in r):
                         # inf in the matrix gave INTERNAL; Simulink rejects it (InvParamSetting)
@@ -1778,18 +1892,18 @@ def scalarise(spec):
                                                "a column) -- Simulink stops (MatGainInvInDimsKu)"
                                                % (mm, nn, src0_, str(sb_.get("PortDimensions")).strip(), nn, nn))
                     if nn == 1 and mm > 1 and ws == [1]:
-                        # an m x 1 K on a scalar input: K*u is the element-wise product
-                        # ), lowered as element Gains
+                        # an m x 1 K on a scalar input: K*u is the element-wise product (recordings
+                        # 2x1, recordings -- every such design equal), lowered as element Gains
                         col_gain.add(n)
                         width[key] = mm
                         return mm
                     if (mm, nn) not in MATGAIN_SHAPES and (mm, nn) not in _matgain_tuple_shapes():
                         raise G.GraphError("UNSUPPORTED", "design.blocks.%s.Gain" % n, "Gain Matrix(K*u) with a %d x %d "
-                                           "matrix is not supported yet (supported: %s)"
+                                           "matrix is not recorded (recorded: %s); record this shape to open it"
                                            % (mm, nn, ", ".join("%dx%d" % x for x in sorted(MATGAIN_SHAPES))))
                     if (len(ws) != 1 or ws[0] != nn) and \
                             in_loop0_:
-                        # the width met a loop's back edge (assumed 1)
+                        # recordings: the width met a loop's back edge (assumed 1)
                         raise G.GraphError("UNSUPPORTED", "design.blocks." + n, "a feedback loop through Gain "
                                            "Matrix(K*u) %s (a vector signal) is not supported" % n)
                     if len(ws) != 1 or ws[0] != nn:
@@ -1800,31 +1914,32 @@ def scalarise(spec):
                     # wof's back-edge check, a vector width on a back edge; the engine's 'assumed' set is not this pass's)
                     return mm
                 # the matrix modes of Gain are a matrix product (K = [2 3], u = [1 5] gives 17, not
-                # [2 15]); only element-wise multiplication is supported (element-wise or scalar), so a
-                # matrix mode on a vector signal or a vector gain is refused until it is supported
+                # [2 15]); only element-wise multiplication has been observed (element-wise or scalar), so a
+                # matrix mode on a vector signal or a vector gain is refused until it is recorded
                 if t in ("Gain", "Product") and w > 1 and \
                         not str(b.get("Multiplication", "Element-wise(K.*u)")).startswith("Element-wise"):
                     raise G.GraphError("UNSUPPORTED", "design.blocks." + n + ".Multiplication",
-                                       t + " %s on a vector (input widths %s, gain width %s): only element-wise "
-                                       "multiplication is supported here (other matrix products are not supported yet; "
-                                       "Gain Matrix(K*u) only with the supported K shapes)"
-                                       % (b.get("Multiplication"), ws, pw or [1]))
+                                       t + " %s on a vector (input widths %s, gain width %s) is not supported "
+                                       "(supported: element-wise multiplication, and for a Gain Matrix(K*u) with a "
+                                       "K of %s)" % (b.get("Multiplication"), ws, pw or [1],
+                                                     ", ".join("%dx%d" % x for x in sorted(MATGAIN_SHAPES))))
                 if t == "Math" and w > 1 and str(b.get("Operator", "exp")).strip() not in (
-                        "conj", "mod", "rem", "square", "reciprocal", "magnitude^2", "transpose"):   
-                    # element-wise (transpose of a 1-D vector: the elements unchanged)
-                    # the other operators are supported on scalars only; transpose /
+                        "conj", "mod", "rem", "square", "reciprocal", "magnitude^2", "transpose"):   # rem: recordings
+                    # element-wise, equal (transpose of a 1-D vector: the elements unchanged, ma032 /
+                    # ma120 / ma121 / ma125 / ma172 / ma173 / ma176)
+                    # the other operators were recorded on scalars only; transpose /
                     # hermitian turn a vector into a matrix, which the engine does not carry
                     raise G.GraphError("UNSUPPORTED", "design.blocks." + n, "Math Function %s on a vector (width %d): "
-                                       "supported on scalars only" % (str(b.get("Operator")).strip(), w))
+                                       "recorded on scalars only" % (str(b.get("Operator")).strip(), w))
                 if t == "Delay" and w > 1 and (str(b.get("ShowEnablePort", "off")).strip() != "off" or
                                                str(b.get("ExternalReset", "None")).strip() != "None"):
-                    # the enable / reset ports are supported on scalar data only
+                    # the enable / reset ports were recorded on scalar data only
                     raise G.GraphError("UNSUPPORTED", "design.blocks." + n, "Delay with an enable or reset port on a "
-                                       "vector signal (widths %s): only scalar data is supported" % ws)
+                                       "vector signal (widths %s): only scalar data was recorded" % ws)
                 if t == "DataTypeDuplicate" and any(x not in (1, w) for x in ws):
-                    # two different vector widths are not supported yet for Data Type Duplicate, nor for
+                    # two different vector widths are not recorded for Data Type Duplicate, nor for
                     # Concatenate (lowered through an internal one, named back to the user's block; a scalar next to
-                    # a vector is supported); Vector Concatenate is meant to
+                    # a vector is recorded, recordings); Vector Concatenate is meant to
                     # join any widths, so this is "not supported yet", not "Simulink rejects it"
                     user = n[len(INTERNAL):-len("/dtd")] if n.startswith(INTERNAL) and n.endswith("/dtd") else n
                     kind = "Concatenate" if user != n else "Data Type Duplicate"
@@ -1834,7 +1949,7 @@ def scalarise(spec):
                     w = 1
                 elif t == "DataTypeDuplicate" and any(x not in (1, w) for x in ws):
                     raise G.GraphError("UNSUPPORTED", "design.blocks." + user, "%s of inputs with different widths %s "
-                                       "is not supported (not supported yet; only equal widths, or scalars next to a vector)" % (kind, ws))
+                                       "is not supported (not recorded; only equal widths, or scalars next to a vector)" % (kind, ws))
                 if w > 1 and any(x not in (1, w) for x in ws + pw):
                     raise G.GraphError("TYPE_MISMATCH", "design.blocks." + n, "input / parameter widths %s differ"
                                        % (ws + pw))
@@ -1855,24 +1970,25 @@ def scalarise(spec):
                     w = 1   # the product of the elements, built as a chain below
                 elif w > 1 and t == "Product" and len(ins) == 1 and str(b.get("Inputs", "2")).strip() == "/":
                     raise G.GraphError("UNSUPPORTED", "design.blocks." + n, "one-input Product '/' over a vector "
-                                       "(not supported yet)")
+                                       "(not recorded)")
                 elif w > 1 and t == "Sum" and len(ins) == 1 and str(b.get("Inputs", "+")).replace("|", "").strip() \
                         not in ("+", "1", "-"):
-                    # a one-input Sum over a vector takes "+", "1" or "-" only
+                    # parameter sweep: a one-input Sum "-" over a vector was negated element
+                    # by element; Simulink presumably reduces it like "+", which has never been recorded with "-"
                     raise G.GraphError("UNSUPPORTED", "design.blocks." + n, "one-input Sum %r over a vector: only "
-                                       "\"+\", \"1\" or \"-\" are supported" % b.get("Inputs"))
+                                       "\"+\" (sum of the elements) has been recorded" % b.get("Inputs"))
         if any(shape.get(tuple(s)) for s in ins):
-            # a matrix (from a matrix Inport) reaching a block the engine's matrix path does not take (Mux /
-            # Demux / Selector / buses, Tapped Delay, ...) -- not supported yet
+            # main recordings: a matrix (from a matrix Inport) reaching a block the engine's matrix path does not take (Mux /
+            # Demux / Selector / buses, Tapped Delay, ...) -- not recorded
             raise G.GraphError("UNSUPPORTED", "design.blocks." + n, "%s %s on a matrix signal is not supported "
-                               "(supported with matrices: %s)" % (t, n, ", ".join(MATRIX_BLOCKS)))
+                               "(recorded with matrices: %s)" % (t, n, ", ".join(MATRIX_BLOCKS)))
         return w
 
     # a Bus Selector with OutputAsBus on that names an element more than once puts out a bus with a
     # repeated element name. A Bus Selector that selects the repeated name from it stops Simulink
-    # (BusSelectorInputDuplicateSignalNames); with another element selected Simulink runs but warns at the
-    # first selector that the result might be incorrect (BusSelectorDuplicateLeafSignalInMuxedOutput).
-    # Neither case is answered (the first match) -- the one condition behind both diagnostics
+    # (BusSelectorInputDuplicateSignalNames; 5 designs); with another element selected Simulink runs but warns at the
+    # first selector that the result might be incorrect (BusSelectorDuplicateLeafSignalInMuxedOutput; 2 designs).
+    # Both were answered (the first match); neither is now -- the one condition behind both diagnostics
     rep_bs = {}
     for n_bs in sorted(x for x, b_ in blocks.items() if b_.get("type") == "BusSelector" and
                        str(b_.get("OutputAsBus", "off")) == "on"):
@@ -1907,7 +2023,7 @@ def scalarise(spec):
                 wof(n, sp)
             continue
         if blocks[n]["type"] == "Demux":
-            # (wof keeps its own width rules -- one -1 -- the engine's _demux_parts
+            # (recorded keeps its own width rules -- one -1, recordings -- in wof; the engine's _demux_parts
             # refuses -1)
             parts = len(_ints(blocks[n].get("Outputs", "2")))
             k = _ints(blocks[n].get("Outputs", "2"))[0] if parts == 1 else parts
@@ -1973,9 +2089,9 @@ def scalarise(spec):
         if t in vector_sinks and n in srcs:
             ws = [wof(*srcs[n][k]) for k in sorted(srcs[n])]
             if t == "Assertion" and any(w_ and w_ > 1 for w_ in ws):
-                # a vector fails at a step when any
+                # recordings (8 models, widths 2 / 4, boolean and sfix16_En8): a vector fails at a step when any
                 # element is 0, once per step (one stop / one warning, not one per element) -- the assertion of the
-                # one-input AND of the elements (the reduction); the design is rewritten
+                # one-input AND of the elements (the reduction recorded in recordings); the design is rewritten
                 # so and this pass runs again
                 src_ = srcs[n][1]
                 nm_ = INTERNAL + n + "/all"
@@ -1985,17 +2101,24 @@ def scalarise(spec):
                        {"src": nm_, "dst": n}]
                 return scalarise(dict(spec, blocks=b2, lines=l2))
             if t == "ManualSwitch" and len(set(w_ for w_ in ws if w_)) > 1:
-                # a scalar and a vector would be broadcast here; Simulink's rule is not supported yet
+                # a scalar and a vector would be broadcast here; Simulink's rule was not recorded
                 raise G.GraphError("UNSUPPORTED", "design.blocks." + n, "Manual Switch of inputs of widths %s "
-                                   "(supported with equal widths)" % ws)
-    # a For Each is supported partitioning 4-element vectors only
+                                   "(recorded with equal widths)" % ws)
+    # a For Each was recorded (native grids over widths 1..64, one to three inputs) with every input of one width w,
+    # 1 <= w <= 64: then each partition is element k of every input and the element-wise copies equal Simulink. Inputs
+    # of different widths (a scalar among vectors too) stop Simulink at compile time; wider inputs were not recorded
+    fe_w = {}
     for ln in spec["lines"]:
         if fe_pre and ln["dst"].startswith(fe_pre) and not ln["src"].startswith(fe_pre):
             w_in = wof(ln["src"], int(ln.get("sport", 1)))
-            if w_in != 4:
+            lvl = max((p_ for p_ in fe_pre if ln["dst"].startswith(p_)), key=len)
+            if w_in > FOREACH_MAX_WIDTH:
                 raise G.GraphError("UNSUPPORTED", "design.blocks." + ln["dst"], ('a For Each subsystem fed a '
-                    '%d-element signal: supported '
-                    'with 4-element inputs only') % w_in)
+                    '%d-element signal: recorded with input widths 1 to %d only') % (w_in, FOREACH_MAX_WIDTH))
+            if fe_w.setdefault(lvl, w_in) != w_in:
+                raise G.GraphError("TYPE_MISMATCH", "design.blocks." + ln["dst"], ('For Each subsystem %s fed '
+                    'inputs of widths %d and %d: every partitioned input must have the same number of elements '
+                    '(Simulink stops at compile time)') % (lvl.rstrip("/"), fe_w[lvl], w_in))
     out_blocks, out_lines, ties, element = {}, [], {}, {}
     # A numbered root port can expand into several scalar ports. Keep the
     # components together in the external port order used by Simulink.
@@ -2027,7 +2150,7 @@ def scalarise(spec):
                     out_lines.append(_line(elem(ins_[0][0], ins_[0][1], j), name, j + 1))
             continue
         if t == "MultiportSwitch" and len(srcs.get(n, {})) == 2 and (wof(*srcs[n][2]) or 1) > 1:
-            # Inputs 1 on a width-w vector picks element c (One-based 1..w,
+            # recordings (12 models): Inputs 1 on a width-w vector picks element c (One-based 1..w,
             # Zero-based 0..w-1) into a scalar; an out-of-range control stops Simulink whatever DiagnosticForDefault
             # (MPSwitchControlInputRangeError) -- a w-port switch on the elements, with the error diagnostic
             win = wof(*srcs[n][2])
@@ -2162,9 +2285,9 @@ def scalarise(spec):
                     cn = n if kk == m else "%s\x1dmm%d" % (n, kk)
                     out_blocks[cn] = dict(nb, Inputs="2")
                     if kk < m:
-                        # the links keep the block's output type, so a narrow output (int8)
-                        # would wrap the running max before the last element; Simulink takes the max of the vector and
-                        # converts once -- the links keep the elements' type
+                        # recordings (silent wrong): the links kept the block's output type, so a narrow output (int8)
+                        # wrapped the running max before the last element; Simulink takes the max of the vector and
+                        # converts once (-1 for [-27 2046 1] / 8 into int8) -- the links keep the elements' type
                         out_blocks[cn]["OutDataTypeStr"] = "Inherit: Same as first input"
                     out_lines.append(_line(prev, cn, 1))
                     out_lines.append(_line(elem(s0, sp0, kk), cn, 2))
@@ -2196,7 +2319,7 @@ def scalarise(spec):
             if n in col_gain:   # an m x 1 Matrix(K*u) on a scalar input: each element is K[i] * u
                 nb.pop("Multiplication", None)
                 # its shape, for the support-domain check of the 'Same as input' parameter (fxgraph_lib
-                # _gain_param_type: the exact tuple, rounding and saturation included)
+                # _gain_param_type: the exact recordings tuple, rounding and saturation included)
                 nb["_ColGain"] = "%dx1" % w
             if n in fir_col:   # row k of the column: a 1-tap filter (its shape checked after typing: _FirCol)
                 nb["Coefficients"] = "[%s]" % fir_col[n][k - 1]
@@ -2244,7 +2367,7 @@ def scalarise(spec):
               if (b.get("type") in ("Mux", "Selector") or b.get("type") in TAPPED) and (n, 1) in width}
     # a Demux carries its input's elements on all its outputs (one element type: a vector signal has one
     # type), so its compiled type -- and every further output port's -- is theirs; a Bus Selector's first output is
-    # the selected element
+    # the selected element (279 / 279 packages with these blocks were INCOMPLETE for want of a type)
     for n, b in blocks.items():
         if b.get("type") == "Demux" and srcs.get(n, {}).get(1) is not None:
             s_, sp_ = srcs[n][1]
@@ -2271,8 +2394,8 @@ def scalarise(spec):
         out[parameter_bounds.VEC_ROWS_KEY] = vec_rows
     if widths:
         out[parameter_bounds.VEC_KEY] = widths
-    # (e.g. sfix12_En3 + sfix16_En5, boolean +
-    # fixed point): Simulink rejects every Mux of elements with different types (InputPortDataTypeMismatch); the
+    # recordings (a previous version; recordings, 8 designs: sfix12_En3 + sfix16_En5, boolean +
+    # fixed point): Simulink rejected every Mux of elements with different types (InputPortDataTypeMismatch); the
     # lowering made them separate wires, so the engine answered. The type pass checks these groups (fxgraph_lib
     # same_types)
     # this branch's elem() gives (block, output port); the type pass compares the blocks' first outputs, so an
@@ -2280,6 +2403,21 @@ def scalarise(spec):
     groups = [{"blocks": sorted({e_[0] for e_ in (elem(n, 1, k) for k in range(1, width[(n, 1)] + 1))
                                  if int(e_[1]) == 1}), "where": "design.blocks." + n}
               for n, b in blocks.items() if b["type"] == "Mux"]
+    for n, b in blocks.items():
+        if b["type"] == "Mux" or b["type"] == "Outport" and srcs.get(n, {}).get(1) and layout(*srcs[n][1]):
+            els = {(x[0], int(x[1])) for x in (elem(n, 1, k) for k in range(1, width[(n, 1)] + 1))}
+            far = sorted(x[0] for x in els if any(x[0] == m and x[1] > width.get((m, 1), 1) for m, c in blocks.items()
+                                                 if c["type"] == "MATLABFunction"))
+            imag = [x[0] for x in els if x[1] > 1 and (blocks.get(x[0]) or {}).get("type") == "ComplexToRealImag"]
+            if any(x[0] not in imag for x in els if imag):
+                raise G.GraphError("UNSUPPORTED", "design.blocks." + n, "a Mux or a bus with the imaginary part out of %s beside "
+                                   "another signal: Simulink demands one data type for all elements and this engine does not "
+                                   "compare it there; put a Data Type Conversion with a written type behind that output"
+                                   % imag[0])
+            if far and len(els) > 1:
+                raise G.GraphError("UNSUPPORTED", "design.blocks." + n, "a Mux or a bus with a second or later output of the MATLAB Function "
+                                   "%s: Simulink demands one data type for all elements and this engine does not compare it there; "
+                                   "put a Data Type Conversion with a written type behind that output" % far[0])
     groups = [g for g in groups if len(g["blocks"]) > 1]
     for n, b in blocks.items():
         # a virtual bus into an Outport -- Simulink requires one data type for all its elements
@@ -2288,9 +2426,10 @@ def scalarise(spec):
             bl_ = sorted({e_[0] for e_ in (elem(n, 1, k) for k in range(1, width[(n, 1)] + 1)) if int(e_[1]) == 1})
             if len(bl_) > 1:
                 groups.append({"blocks": bl_, "where": "design.blocks." + n, "bus_outport": True})
+    _check_ml_vectors(blocks, srcs, width)
     if groups:
         out["same_types"] = groups
-    if port_types:   # a port type constraint follows its block onto the block's elements
+    if port_types:   # a previous version: a port type constraint follows its block onto the block's elements
         out["port_types"] = [dict(e, block=x) for e in port_types
                              for x in ([e["block"]] if e["block"] in out_blocks else
                                        sorted(k for k in out_blocks if k.startswith(e["block"] + "[")))]
@@ -2299,8 +2438,8 @@ def scalarise(spec):
 
 
 def _tapped_check(n, b, srcs, lines):
-    """A Tapped Delay's whole parameter set and ports before its rewrite -- the registered parameters
-    only, the one supported sample time (-1, inherited), a numeric scalar initial value, exactly its inputs (1; 2 for
+    """recordings: a Tapped Delay's whole parameter set and ports before its rewrite -- the registered parameters
+    only, the one recorded sample time (-1, inherited), a numeric scalar initial value, exactly its inputs (1; 2 for
     the enabled one) all connected, and output port 1 only."""
     import block_lowering
     where = "design.blocks." + n
@@ -2316,14 +2455,14 @@ def _tapped_check(n, b, srcs, lines):
         except ValueError:
             raise G.GraphError("BAD_PARAM", where + ".samptime", "sample time %r is not a number" % st)
         raise G.GraphError("UNSUPPORTED_RATE", where + ".samptime", ('sample time %s (only -1, '
-            'inherited, is supported)') % st)
+            'inherited, was recorded)') % st)
     vv = str(b.get("vinit", "0.0")).strip()
     if not (t == "TappedDelay" and vv.startswith("[")):   # a vector vinit on the Tapped Delay
         try:
             float(vv)
         except ValueError:
             raise G.GraphError("UNSUPPORTED", where + ".vinit", "initial value %r (a numeric scalar, or a vector on "
-                               "the Tapped Delay, is supported)" % b.get("vinit"))
+                               "the Tapped Delay, was recorded)" % b.get("vinit"))
     nin = 2 if t == "TappedDelayEnabledSynchronous" else 1
     got = sorted(srcs.get(n, {}))
     if got != list(range(1, nin + 1)):
@@ -2343,8 +2482,8 @@ _MG_TUPLE_SHAPES = None
 
 
 def _matgain_tuple_shapes():
-    """Shapes outside MATGAIN_SHAPES supported as exact tuples (engine/matgain_domain.json:
-    1x5, 2x5, 5x2, 1x6): passed here, answered only for the exact supported
+    """Shapes outside MATGAIN_SHAPES recorded as exact tuples (engine/matgain_domain.json, from
+    recordings: 1x5, 2x5, 5x2, 1x6): passed here, answered only for the exact recorded
     tuple (fxgraph_lib checks the tuple; matgain_range.in_range refuses these shapes)."""
     global _MG_TUPLE_SHAPES
     if _MG_TUPLE_SHAPES is None:
@@ -2353,12 +2492,12 @@ def _matgain_tuple_shapes():
         p_ = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "matgain_domain.json")
         sh = set()
         if _os.path.exists(p_):
-            for t in _json.load(open(p_)):
+            for t in _json.load(open(p_, encoding="utf-8")):
                 m_, n_ = (int(x) for x in str(t[6]).split("x"))
                 sh.add((m_, n_))
         r_ = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "matgain_regions.json")
         if _os.path.exists(r_):   # the shapes of the widened regions (matgain_range.in_regions checks the rest)
-            for hws in _json.load(open(r_)).values():
+            for hws in _json.load(open(r_, encoding="utf-8")).values():
                 for a in hws.values():
                     for t in a["shape"]:
                         m_, n_ = (int(x) for x in t.split("x"))
@@ -2367,12 +2506,13 @@ def _matgain_tuple_shapes():
     return _MG_TUPLE_SHAPES
 
 
-MATGAIN_SHAPES = {(m, n) for m in range(1, 5) for n in range(2, 5)}   # m 1..4, n 2..4 (the 2x2 / 3x3 shapes have their own type family)
+MATGAIN_SHAPES = {(m, n) for m in range(1, 5) for n in range(2, 5)}   # m 1..4, n 2..4: recordings added 1x3 1x4 2x4 4x2 3x4 4x3   # 
+# recordings (2x2 / 3x3, its own type family)
 
 
 def _ipw_text(n, b):
     """Selector InputPortWidth as an integer text ('3.0' is 3 in Simulink, compared as text it gave
-    an untrue width mismatch); a non-integer width is not supported yet."""
+    an untrue width mismatch); a non-integer width is not recorded."""
     t = str(b.get("InputPortWidth", SEL_DEFAULTS["InputPortWidth"])).strip()
     try:
         v = float(t) if t else -1.0
@@ -2380,7 +2520,7 @@ def _ipw_text(n, b):
         return t
     if v != v or v in (float("inf"), float("-inf")) or v != int(v):
         raise G.GraphError("UNSUPPORTED", "design.blocks.%s.InputPortWidth" % n, "Selector %s: InputPortWidth %r is "
-                           "not an integer; how Simulink reads it is not supported yet" % (n, t))
+                           "not an integer; how Simulink reads it is not recorded" % (n, t))
     return str(int(v))
 
 
@@ -2389,7 +2529,7 @@ LUT_PORT_PARAMS = ("TableSource", "BreakpointsForDimension1Source", "Breakpoints
 
 def _lut_port_srcs(b, t="Lookup1D"):
     """A 1-D / 2-D Lookup Table's port-sourced data, in port order after the inputs: 'T' (table), then 'B'
-    (breakpoints of dimension 1), then 'C' (dimension 2; 2-D only) -- u..., T, bp1, bp2."""
+    (breakpoints of dimension 1), then 'C' (dimension 2; 2-D only) -- recordings: u..., T, bp1, bp2."""
     items = [("T", "TableSource"), ("B", "BreakpointsForDimension1Source")]
     if t == "Lookup2D":
         items.append(("C", "BreakpointsForDimension2Source"))
@@ -2411,7 +2551,7 @@ def _lut_port_widths(n, b, ws, t="Lookup1D", tshape=None):
                                ", ".join({"T": "table", "B": "breakpoints"}[c] for c in srcs), len(ws)))
     if ws[0] != 1:
         raise G.GraphError("UNSUPPORTED", "design.blocks." + n, "1-D Lookup Table %s with ports: a vector input u "
-                           "(width %d) is not supported yet" % (n, ws[0]))
+                           "(width %d) is not recorded" % (n, ws[0]))
     out = dict(zip(srcs, ws[1:]))
     for c, k in (("T", "Table"), ("B", "BreakpointsForDimension1")):
         if c not in out:
@@ -2430,7 +2570,7 @@ def _lut2_port_widths(n, b, ws, tshape):
                            "(u1, u2, then %s); %d connected" % (n, 2 + len(srcs), ", ".join(
                                {"T": "table", "B": "breakpoints 1", "C": "breakpoints 2"}[c] for c in srcs), len(ws)))
     if ws[0] != 1 or ws[1] != 1:
-        raise G.GraphError("UNSUPPORTED", where, "2-D Lookup Table %s with ports: vector inputs are not supported yet" % n)
+        raise G.GraphError("UNSUPPORTED", where, "2-D Lookup Table %s with ports: vector inputs are not recorded" % n)
     got = dict(zip(srcs, ws[2:]))
     m_ = got.get("B")
     n_ = got.get("C")
@@ -2481,8 +2621,8 @@ def _matgain_lower(n, b, ins, wof, elem, out_blocks, out_lines, element):
     """Gain Matrix(K*u): row i of the output is the Sum of the n element products K[i][j] * u[j], each an element Gain
     with the whole matrix's inherited parameter type (_GainVec) and the internal-rule (exact) product; the Sum takes
     the block's output type (internal rule: the product type, 'Inherit: Same as first input') with Floor and wrap --
-    (e.g. 2x2 / 2x3 / 3x2, sfix8_En4 / sfix12_En8 / int8, parameter internal rule
-    or fixdt(1,8,5), output internal rule or fixdt(1,24,10), host). With an explicit output
+    recordings (2x2 / 2x3 / 3x2, sfix8_En4 / sfix12_En8 / int8, parameter internal rule
+    or fixdt(1,8,5), output internal rule or fixdt(1,24,10), host): 45,056 element-steps equal. With an explicit output
     type each product is first rounded into it."""
     import blockspec as _bs
     known = set(_bs.LIB_DIALOG_PARAMS.get("Gain", ())) | {"type", "_Tie"}
@@ -2504,14 +2644,14 @@ def _matgain_lower(n, b, ins, wof, elem, out_blocks, out_lines, element):
                    not (k == "SampleTime" and str(b[k]).strip() in ("-1", "")))
     if other:
         raise G.GraphError("UNSUPPORTED", "design.blocks.%s.%s" % (n, other[0]), "Gain Matrix(K*u) with %s %r is not "
-                           "supported" % (other[0], b[other[0]]))
+                           "recorded" % (other[0], b[other[0]]))
     ot_ = str(b.get("OutDataTypeStr", "Inherit: Inherit via internal rule")).strip()
-    # 'Inherit: Same as input' -- every product rounded into the
+    # recordings (672 models run, every step equal): 'Inherit: Same as input' -- every product rounded into the
     # input's type (the Gains' own rule), the row accumulated in it like an explicit output type
     if ot_.startswith("Inherit") and ot_ not in ("Inherit: Inherit via internal rule", "Inherit: Same as input"):
-        # a valid inherit rule that is not supported yet
+        # a valid inherit rule the recording does not cover (was BAD_TYPE / request)
         raise G.GraphError("UNSUPPORTED", "design.blocks.%s.OutDataTypeStr" % n, "Gain Matrix(K*u) with output type "
-                           "%r is not supported yet (internal rule or an explicit fixdt)" % ot_)
+                           "%r is not recorded (internal rule or an explicit fixdt)" % ot_)
     K = _expand(_checked(b.get("Gain", "1"), "design.blocks.%s.Gain" % n), "design.blocks.%s.Gain" % n)
     mm, nn = len(K), len(K[0])
     allk = "[%s]" % " ".join(v for r in K for v in r)
@@ -2528,26 +2668,27 @@ def _matgain_lower(n, b, ins, wof, elem, out_blocks, out_lines, element):
                            "OutDataTypeStr": "Inherit: Same as first input" if ot in (
                                "Inherit: Inherit via internal rule", "Inherit: Same as input") else ot,
                            "_MatGainOut": ot, "RndMeth": b.get("RndMeth", "Floor"),
+                           **({"_MatGainBack": "1"} if "_MatGainBack" in b else {}),
                            "SaturateOnIntegerOverflow": b.get("SaturateOnIntegerOverflow", "off")}
         element[row] = (n, i + 1)
         for j in range(nn):
             g = "%s%s/g%d_%d" % (INTERNAL, n, i + 1, j + 1)
             out_blocks[g] = {"type": "Gain", "Gain": K[i][j], "_GainVec": allk, "_MatGain": n}
             if ot != "Inherit: Inherit via internal rule":
-                # with an explicit output type Simulink
+                # recordings (silent wrong; recordings rechecked natively): with an explicit output type Simulink
                 # rounds every product into the output type first, then adds (the Sum of same-typed inputs is exact)
                 out_blocks[g].update(OutDataTypeStr=ot, RndMeth=b.get("RndMeth", "Floor"),
                                      SaturateOnIntegerOverflow=b.get("SaturateOnIntegerOverflow", "off"))
             if "ParamDataTypeStr" in b:
                 out_blocks[g]["ParamDataTypeStr"] = b["ParamDataTypeStr"]
-            out_lines.append(_line(elem(s0, sp0, j + 1), g, 1))   # (elem gives a (block, port) pair)
+            out_lines.append(_line(elem(s0, sp0, j + 1), g, 1))   # (recorded: elem gives a (block, port) pair)
             if nn == 2:
                 out_lines.append({"src": g, "dst": row, "dport": j + 1})
         if nn > 2:
-            # (also with the internal rule: saturation on --
-            # 0.75u + 1.5u saturates before -0.875u is added; with wrapping, one
+            # (also with the internal rule: recordings, saturation on --
+            # 0.75u + 1.5u saturates before -0.875u is added; the earlier internal-rule recordings wrapped, where one
             # n-input Sum and the chain agree)
-            # the row accumulates in the output type,
+            # recordings (286,720 element-steps): the row accumulates in the output type,
             # wrapping or saturating at every addition -- a chain of two-input Sums (one n-input Sum saturates once)
             gs_ = ["%s%s/g%d_%d" % (INTERNAL, n, i + 1, j + 1) for j in range(nn)]
             prev = gs_[0]
@@ -2615,8 +2756,8 @@ def _expand_step_ic(blocks, lines):
 
 def _vp_len(text, where):
     """The element count of a vector parameter. A text that is not a [...] list is one value, read by the block
-    itself (a scalar BitMask "bin2dec('1')" / "hex2dec('58')" is the block's own mask syntax; the
-    mask would be refused once the vector pass parsed it)."""
+    itself (a scalar BitMask "bin2dec('1')" / "hex2dec('58')" is the block's own mask syntax; for example,
+    recordings, 9 designs Simulink runs, were refused once the vector pass parsed the mask)."""
     if not str(text).strip().startswith("["):
         return 1
     return len(_ints_or_vals(text, where))
@@ -2624,7 +2765,7 @@ def _vp_len(text, where):
 
 def _vecparams(t, b):
     """The vector parameters of block b: a Bitwise Operator's BitMask only when the mask is used (its library
-    default bin2dec('11011001') is not read otherwise)."""
+    default bin2dec('11011001') is not read otherwise -- recordings)."""
     ks = VECPARAM.get(t, ())
     if t == "BitwiseOperator" and str(b.get("UseBitMask", "on")).strip() != "on":
         return ()
@@ -2632,10 +2773,10 @@ def _vecparams(t, b):
 
 
 def _ints_or_vals(text, where="design", kind="any", count_only=False, matrix=False):
-    """Element texts of a vector parameter. kind: the parameter's declared kind (blockspec.NUMERIC_VALUES); the
-    Constant's Value is 'typed_any' (fi(...) is read by the block), which 'any' would refuse as UNSUPPORTED in any
-    design with a vector signal. count_only / matrix: matrix values are refused unless only the element count is
-    wanted; they are read column by column either way, so the flags change nothing here."""
+    # count_only (a previous version) / matrix (main recordings): the engine refuses matrix values unless only the element count is wanted; recorded reads
+    # them column by column either way, so the flags change nothing here
+    """Element texts of a vector parameter. kind: the parameter's declared kind (blockspec.NUMERIC_VALUES) -- recordings: the Constant's Value is 'typed_any' (fi(...) is read by the block), which 'any' refused as UNSUPPORTED
+    in any design with a vector signal."""
     t = _checked(text, where, kind)
     if not t.startswith("["):
         return [t]
@@ -2665,17 +2806,17 @@ def _declared_ports(b, t):
 
 
 def _one_input(b, t):
-    """True when a Sum / MinMax block has a single input port with the supported reduction (Sum "+" or Inputs = 1;
+    """True when a Sum / MinMax block has a single input port with the recorded reduction (Sum "+" or Inputs = 1;
     a one-input "-" is refused by the caller). Called only for
     blocks with exactly one connected input, so a missing Inputs (a model saved with Simulink's default of one
     port) also means one input."""
     if t == "BitwiseOperator":
-        # one input, no mask, AND / OR / XOR / NAND / NOR over a
+        # recordings (16 designs): one input, no mask, AND / OR / XOR / NAND / NOR over a
         # vector reduce its elements to one value (with a mask: element-wise)
         return str(b.get("NumInputPorts", "1")).strip() == "1" and str(b.get("UseBitMask", "on")).strip() == "off" \
             and str(b.get("logicop", "AND")).strip() != "NOT"
     if t == "LogicalOperator":
-        # AND / OR / NAND / NOR / XOR / NXOR with one input over a vector
+        # recordings (32 designs): AND / OR / NAND / NOR / XOR / NXOR with one input over a vector
         # reduce its elements to one boolean (NOT stays element-wise)
         return str(b.get("Operator", "AND")).strip() != "NOT" and str(b.get("Inputs", "")).strip() == "1"
     if "Inputs" not in b:
@@ -2685,7 +2826,7 @@ def _one_input(b, t):
     v = str(b["Inputs"]).strip()
     if t == "Sum":
         v = v.replace("|", "")
-        return v in ("+", "1", "-")   # '-' reduces too (negated sum)
+        return v in ("+", "1", "-")   # recordings: '-' reduces too (negated sum)
     if t == "LogicalOperator":
         # NOT is element-wise on a vector (one output per element), never a reduction -- with Inputs '1'
         # written out it was rewired as one and refused ("G has no input port 2")

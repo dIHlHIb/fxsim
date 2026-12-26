@@ -1,10 +1,21 @@
-MATLAB and Simulink are trademarks of The MathWorks, Inc.
-fxsim is not affiliated with The MathWorks, Inc.
+MATLAB and Simulink are registered trademarks of The MathWorks, Inc.
+This package contains no file of The MathWorks, Inc. Block names, parameter
+names and default values are those of Simulink R2026b; the results that fxsim
+is compared with were recorded by running Simulink R2026b.
+fxsim is an independent project. It is not affiliated with or endorsed by
+The MathWorks, Inc.
 
-The real fractional power routine in fxsim/_marray.py adapts e_exp.c and e_pow.c from
-fdlibm (https://netlib.org/fdlibm/e_pow.c).
+fxsim is distributed under the MIT License (see LICENSE). One of its files holds
+Python renderings of published code of others. Its notice follows.
 
-Copyright (C) 2004 by Sun Microsystems, Inc. All rights reserved.
+fdlibm (Freely Distributable LIBM), https://netlib.org/fdlibm/
 
-Permission to use, copy, modify, and distribute this software is freely
-granted, provided that this notice is preserved.
+  engine/fxsrcwave.py   sine and cosine: k_sin.c, k_cos.c, e_rem_pio2.c,
+                        k_rem_pio2.c
+
+    Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+    Developed at SunSoft, a Sun Microsystems, Inc. business.
+    Permission to use, copy, modify, and distribute this
+    software is freely granted, provided that this notice
+    is preserved.

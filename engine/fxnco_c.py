@@ -1,4 +1,4 @@
-"""Forced-C replay for a single supported phase-increment NCO with direct scalar ports."""
+"""Forced-C replay for a single recorded phase-increment NCO with direct scalar ports."""
 from functools import lru_cache
 import json
 from pathlib import Path
@@ -62,7 +62,8 @@ def plan(req, types, ints, records, nsteps):
     it, vt = types[feeds[1]], types[feeds[2]]
     if vt != G.BOOL or not isinstance(it, tuple) or it[2] != 0:
         return None
-    key = signature(p, it, 'asic' if target.startswith('ASIC') else 'host')
+    key = signature(p, it, 'asic' if target.startswith('ASIC') else 'host') + (
+        str(effective.get('PhaseQuantization', 'on')).strip(),)   # as written: no record shows 'on' and 'off' alike
     gaps = domain().get(key)
     if gaps is None:
         return None

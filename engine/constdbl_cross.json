@@ -1,6 +1,72 @@
 {
  "regions": {
   "G4": {
+   "crosses": [
+    "B x K: cdw03 cdw21 cdw25 cdx01",
+    "B x T: cdw01 cdw02 cdx01 cdx06",
+    "B x T: cdw01 cdw03 cdw04 cdx01",
+    "B x T: cdw01 cdw05 cdw06 cdx01",
+    "B x T: cdw02 cdw03 cdw04 cdx06",
+    "B x T: cdw02 cdw05 cdw06 cdx06",
+    "B x T: cdw03 cdw04 cdw05 cdw06",
+    "H x K: cdw03 cdw20 cdw21 cdw22",
+    "H x K: cdw03 cdw20 cdw23 cdw24",
+    "H x K: cdw21 cdw22 cdw23 cdw24",
+    "K x B: cdw03 cdw21 cdw25 cdx01",
+    "K x H: cdw03 cdw20 cdw21 cdw22",
+    "K x H: cdw03 cdw20 cdw23 cdw24",
+    "K x H: cdw21 cdw22 cdw23 cdw24",
+    "O x T: cdw07 cdw08 cdw09 cdw10",
+    "O x T: cdw11 cdw12 cdw13 cdx06",
+    "P x R: cdw14 cdw15 cdx01 cdx02",
+    "P x R: cdw16 cdw17 cdw18 cdw19",
+    "R x P: cdw14 cdw15 cdx01 cdx02",
+    "R x P: cdw16 cdw17 cdw18 cdw19",
+    "S x K: cdw25 cdw26 cdx01 cdx03",
+    "T x B: cdw01 cdw02 cdx01 cdx06",
+    "T x B: cdw01 cdw03 cdw04 cdx01",
+    "T x B: cdw01 cdw05 cdw06 cdx01",
+    "T x B: cdw02 cdw03 cdw04 cdx06",
+    "T x B: cdw02 cdw05 cdw06 cdx06",
+    "T x B: cdw03 cdw04 cdw05 cdw06",
+    "T x O: cdw07 cdw08 cdw09 cdw10",
+    "T x O: cdw11 cdw12 cdw13 cdx06"
+   ],
+   "designs": [
+    "cdw01",
+    "cdw02",
+    "cdw03",
+    "cdw04",
+    "cdw05",
+    "cdw06",
+    "cdw07",
+    "cdw08",
+    "cdw09",
+    "cdw10",
+    "cdw11",
+    "cdw12",
+    "cdw13",
+    "cdw14",
+    "cdw15",
+    "cdw16",
+    "cdw17",
+    "cdw18",
+    "cdw19",
+    "cdw20",
+    "cdw21",
+    "cdw22",
+    "cdw23",
+    "cdw24",
+    "cdw25",
+    "cdw26",
+    "cdx01",
+    "cdx02",
+    "cdx03",
+    "cdx04",
+    "cdx05",
+    "cdx06",
+    "cdx07"
+   ],
    "k": {
     "exact fraction": [
      0.75,
@@ -15,6 +81,38 @@
      0
     ]
    },
+   "members": [
+    "cdw01",
+    "cdw02",
+    "cdw03",
+    "cdw04",
+    "cdw05",
+    "cdw06",
+    "cdw07",
+    "cdw08",
+    "cdw09",
+    "cdw10",
+    "cdw11",
+    "cdw12",
+    "cdw13",
+    "cdw14",
+    "cdw15",
+    "cdw16",
+    "cdw17",
+    "cdw18",
+    "cdw19",
+    "cdw20",
+    "cdw21",
+    "cdw22",
+    "cdw23",
+    "cdw24",
+    "cdw25",
+    "cdw26",
+    "cdx01",
+    "cdx02",
+    "cdx03",
+    "cdx06"
+   ],
    "pairs": [
     "[\"B\", \"MinMax\", \"H\", \"ASIC\"]",
     "[\"B\", \"MinMax\", \"H\", \"host\"]",
@@ -195,12 +293,34 @@
    ]
   },
   "SAT": {
+   "crosses": [
+    "O x T: cdw27 cdw28 cdw29 cdx12",
+    "R x T: cdw28 cdw29 cdw30 cdw31",
+    "T x O: cdw27 cdw28 cdw29 cdx12",
+    "T x R: cdw28 cdw29 cdw30 cdw31"
+   ],
+   "designs": [
+    "cdw27",
+    "cdw28",
+    "cdw29",
+    "cdw30",
+    "cdw31",
+    "cdx12"
+   ],
    "k": {
     "non-representable": [
      0.3,
      0
     ]
    },
+   "members": [
+    "cdw27",
+    "cdw28",
+    "cdw29",
+    "cdw30",
+    "cdw31",
+    "cdx12"
+   ],
    "pairs": [
     "[\"K\", \"non-representable\", \"H\", \"host\"]",
     "[\"O\", \"Inherit: Same as input\", \"H\", \"host\"]",
@@ -238,7 +358,7 @@
   }
  },
  "source": [
-  "library-default Constant into fixed-point blocks",
-  "controlled crosses of their parameters"
+  "recordings of a library-default Constant into fixed-point blocks",
+  "recordings of their controlled crosses"
  ]
 }

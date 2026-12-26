@@ -1,0 +1,14 @@
+{
+ "command": "python3 -I engine/fxgraph < examples/21_err_double_in_fxgraph.json",
+ "exit_code": 1,
+ "note": "Example output captured from fxsim.",
+ "stdout": {
+  "status": "error",
+  "code": "UNSUPPORTED",
+  "where": "design.blocks.A.ParamDataTypeStr",
+  "message": "a fixed-point gain parameter with floating-point signals is not recorded; floating-point signals are answered only on the recorded shapes",
+  "input_sha256": "a1e4ee709903dbefb2535847156af49168f8e5ec615c46566769a2ae2650dcfe",
+  "refusal_kind": "not_supported",
+  "next_step": "refused, not answered: this configuration has not been verified bit-exact against Simulink. Change the parameter or block named in where / message to a supported form (docs/en/GRAPH.md, docs/en/BLOCKS.md); if the design needs it, report where + message so it can be recorded"
+ }
+}

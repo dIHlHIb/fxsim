@@ -1,0 +1,143 @@
+{
+ "command": "python3 -I engine/fxgraph < examples/01_sim_iir.json",
+ "exit_code": 0,
+ "note": "Example output captured from fxsim.",
+ "stdout": {
+  "status": "ok",
+  "summary": {
+   "outputs": {
+    "y": {
+     "type": "fixdt(1,20,16)",
+     "steps": 48,
+     "min": -1.6440887451171875,
+     "max": 1.6844329833984375,
+     "last": 0.8413848876953125
+    }
+   }
+  },
+  "compiled_types": {
+   "A": "fixdt(1,20,16)",
+   "D": "fixdt(1,20,16)",
+   "S": "fixdt(1,20,16)",
+   "x": "fixdt(1,16,14)",
+   "y": "fixdt(1,20,16)"
+  },
+  "compiled_port_types": {},
+  "parameter_quantization": {},
+  "outputs": {
+   "y": {
+    "type": "fixdt(1,20,16)",
+    "s": 1,
+    "wl": 20,
+    "fl": 16,
+    "ints": [
+     0,
+     6508,
+     17641,
+     31730,
+     47301,
+     63047,
+     77825,
+     90656,
+     100744,
+     107466,
+     110391,
+     109285,
+     104095,
+     94959,
+     82195,
+     66270,
+     47786,
+     27463,
+     6093,
+     -15483,
+     -36413,
+     -55870,
+     -73087,
+     -87380,
+     -98179,
+     -105059,
+     -107747,
+     -106135,
+     -100290,
+     -90446,
+     -76991,
+     -60468,
+     -41535,
+     -20944,
+     480,
+     21888,
+     42420,
+     61263,
+     77663,
+     90967,
+     100641,
+     106304,
+     107728,
+     104860,
+     97809,
+     86860,
+     72445,
+     55141
+    ]
+   }
+  },
+  "hw": {
+   "ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+  },
+  "hw_default": true,
+  "diagnostics": {
+   "summary": {
+    "blocks_wrapped": [],
+    "blocks_saturated": [],
+    "total_wraps": 0,
+    "total_saturations": 0,
+    "blocks_divided_by_zero": [],
+    "first_event": null
+   },
+   "definition": "an event = a value leaving the type of one of the block's quantisation points (its output, accumulator, product or cast) at that step, then wrapped or saturated as the block specifies (a Discrete-Time Integrator's state update at the step it was made); a block can count several per step; a counter's designed wrap-around is not an event; a division by zero (saturated by the dividend's sign) is counted apart; min / max = the block's output over the run",
+   "blocks": {
+    "D": {
+     "wraps": 0,
+     "saturations": 0,
+     "first_wrap_step": null,
+     "first_saturation_step": null,
+     "divisions_by_zero": 0,
+     "first_division_by_zero_step": null,
+     "type": "fixdt(1,20,16)",
+     "min": -1.6440887451171875,
+     "max": 1.6844329833984375,
+     "stored_min": -107747,
+     "stored_max": 110391
+    },
+    "A": {
+     "wraps": 0,
+     "saturations": 0,
+     "first_wrap_step": null,
+     "first_saturation_step": null,
+     "divisions_by_zero": 0,
+     "first_division_by_zero_step": null,
+     "type": "fixdt(1,20,16)",
+     "min": -1.2330780029296875,
+     "max": 1.2633209228515625,
+     "stored_min": -80811,
+     "stored_max": 82793
+    },
+    "S": {
+     "wraps": 0,
+     "saturations": 0,
+     "first_wrap_step": null,
+     "first_saturation_step": null,
+     "divisions_by_zero": 0,
+     "first_division_by_zero_step": null,
+     "type": "fixdt(1,20,16)",
+     "min": -1.6440887451171875,
+     "max": 1.6844329833984375,
+     "stored_min": -107747,
+     "stored_max": 110391
+    }
+   }
+  },
+  "input_sha256": "fdeac114d3b243926825c60d5c0aa28ec185a287e0c0b3795592b259f87d96d6"
+ }
+}

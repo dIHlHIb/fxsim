@@ -18,13 +18,20 @@ Limited and a Compare To Constant; all added blocks are internal and never decis
   * Rate Transition: fast -> slow y = Hold(x, E(Po, 0)); slow -> fast: Integrity + Deterministic
     y = Hold(UnitDelay(Hold(x, E(Pi)), ic), E(Pi), ic); Integrity only y = Hold(UnitDelay(Hold(x, E(Po)), ic), E(Po), ic);
     Integrity off y = x.
-FIR decimation / interpolation and CIC filters are lowered too (_lower_fir, _lower_cic).
-The lowered design matches engine/fxmultirate.py."""
+FIR / CIC multirate filters are not lowered yet (UNSUPPORTED for the optimiser; fxgraph simulates them).
+The lowered design is checked against engine/fxmultirate.py by the regression check."""
 from fractions import Fraction
 
 import fxgraph_lib as G
 import fxmultirate as MR
 
+# the block types without a state: at a slow rate their held inputs give the held output. Every other type must be named in
+# lower() (its state gated to its own hits), else the design is not lowered -- the Python path answers it
+RATE_FREE = ("Inport", "Outport", "Constant", "Sum", "Gain", "Product", "DataTypeConversion", "Abs", "UnaryMinus", "MinMax",
+             "Switch", "MultiportSwitch", "Saturation", "RelationalOperator", "LogicalOperator", "CompareToConstant",
+             "CompareToZero", "ShiftArithmetic", "Lookup1D", "Lookup2D", "LookupND", "Signum")
+RATE_GATED = ("DiscreteFir", "CounterLimited", "CounterFreeRunning", "DetectChange", "DetectIncrease", "DetectDecrease",
+              "DiscreteIntegrator")
 INTERNAL = "\x1e"   # prefix of every block the lowering adds (cannot appear in model block names)
 
 
@@ -39,6 +46,8 @@ def lower(spec, hw=None, in_types=None):
     """Returns (lowered spec, info) with info = {"base", "period_steps", "offset_steps", "internal", "carrier",
     "filters"}. in_types ({Inport: (s, w, f)}) is needed when the design has FIR / CIC multirate filters (their
     internal types are resolved from the compiled input type and written explicitly into the lowering)."""
+    import fxdelayrate
+    spec = fxdelayrate.rewrite(spec, hw)   # (the design as the engine runs it: holds between two rates)
     d = G.Design(spec, hw)
     # declared port types: only those sitting on an Inport are carried into the lowered design (the Inport keeps
     # its name and type there); one on a computed signal is refused
@@ -48,6 +57,14 @@ def lower(spec, hw=None, in_types=None):
                            "multirate design")
     if not d.multirate:
         return spec, {"base": Fraction(1), "period_steps": {}, "offset_steps": {}, "internal": []}
+    ports = {}
+    for ln in spec.get("lines", []):
+        ports.setdefault(ln["dst"], set()).add(int(ln.get("dport", 1)))
+    for n, at in sorted(ports.items()):
+        # a Sum '+-' with only its second port wired is 0 - x; the lines below count the wired ports only
+        if at != set(range(1, len(at) + 1)):
+            raise G.GraphError("UNSUPPORTED", "design.blocks." + n, "an unconnected input port before a connected one has "
+                               "no single-rate lowering")
     per = MR.rates(d)
     offs = d.mr_offsets
     import fxhdl
@@ -89,6 +106,13 @@ def lower(spec, hw=None, in_types=None):
         base = MR._gcd(base, v)
     ps = {n: (_steps(per[n], base) if per[n] is not None else 1) for n in d.names}
     os_ = {n: _steps(offs[n], base) for n in d.names}
+    # a slow block that samples a faster source holds its output between its hits; the lowering keeps
+    # recomputing it, which a faster reader sees. fxgraph asks the same before it comes here, fxopt did not
+    pairs = [(n, s) for n in d.names if d.btype[n] not in G.MR_BLOCKS and per.get(n) is not None
+             for s in d.src[n] if s is not None and per.get(s) is not None]
+    if any(per[n] > per[s] and d.btype[n] != "Outport" for n, s in pairs) and any(per[n] < per[s] for n, s in pairs):
+        raise G.GraphError("UNSUPPORTED_RATE", "design", "a block slower than its source and a block faster than its source "
+                           "in one design have no single-rate lowering")
     blocks = {n: dict(d.params[n], type=d.btype[n]) for n in d.names}
     for n in d.names:   # user blocks keep only what the user gave (defaults re-applied by Design)
         blocks[n] = dict(spec["blocks"][n])
@@ -142,6 +166,16 @@ def lower(spec, hw=None, in_types=None):
             blocks.pop(n)
             replace_src[n] = y
             continue
+        slow_ = ps.get(n, 1) > 1 or os_.get(n, 0)
+        # a state fed by constants only has no period here, though its readers give it one; an
+        # integrator with a reset or an outside start value has more hidden states than the gated form keeps
+        if per.get(n) is None and bt not in RATE_FREE or slow_ and bt == "DiscreteIntegrator" and (
+                str(p.get("ExternalReset", "none")).strip().lower() != "none" or
+                str(p.get("InitialConditionSource", "internal")).strip().lower() != "internal"):
+            raise G.GraphError("UNSUPPORTED_RATE", where, "%s in this form has no single-rate lowering" % bt)
+        if slow_ and bt not in RATE_FREE + RATE_GATED + G.DELAYS + G.MR_BLOCKS:
+            raise G.GraphError("UNSUPPORTED_RATE", where, "%s at another rate than the model's base step has no "
+                               "single-rate lowering" % bt)
         if ps.get(n, 1) > 1 and bt in ("DiscreteFir", "CounterLimited", "CounterFreeRunning", "DetectChange",
                                        "DetectIncrease", "DetectDecrease", "DiscreteIntegrator"):
             # internal state advances only on the block's hits: the engine gates its state updates
@@ -169,12 +203,13 @@ def lower(spec, hw=None, in_types=None):
             pi = ps[src[0]]
             x = ("SRC", src[0])
             if p["RateOptions"] != "Allow multirate processing":
-                # offset 0: enabled at step 0, the initial condition is never output -- the Hold starts at 0
+                # offset 0: enabled at step 0, the initial condition is never output (graph 19 of
+                # ran with one beyond the type) -- the Hold starts at 0
                 y = hold(n + "_y", x, enable(K * pi, o * pi), "0" if o == 0 else ic)
             elif o == 0:
                 # the hold is enabled at step 0, so the initial condition is never output -- and Simulink does not
-                # check it; carrying it into the Hold would let the Hold's overflow check refuse what fxgraph
-                # answers
+                # check it; recordings (two cases): this lowering carried it into
+                # the Hold, whose overflow check refused what fxgraph answers (fxcodegen PORT_TYPE_INVALID)
                 y = hold(n + "_y", x, enable(ps[n], 0), "0")
             else:
                 lt = hold(n + "_latch", x, enable(ps[n], o * pi), ic)

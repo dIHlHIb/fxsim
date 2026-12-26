@@ -1,0 +1,183 @@
+{
+ "command": "python3 -I engine/fxgraph < examples/10_blocks_mix.json",
+ "exit_code": 0,
+ "note": "Example output captured from fxsim.",
+ "stdout": {
+  "status": "ok",
+  "summary": {
+   "outputs": {
+    "y1": {
+     "type": "boolean",
+     "steps": 24,
+     "ones": 0
+    }
+   }
+  },
+  "compiled_types": {
+   "b1": "fixdt(1,18,9)",
+   "b2": "fixdt(1,18,9)",
+   "b3": "boolean",
+   "b4": "fixdt(1,32,17)",
+   "b5": "fixdt(1,16,4)",
+   "b6": "fixdt(0,18,7)",
+   "d5": "fixdt(0,18,7)",
+   "x2": "fixdt(1,8,6)",
+   "x3": "fixdt(1,8,6)",
+   "x4": "fixdt(1,6,3)",
+   "y1": "boolean"
+  },
+  "compiled_port_types": {},
+  "parameter_quantization": {
+   "design.blocks.b1.BreakpointsForDimension1[4]": {
+    "written": "2",
+    "type": "fixdt(1,8,6)",
+    "used": "1.984375",
+    "why": "saturated to the type's bound"
+   }
+  },
+  "outputs": {
+   "y1": {
+    "type": "boolean",
+    "bool": [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ]
+   }
+  },
+  "hw": {
+   "ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+  },
+  "hw_default": true,
+  "diagnostics": {
+   "summary": {
+    "blocks_wrapped": [],
+    "blocks_saturated": [
+     "b6"
+    ],
+    "total_wraps": 0,
+    "total_saturations": 1,
+    "blocks_divided_by_zero": [],
+    "first_event": [
+     0,
+     "b6",
+     "saturation"
+    ]
+   },
+   "definition": "an event = a value leaving the type of one of the block's quantisation points (its output, accumulator, product or cast) at that step, then wrapped or saturated as the block specifies (a Discrete-Time Integrator's state update at the step it was made); a block can count several per step; a counter's designed wrap-around is not an event; a division by zero (saturated by the dividend's sign) is counted apart; min / max = the block's output over the run",
+   "blocks": {
+    "d5": {
+     "wraps": 0,
+     "saturations": 0,
+     "first_wrap_step": null,
+     "first_saturation_step": null,
+     "divisions_by_zero": 0,
+     "first_division_by_zero_step": null,
+     "type": "fixdt(0,18,7)",
+     "min": 0.0,
+     "max": 1.0,
+     "stored_min": 0,
+     "stored_max": 128
+    },
+    "b1": {
+     "wraps": 0,
+     "saturations": 0,
+     "first_wrap_step": null,
+     "first_saturation_step": null,
+     "divisions_by_zero": 0,
+     "first_division_by_zero_step": null,
+     "type": "fixdt(1,18,9)",
+     "min": 0.0,
+     "max": 1.0,
+     "stored_min": 0,
+     "stored_max": 512
+    },
+    "b2": {
+     "wraps": 0,
+     "saturations": 0,
+     "first_wrap_step": null,
+     "first_saturation_step": null,
+     "divisions_by_zero": 0,
+     "first_division_by_zero_step": null,
+     "type": "fixdt(1,18,9)",
+     "min": -2.0,
+     "max": 0.546875,
+     "stored_min": -1024,
+     "stored_max": 280
+    },
+    "b3": {
+     "wraps": 0,
+     "saturations": 0,
+     "first_wrap_step": null,
+     "first_saturation_step": null,
+     "divisions_by_zero": 0,
+     "first_division_by_zero_step": null,
+     "type": "boolean",
+     "min": 0.0,
+     "max": 0.0
+    },
+    "b4": {
+     "wraps": 0,
+     "saturations": 0,
+     "first_wrap_step": null,
+     "first_saturation_step": null,
+     "divisions_by_zero": 0,
+     "first_division_by_zero_step": null,
+     "type": "fixdt(1,32,17)",
+     "min": -0.41015625,
+     "max": 1.5,
+     "stored_min": -53760,
+     "stored_max": 196608
+    },
+    "b5": {
+     "wraps": 0,
+     "saturations": 0,
+     "first_wrap_step": null,
+     "first_saturation_step": null,
+     "divisions_by_zero": 0,
+     "first_division_by_zero_step": null,
+     "type": "fixdt(1,16,4)",
+     "min": -4.0,
+     "max": 0.9375,
+     "stored_min": -64,
+     "stored_max": 15
+    },
+    "b6": {
+     "wraps": 0,
+     "saturations": 1,
+     "first_wrap_step": null,
+     "first_saturation_step": 0,
+     "divisions_by_zero": 0,
+     "first_division_by_zero_step": null,
+     "type": "fixdt(0,18,7)",
+     "min": 0.0,
+     "max": 0.0,
+     "stored_min": 0,
+     "stored_max": 0
+    }
+   }
+  },
+  "input_sha256": "c7b9f7da7a5820d6ae4ea1da04fc9580d8befb97c78e7a92689cae5950c7142c"
+ }
+}

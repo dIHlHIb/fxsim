@@ -5,17 +5,17 @@ consumer -- the C core protocol (fxgraph_lib._fmt_ins), the generated C (fxcodeg
 and the optimiser's cost counter (fxgopt_lib.inner_wl) --
 reads named fields instead of unpacking a positional tuple. The record states, explicitly:
   types       every type the block works in, with where it came from (explicit parameter, "Same as ...", inherited
-              rule) and the type as declared (for the cost counter);
+              rule of recordings) and the type as declared (for the cost counter);
   quantisation points  the fraction, the signed slope term, the interpolated value and the output conversion, each with
               its type, rounding and overflow handling (term_type is the definition the back ends read; the C core and ref/fxcore.py qs() derive the
-              same type themselves and are cross-checked against it);
+              same type themselves and are cross-checked against it -- recordings);
   integers    breakpoints, table values (and the table at the table's precision for the steps) as stored integers.
 Construction validates the record (types, lengths, ordering, value ranges), so a consumer never sees a half-built or
 inconsistent one; the records are frozen (fields are tuples)."""
 from dataclasses import dataclass, field
 
 RM_NAMES = ("Floor", "Ceiling", "Zero", "Nearest", "Round", "Convergent")
-MAX_WL = 4096   # = fxgraph_lib.MAX_WL
+MAX_WL = 4096   # = fxgraph_lib.MAX_WL (checked by the regression check)
 
 
 class PlanError(Exception):
@@ -30,8 +30,8 @@ def _need(cond, what):
 def _type(t, what):
     _need(isinstance(t, tuple) and len(t) == 3 and all(isinstance(v, int) and not isinstance(v, bool) for v in t),
           "%s must be an (s, w, f) tuple of ints, got %r" % (what, t))
-    # the front end's word-length contract (fxgraph_lib.MAX_WL: a wider input the Python path accepts must not
-    # become INTERNAL here)
+    # the front end's word-length contract (fxgraph_lib.MAX_WL; recordings: a 257-bit input the Python path
+    # accepts became INTERNAL here)
     _need(t[0] in (0, 1) and 1 <= t[1] <= MAX_WL, "%s %r: signedness 0/1 and word 1..%d" % (what, t, MAX_WL))
     return t
 
@@ -142,7 +142,7 @@ class LutIndex:
 def _named_word(declared, source, compiled, out_type):
     """The word a lookup's intermediate type parameter names (hardware cost by the
     user's design, one design written two ways costs the same): the declared type; 'Same as output' names the
-    output type (so 'Same as output' and the output type written out cost the same); the internal rule
+    output type ('Same as output' and the output type written out cost 134 and 146); the internal rule
     its compiled result. Not the word the engine computes in (12 bits declared run in a 16-bit word here)."""
     if declared is not None:
         return declared[1]
@@ -185,7 +185,7 @@ class LutLinear:
     magnitude_slope: bool = False
     # with an inherited fraction type a fraction that rounds to 1 is 1 (not saturated below it)
     frac_carry: bool = False
-    frac_round1_stop: bool = False   # a fraction rounding to 1 stops the run (unsupported)
+    frac_round1_stop: bool = False   # a fraction rounding to 1 stops the run (unrecorded)
     # a falling segment with a fraction above 0 stops the run (ref/fxcore.py lut1d_asic_sat_fall_stop)
     fall_stop: bool = False
     op: str = field(default="LUTL", init=False)
@@ -225,7 +225,7 @@ class LutLinear:
 
     def stored_bits(self):
         """Cost counter: entries x (table word + breakpoint word) + the intermediate and fraction words as compiled
-        -- declared or inherited (one design written two ways costs the same)."""
+        -- declared or inherited (one design written two ways costs the same; recordings had 134 with the library default 'Same as output' against 146 with the same type written out)."""
         return len(self.bps) * (_word(self.table_type, "table type") + self.bp_type[1]) + \
             _named_word(self.intermediate_declared, self.intermediate_source, self.intermediate, self.out_type) + \
             (self.frac_declared or self.frac_type)[1]
@@ -258,6 +258,7 @@ class Lut2D:
     tab_steps: tuple = ()           # linear: row-major table at fraction max(table, intermediate)
     dsh: int = 0
     table_conv: tuple = None        # table -> output (index) / intermediate (linear) before wrap / saturation
+    frac_round1_stop: bool = False  # a fraction below 1 rounding to 1 hands the run to the Python path, which stops there
     op: str = field(default="LUT2", init=False)
 
     def __post_init__(self):
@@ -322,13 +323,14 @@ class Lut2D:
         if not self.linear:
             return (0, 0, 1, 0, 0, 0, 1, 1, 0, 0), "0 0 1 64 0", [0] * len(self.tab)
         ft, it = self.frac_type, self.intermediate
-        return (ft[2], ft[0], ft[1], self.rm, 1 if self.saturate else 0, it[0], it[1], 1 if self.use_last else 0,
+        return (ft[2], ft[0], ft[1], self.rm, 1 if self.saturate else 0, it[0], it[1],
+                (1 if self.use_last else 0) | (8 if self.frac_round1_stop else 0),
                 it[2], self.dsh), self.out_cast, list(self.tab_steps)
 
     def stored_bits(self):
         n1, n2 = len(self.bps[0]), len(self.bps[1])
         c = n1 * n2 * _word(self.table_type, "table type") + n1 * self.bp_types[0][1] + n2 * self.bp_types[1][1]
-        if self.linear:   # (the type each rule names)
+        if self.linear:   # (the type each rule names -- recordings)
             c += _named_word(self.intermediate_declared, self.intermediate_source, self.intermediate, self.out_type) + \
                 (self.frac_declared or self.frac_type)[1]
         return c

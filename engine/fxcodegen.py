@@ -287,6 +287,9 @@ def _emit(op, sl, rest, S):
                 "%s = cst(y, %s); }" % (d, _ct(r.out_cast))]
     if op == "LUT2":
         r = rest
+        if getattr(r, "frac_round1_stop", False):   # the engine stops at that event
+            raise CodegenError("UNSUPPORTED", "design.blocks." + r.block, "2-D lookup whose interpolation fraction may "
+                               "round to 1 where Simulink's behaviour is not recorded: no generated code")
         mode, sh, bints, tab = r.mode, r.shifts, r.bps, r.tab
         (ff, fs, fw, rm, sat, its, itw, ulast, _itf, dsh), outc, tabT = r.core_fields()
         n1, n2 = len(bints[0]), len(bints[1])
@@ -361,7 +364,8 @@ def label(name):
 
 
 def _refuse_strict(d, exc):
-    """Generated code cannot stop a run, so a design whose Multiport Switch stops Simulink on an out-of-range control -- which the engine
+    """recordings (an engine refusal previously accepted by code generation): generated code cannot
+    stop a run, so a design whose Multiport Switch stops Simulink on an out-of-range control -- which the engine
     stops on too -- is refused, in range or not."""
     rd = getattr(d, "runtime_diag", None)
     if rd:
@@ -374,7 +378,7 @@ def _refuse_strict(d, exc):
 def generate(d, outputs, point_names=None, batch=False, allow_strict=False):
     """C source for compiled design d recording `outputs` (block names). The program also reports the first
     quantisation point that left its type ("OVERFLOW step block_index", blocks listed in point_names).
-    batch=True (used by fxprove): stdin K, then K cases "D-delay initial values, n, inputs";
+    batch=True (verification, engine/verify_*.py): stdin K, then K cases "D-delay initial values, n, inputs";
     stdout one line per case "CASE k OK" or "CASE k OVERFLOW step block_index", no output values."""
     if (getattr(d, "hdl_info", None) or {}).get("valid_guards"):
         # an HDL NCO with LUTCompress on was recorded with valid always 1; the engine refuses a valid

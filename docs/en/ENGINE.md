@@ -1,15 +1,16 @@
 # The engine: semantics, execution paths, limits
 
-What happens inside `engine/fxgraph` (and inside fxopt / fxcert, which use the same engine), and the settings that
+**This release answers designs with one sample rate, whose signals are real scalars or plain vectors (no complex values, no rows, columns or matrices) with integer, binary-point, Boolean, `double` or `single` types (no slope and bias), and without conditions:** no rate changers, no enabled, triggered, resettable or action parts, no block with an enable, reset, trigger or external-initial-value port, no MATLAB Function block, and no scripts. A design with any of these is refused, with the block and the parameter named.
+
+A form described on this page can still be refused: a design is answered only when each option and each class of value at its blocks, and at a block with several inputs the classes of the first two input types, stand in at least three recordings. The exact word lengths, and the combination of options, may never have been recorded together. Not in this count, but checked by rules of their own: sample times, port numbers, Terminator blocks and written type strings. What only changes the look of a block (position, colour, font) is not counted either. The message names the block and, where one is the cause, the parameter.
+
+What happens inside `engine/fxgraph`, and the settings that
 control it. Ground rules: [README.md](README.md); the request: [GRAPH.md](GRAPH.md).
 
 ## Semantics
 
 A design is a discrete, fixed-step, single-tasking block diagram, simulated as Simulink does with the
-`FixedStepDiscrete` solver.
-Multirate designs follow Simulink's `SingleTasking` mode by default (`hw.SolverMode`, see README); `Auto` (multitasking
-for a multirate model) is simulated for the recorded block types, with an Upsample's output one slow period later and
-direct connections between different sample times rejected; `MultiTasking` is refused.
+`FixedStepDiscrete` solver; the step is the one sample time of the design.
 
 1. **Compile** (once per request). Inport types come from the input records. Explicit types are taken as written;
    inherited types follow Simulink's rules for each block (internal rule, same as input, same as first input, ...)
@@ -19,39 +20,39 @@ direct connections between different sample times rejected; `MultiTasking` is re
    would depend on where the resolution starts, `UNSUPPORTED`. Parameters (gains, limits, initial conditions,
    coefficients, tables) are then quantised into their types.
 2. **Schedule**. Blocks are ordered by data dependence; a Unit Delay / Delay outputs its state, so it breaks a
-   loop. Ties are ordered by name, so the order is deterministic (`schedule` in the result). A loop of direct-feedthrough blocks
+   loop. Ties are ordered by name, so the order is deterministic. A loop of direct-feedthrough blocks
    is `ALGEBRAIC_LOOP`. A Discrete-Time Integrator (Forward Euler) has no direct feedthrough
    either: a loop closed through it runs, the integrator being updated after its input and read as its state.
-3. **Run**. At each step every block computes its output in schedule order with exact integer arithmetic on stored
+3. **Run**. At each step every block computes its output in that order with exact integer arithmetic on stored
    integers: products and sums in their accumulator types, rounding (`Floor`, `Ceiling`, `Zero`, `Nearest`, `Round`,
    `Convergent`, `Simplest`) and overflow handling (wrap, or saturate with `SaturateOnIntegerOverflow: "on"`) exactly
-   where the block applies them. State blocks update at the end of the step.
+   where the block applies them. A Product of three or more inputs multiplies in pairs from the left; each partial product is
+   cast to the output type. State blocks update at the end of the step.
 
-Multirate designs are lowered to the base step (the greatest common divisor of the periods): a slow block runs on
-the steps of its own sample hits and holds its output in between, exactly as Simulink's sample-and-hold semantics.
-Outputs are reported at their own sample times.
-
-Admission follows configurations and parameter ranges verified against Simulink. Ranges can include untested combinations. A refusal gives its code and reason. The refusals are part of the contract, not missing features to work around.
+Admission follows recorded R2026b configurations and parameter ranges. Ranges can include untested combinations. A refusal gives its code and reason. The refusals are part of the contract, not missing features to work around.
 
 ## Execution paths
 
 | Path | Used when | Notes |
 |---|---|---|
-| C core (`engine/fxgraph_core`) | Supported single-rate shapes and multirate designs the engine can lower to C | Supports diagnostics for supported single-rate designs. Forced C can refuse a shape even when its arithmetic fits. |
-| Python path | Explicit Python, wide fixed-point intermediates, unsupported C shapes in auto mode, multirate diagnostics and supported floating-point signals | Fixed-point word lengths up to 4096 bits, subject to block-specific limits. |
+| C core (`engine/fxgraph_core`) | Supported shapes the engine can lower to C | Supports diagnostics. Forced C can refuse a shape even when its arithmetic fits. |
+| Python path | Explicit Python, wide fixed-point intermediates, unsupported C shapes in auto mode and supported floating-point signals | Fixed-point word lengths up to 4096 bits, subject to block-specific limits. |
 
-Check `summary.engine` or `metrics.engine` for the path used. See [execution shapes](GRAPH.md#python-path-only) for forced-C exceptions. A `CORE_FAILED` result reports a C-core defect.
+For some designs that were recorded earlier, listed in `engine/recorded_restore.json`, the present engine is not used: an earlier one, kept whole in `engine/frozen_*`, computes the answer from your samples. No outputs are stored there, and the reply does not say that this path was taken.
+
+To be sure of the path, ask for it (`"engine": "c"` or `"python"`). See [execution shapes](GRAPH.md#python-path-only) for forced-C exceptions. A `CORE_FAILED` result reports a C-core defect.
 
 The C core is built by `sh engine/build.sh` (the system C compiler, C99, no other dependencies). Without it, `auto`
-falls back to the Python path; `CORE_UNAVAILABLE` (fxopt) means the core is needed and missing.
+falls back to the Python path; `CORE_UNAVAILABLE` means the core is needed and missing.
 
 ## Limits
 
 | Limit | Value | When exceeded |
 |---|---|---|
-| word length of any type | 1..4096 bits (signed types at least 2) | `BAD_TYPE` / `UNSUPPORTED_WIDTH` |
+| word length of a written type; of an input or an inherited type | 1..128 bits; 1..4096 bits (signed types at least 2) | `BAD_TYPE` / `UNSUPPORTED_WIDTH` |
 | blocks per design | 100,000 | `LIMIT_EXCEEDED` |
 | steps per run | 10,000,000 | `LIMIT_EXCEEDED` |
+| steps times expanded blocks per request | `FXGRAPH_MAX_WORK`, default 300,000,000 | `LIMIT_EXCEEDED` |
 | time per request | `FXGRAPH_TIMEOUT_S`, default 600 s | `TIMEOUT` |
 | process data-segment limit, where the host supports it | `FX_MEM_BYTES`, default 4 GiB for fxgraph | `OOM` on a handled allocation failure |
 
@@ -62,18 +63,13 @@ Individual blocks have narrower limits. For example, MinMax supports input, outp
 | Variable | Effect |
 |---|---|
 | `FXGRAPH_TIMEOUT_S` | per-request time limit of fxgraph |
-| `FX_MEM_BYTES` | requested data-segment limit for fxgraph, fxopt, fxcert, fxslx and fxexport |
-| `FXOPT_WORKERS` | caps fxopt's default number of evaluation processes |
+| `FX_MEM_BYTES` | requested data-segment limit for fxgraph and fxexport |
 | `FXGRAPH_ERRLOG`, `FXGRAPH_RUNLOG`, `FXGRAPH_RESULTS` | paths of fxgraph's error log, run log and the directory of `detail: "summary"` result files (defaults under `runs/`; `/dev/null` turns a log off) |
 
 ## Determinism and logs
 
-- Compare deterministic outputs on the same build and supported platform. README lists platform-sensitive floating-point cases. fxopt's result
-  additionally depends only on its own request fields (`settings.non_default` lists any non-default internal
-  setting; it should be empty), not on the number of processes; `deterministic: false` marks a result cut short by
-  a time limit.
+- Compare deterministic outputs on the same build and supported platform. [The known limits](../../KNOWN_LIMITS.md) list platform-sensitive floating-point cases.
 - Requests are independent: no state is shared between processes, so any number may run at once.
-- Errors are always reported in the reply. The tools may also keep diagnostic logs under `runs/` (for example
-  fxgraph's run log `runs/graph_runs.jsonl`, or `fxopt_errors.jsonl` and `slx_errors.jsonl`), but these logs are
-  incomplete: the fxgraph and fxexport command lines, for example, log no errors. The logs are for diagnosis only;
-  no tool reads them back.
+- fxgraph appends one line per run to `runs/graph_runs.jsonl` (status, request hash, time, the summary) and one per error to
+  `runs/graph_errors.jsonl`; fxexport keeps no log. The logs hold names of blocks and outputs, ranges of values and error messages,
+  and with `"detail": "summary"` the whole reply is saved. They stay on your computer until you delete them; no tool reads them back.

@@ -1,0 +1,8 @@
+{"design": {"blocks": {
+   "x": {"type": "Inport", "SampleTime": "1", "OutDataTypeStr": "fixdt(1,8,2)"},
+   "S": {"type": "Sum", "Inputs": "++", "OutDataTypeStr": "fixdt(1,8,2)", "AccumDataTypeStr": "fixdt(1,8,2)", "RndMeth": "Floor", "SaturateOnIntegerOverflow": "off"},
+   "D": {"type": "UnitDelay", "InitialCondition": "0"},
+   "y": {"type": "Outport"}},
+  "lines": [{"src": "x", "dst": "S"}, {"src": "D", "dst": "S", "dport": 2}, {"src": "S", "dst": "D"}, {"src": "S", "dst": "y"}]},
+ "inputs": {"x": {"s": 1, "wl": 8, "fl": 2, "ints": [124, 8]}},
+ "name": "accumulator", "out": "runs/accumulator"}

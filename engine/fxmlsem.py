@@ -1,10 +1,10 @@
-"""MATLAB Function v1 subset: semantics.
+"""MATLAB Function v1 subset: semantics, from recordings (recorded rules).
 
 compile(text, in_types, chart) -> Program: a static type pass over the syntax tree of engine/fxmlfn.py (types are
 fixed at compile time, as Simulink fixes them: a variable keeps the type of its first assignment, branches and loops
 must agree), then Program.step(inputs) evaluates one sample with exact integers. Types:
   ("fi", s, wl, fl)   fixed point          ("int", cls)   int8 ... uint32       ("bool",)
-Every rule below is supported; anything else is refused with UNSUPPORTED_MATLAB (code, line) at compile:
+Every rule below is one recordings show; anything else is refused with UNSUPPORTED_MATLAB (code, line) at compile:
   default fimath Nearest (half up) / Saturate; EmlDefaultFimath 'Other:UserSpecified' with InputFimath Floor / Wrap
   replaces it for fi(), y(:) = and fimath(a); products and sums are full precision; fi +/- double constant: the
   constant in the fi's own type; fi * double constant: the constant with the fi's word length, best precision;
@@ -12,7 +12,8 @@ Every rule below is supported; anything else is refused with UNSUPPORTED_MATLAB 
   int + fi: the int as sfixN_En0; TreatAsFi 'Fixed-point & Integer' makes integer inputs fi; int16(fi) etc. round
   half away from zero and saturate; bitshift left saturates or wraps by the fimath, right is arithmetic; bitsll wraps;
   bitsrl logical; bitsra arithmetic; bitsliceget / bitconcat / bitget unsigned; bitset keeps the type; bitand / bitor /
-  bitxor need equal types; min / max exact in the union type; abs and unary minus keep the type and saturate or wrap by the fimath; comparisons are exact."""
+  bitxor need equal types; min / max exact (the result type taken only where the first operand's type is also the
+  union type); abs and unary minus keep the type and saturate or wrap by the fimath; comparisons are exact."""
 import math
 from fractions import Fraction
 
@@ -21,6 +22,7 @@ import fxmlfn as P
 INT_CLASSES = {"int8": (1, 8), "int16": (1, 16), "int32": (1, 32), "uint8": (0, 8), "uint16": (0, 16),
                "uint32": (0, 32)}
 NEAREST_SAT = ("Nearest", "Saturate")
+POWER_LINE = False   # c ^ -n whose double is not the exact value, beyond 10^-1: open (True) once a native line shows it (see LINE, fxsim/_marray.py)
 HDLFIMATH = ("Floor", "Wrap")     # hdlfimath: Floor / Wrap, full-precision products / sums
 
 
@@ -108,7 +110,7 @@ def tstr(t):
 
 def _best_fl(c, s, wl):
     """Best-precision fraction length of constant c in a word of wl bits: the largest with which c fits, one less
-    when c rounded to nearest there would overflow the word (e.g. 0.99999 in 16 bits is 1.0 at
+    when c rounded to nearest there would overflow the word (recorded: 0.99999 in 16 bits is 1.0 at
     2^-14, not 32767 at 2^-15)."""
     fl = _best_fl_fit(c, s, wl)
     lo, hi = _rng(s, wl)
@@ -181,7 +183,7 @@ class Program:
         # the main function's inputs that are integer classes, made fi by 'Fixed-point & Integer' --
         # fi() of a value built from them keeps the integer rule (Nearest / Saturate), not the block fimath
         self.int_inputs = {nm for nm, t in zip(self.main["inputs"], in_types) if self.int_as_fi and base(t)[0] == "int"}
-        # unsigned - unsigned is supported only under the default fimath with no fimath anywhere in
+        # unsigned - unsigned is recorded only under the default fimath with no fimath anywhere in
         # the function (no fimath / hdlfimath / setfimath call, no string argument such as 'OverflowAction')
         def _fm_free(x):
             if isinstance(x, dict):
@@ -200,10 +202,13 @@ class Program:
         # it travels through + and *; two different ones are refused, as by Simulink)
         self.fa = {}
         # (function, variable) -> the value of a double variable that holds a compile-time constant (assigned once,
-        # at the top level of its function: k = a.WordLength - 4)
+        # at the top level of its function: k = a.WordLength - 4, recordings)
         self.dconst = {}
+        self.rough = {}   # (function, variable) -> the expression it was assigned (_exact_constant)
         self.fmvar = {}     # (function, variable) -> the fimath a variable F = hdlfimath holds
         env = dict(zip(self.main["inputs"], self.in_types))
+        # (function, variable) -> a vector's shape: True a column, False a row (_column)
+        self.col = {(self.main["name"], k): True for k, v in env.items() if v[0] == "vec"}
         env = self._block(self.main, self.main["body"], env, set())
         self.out_types = []
         for k, o in enumerate(self.main["outputs"]):
@@ -212,7 +217,7 @@ class Program:
             t = env[o]
             want = out_types[k] if out_types and k < len(out_types) else None
             if want is not None and t[0] == "vec":
-                _refuse(self.main["line"], "a declared type on the vector output %s (not supported yet)" % o)
+                _refuse(self.main["line"], "a declared type on the vector output %s (not recorded)" % o)
             if want is not None and want != t:
                 _refuse(self.main["line"], "output %s has type %s, the port is declared %s (Simulink: incompatible "
                         "variable types; convert in the code)" % (o, tstr(t), tstr(want)))
@@ -234,46 +239,64 @@ class Program:
                 if vt is None:
                     _refuse(s["line"], "%s(...) = before %s has a type" % (nm, nm), "BAD_MATLAB")
                 if vt[0] != "vec":
-                    _refuse(s["line"], "indexing the scalar %s (not supported yet)" % nm)
+                    _refuse(s["line"], "indexing the scalar %s (not recorded)" % nm)
                 kind, val = self._index(f, s["index"], env, s["line"], vt[1], nm)
+                if self.fa.get((f["name"], nm)) is not None:
+                    _refuse(s["line"], "%s(...) = into a vector that carries its own fimath (not recorded)" % nm)
                 t = self._type(f, s["expr"], env, s["line"])
                 et = vt[2]
                 if s["expr"].get("_fa") is not None:
-                    _refuse(s["line"], "%s(...) = a value carrying its own fimath (not supported yet)" % nm)
+                    _refuse(s["line"], "%s(...) = a value carrying its own fimath (not recorded)" % nm)
+                self._exact_constant(f, s["expr"], env, s["line"])
+                if kind == "range" and t[0] == "vec" and s["expr"].get("_col") is not None and \
+                        self.col.get((f["name"], nm), s["expr"]["_col"]) != s["expr"]["_col"]:
+                    _refuse(s["line"], "%s(%d:%d) = a column into a row, or the other way round: not supported (not recorded)"
+                            % (nm, val[0], val[1]))
                 if kind == "range":
                     if t[0] != "vec" or t[1] != val[1] - val[0] + 1 or t[2] != et:
-                        _refuse(s["line"], "%s(%d:%d) = %s (supported: a slice of the same element type)"
+                        _refuse(s["line"], "%s(%d:%d) = %s (recorded: a slice of the same element type)"
                                 % (nm, val[0], val[1], tstr(t)))
                 elif t[0] == "vec" or not (t[0] in ("fi", "int", "dbl") and et[0] in ("fi", "int") or
                                            t == et == ("bool",)):
-                    _refuse(s["line"], "%s(k) = a %s into a %s element (not supported yet)" % (nm, tstr(t), tstr(et)))
+                    _refuse(s["line"], "%s(k) = a %s into a %s element (not recorded)" % (nm, tstr(t), tstr(et)))
                 elif et[0] == "int" and t not in (et, ("dbl",)):
-                    _refuse(s["line"], "%s(k) = a %s into a %s element (not supported yet)" % (nm, tstr(t), tstr(et)))
+                    _refuse(s["line"], "%s(k) = a %s into a %s element (not recorded)" % (nm, tstr(t), tstr(et)))
                 s["_ix"] = (kind, val)
                 s["_t"] = vt
             elif op == "assign":
                 nm = s["target"]
                 ex = s["expr"]
+                if s["whole"]:
+                    self._exact_constant(f, ex, env, s["line"])
+                elif isinstance(ex, dict) and ex.get("op") in ("+", "-", "*", "neg", "var"):
+                    self.rough[(f["name"], nm)] = __import__("copy").deepcopy(ex)
                 t = self._type(f, ex, env, s["line"])
                 fa = ex.get("_fa")
                 key = (f["name"], nm)
                 if s["whole"]:
                     if fa is not None or self.fa.get(key) is not None:
                         _refuse(s["line"], "%s(:) = with a value or variable that carries its own fimath (not "
-                                "supported)" % nm)
+                                "recorded)" % nm)
                 else:
                     if key in self.fa and self.fa[key] != fa or (key in self.types and key not in self.fa
                                                                  and fa is not None):
-                        _refuse(s["line"], "%s gets values with different fimaths (not supported yet)" % nm)
+                        _refuse(s["line"], "%s gets values with different fimaths (not recorded)" % nm)
                     self.fa[key] = fa
                 if s["whole"]:
                     if t[0] == "vec" or env.get(nm, ("",))[0] == "vec":
-                        _refuse(s["line"], "%s(:) = with a vector (not supported yet)" % nm)
+                        _refuse(s["line"], "%s(:) = with a vector (not recorded)" % nm)
                     if t[0] not in ("fi", "int", "dbl") and not (t == ("bool",) and env.get(nm) == ("bool",)):
                         # (st.b(:) = ~st.b, st.b(:) = true -- a boolean into a boolean)
                         _refuse(s["line"], "%s(:) = of a %s" % (nm, tstr(t)))
                     if nm not in env:
                         _refuse(s["line"], "%s(:) = before %s has a type" % (nm, nm), "BAD_MATLAB")
+                    if env[nm][0] == "int" and t == ("dbl",):
+                        # n(:) = 0 keeps the class of n: the double is converted as int32(0) does (native)
+                        v_ = self._fold(f, ex, env)
+                        if v_ is not None and not isinstance(v_, bool):   # (a variable that holds one constant)
+                            ex = {"op": "num", "text": str(v_)} if v_ >= 0 else {"op": "neg", "args": [{"op": "num", "text": str(-v_)}]}
+                        s["expr"] = ex = {"op": "call", "name": tstr(env[nm]), "args": [ex], "line": s["line"], "col": s.get("col", 1)}
+                        t = self._type(f, ex, env, s["line"])
                     if env[nm][0] != "fi" and t != env[nm]:
                         _refuse(s["line"], "%s(:) = for a non fixed-point variable of another type" % nm)
                     s["_t"] = env[nm]
@@ -284,6 +307,11 @@ class Program:
                         _refuse(s["line"], "struct mismatch: the field %s is %s, %s.%s is %s (Simulink: incompatible "
                                 "field types)" % (nm, tstr(old), s["_struct_copy"], nm.split(".", 1)[1], tstr(t)),
                                 "BAD_MATLAB")
+                    if ex.get("_col") is not None:
+                        if self.col.get(key, ex["_col"]) != ex["_col"]:
+                            _refuse(s["line"], "%s is a row and gets a vector port (a column), or the other way round: "
+                                    "another size in MATLAB" % nm, "BAD_MATLAB")
+                        self.col[key] = ex["_col"]
                     self._fix(f, nm, t, s["line"], env)
                     env[nm] = t
                     if t == ("dbl",) and stmts is f["body"] and self._assign_count(f, nm) == 1:
@@ -293,13 +321,13 @@ class Program:
                     if t == ("fm",):
                         if stmts is not f["body"] or self._assign_count(f, nm) != 1:
                             _refuse(s["line"], "a fimath variable assigned more than once or in a branch (not "
-                                    "supported)")
+                                    "recorded)")
                         if ex.get("op") == "var" and (f["name"], ex["name"]) in self.fmvar:
                             self.fmvar[key] = self.fmvar[(f["name"], ex["name"])]
                         elif ex.get("op") == "call" and ex.get("_fm") is not None:
                             self.fmvar[key] = ex["_fm"]
                         else:
-                            _refuse(s["line"], "a fimath variable from %s (supported: F = hdlfimath)"
+                            _refuse(s["line"], "a fimath variable from %s (recorded: F = hdlfimath)"
                                     % (ex.get("name") or ex.get("op")))
             elif op == "nop":
                 pass
@@ -308,13 +336,14 @@ class Program:
                 for cond, body in s["arms"]:
                     ct = self._type(f, cond, env, s["line"])
                     if ct[0] in ("fi", "int"):
-                        # `if a` with a fixed-point a is true when a ~= 0
+                        # recordings: `if a` with a fixed-point a is true when a ~= 0
                         _nonzero(cond)
                         ct = self._type(f, cond, env, s["line"])
                     if ct[0] not in ("bool",):
-                        _refuse(s["line"], "an if condition of type %s (only boolean, fixed-point or integer conditions are supported)" % tstr(ct))
+                        _refuse(s["line"], "an if condition of type %s is not supported (supported: a boolean, fixed-point or "
+                                "integer condition)" % tstr(ct))
                     e2 = dict(env)
-                    # a persistent typed in an earlier arm (`if isempty(c), c = fi(...);
+                    # recordings (recordings row): a persistent typed in an earlier arm (`if isempty(c), c = fi(...);
                     # else c(:) = c + a;`) has that type in the later arms -- its type is the program's, not the path's
                     for b_ in branches:
                         for k_, v_ in b_.items():
@@ -402,8 +431,15 @@ class Program:
                     abs(b) > 64 or (a == 0 and b < 0):
                 return None
             v = a ** int(b)
-            # MATLAB computes it in double: fold only when that is exact (10 ^ -1 is the literal 0.1 the engine
-            # already reads as 1/10; 3 ^ 40 is not a double)
+            if b < 0:
+                # the double MATLAB holds, the exact value rounded once: 10^-1 is the literal 0.1 (native: fi(10^-1,0,64,64) ends in 955264).
+                # Where that double is not the exact value only 10^-1 is recorded: the others are not folded
+                try:
+                    r = Fraction(float(v))
+                except OverflowError:
+                    return None
+                return r if r == v or (a, b) == (10, -1) or POWER_LINE else None
+            # MATLAB computes it in double: fold only when that is exact (3 ^ 40 is not a double)
             if v.denominator & (v.denominator - 1) == 0 and Fraction(float(v)) != v:
                 return None
             return v
@@ -422,7 +458,7 @@ class Program:
             v = self._fold(f, e["args"][0], env)
             if v is None or isinstance(v, bool):
                 return None
-            # the smallest p with 2^p >= |v| (nextpow2(0) = 0); e.g. nextpow2(100) = 7
+            # the smallest p with 2^p >= |v| (nextpow2(0) = 0); recordings: nextpow2(100) = 7
             a, p_ = abs(v), 0
             if a == 0:
                 return Fraction(0)
@@ -441,17 +477,53 @@ class Program:
             return self.dconst[(f["name"], e["name"])]
         return None
 
+    def _exact_constant(self, f, e, env, line):
+        """Refuse c1 * c2, c1 + c2, c1 - c2 of two constants which the double MATLAB computes does not hold exactly (0.29 * 100 is
+        28.999999999999996): the two forms of this engine work such an expression out exactly (CROSS_10_11 X4)."""
+        if isinstance(e, dict) and e.get("op") == "var" and (f["name"], e["name"]) in self.rough:
+            was = self.rough.pop((f["name"], e["name"]))      # (n = n + 1 names itself)
+            self._exact_constant(f, was, env, line)
+            self.rough[(f["name"], e["name"])] = was
+        if not isinstance(e, dict) or e.get("op") not in ("+", "-", "*", ".*", "neg"):
+            return
+        for x in e.get("args", []):
+            self._exact_constant(f, x, env, line)
+        if e["op"] == "neg":
+            return
+        a, b = (self._fold(f, x, env) for x in e["args"])
+        if a is None or b is None or isinstance(a, bool) or isinstance(b, bool):
+            return
+        op = "*" if e["op"] == ".*" else e["op"]
+        v = self._fold(f, dict(e, op=op), env)      # the double
+        r = a + b if op == "+" else a - b if op == "-" else a * b      # the interpreter
+        d = self._decimal(f, e, env)      # the compiled form
+        if v is None or r != v or d is None or Fraction(float(d)) != v:
+            _refuse(line, "arithmetic of two constants whose result is rounded in double (0.29*100 is 28.999999999999996) is not "
+                    "supported here; write the result as one number")
+
+    def _decimal(self, f, e, env):
+        if e["op"] == "num":
+            return Fraction(e["text"])
+        if e["op"] == "neg":
+            v = self._decimal(f, e["args"][0], env)
+            return None if v is None else -v
+        if e["op"] in ("+", "-", "*", ".*"):
+            a, b = (self._decimal(f, x, env) for x in e["args"])
+            return None if a is None or b is None else a + b if e["op"] == "+" else a - b if e["op"] == "-" else a * b
+        v = self._fold(f, e, env)
+        return None if v is None or isinstance(v, bool) else v
+
     def _cint(self, f, e, env, line, log2_trunc=False):
         """An integer constant argument (fi / numerictype parameters), folded (_fold)."""
         v = self._fold(f, e, env)
         if v is None or isinstance(v, bool):
             return _int_const(e, line)
         if v.denominator != 1 and v > 0 and log2_trunc and e.get("op") == "call" and e.get("name") == "log2":
-            # fi(a, 1, 16, log2(100)) is sfix16_En6 (6.64 -> 6, no error); supported
+            # fi(a, 1, 16, log2(100)) is sfix16_En6 (6.64 -> 6, no error); recorded
             # for a positive log2 directly as the argument only
             return int(v)
         if v.denominator != 1 and any(n.get("op") == "call" and n.get("name") == "log2" for n in P._nodes(e)):
-            _refuse(line, "a non-integer log2(...) inside a larger expression as an integer argument (supported: "
+            _refuse(line, "a non-integer log2(...) inside a larger expression as an integer argument (recorded: "
                     "log2 directly as the fraction length)")
         if v.denominator != 1:
             _refuse(line, "an integer constant is required here", "BAD_MATLAB")
@@ -465,12 +537,35 @@ class Program:
         if e["op"] not in ("var", "index", "+", "-", "*", ".*", "concat") and not (
                 e["op"] == "call" and e.get("_vec_ok")) and any(
                 isinstance(x, dict) and x.get("_t", ("",))[0] == "vec" for x in e.get("args", [])):
-            _refuse(line, '%s on a vector (supported: element-wise + -.*, vector * scalar and x(k) '
+            _refuse(line, '%s on a vector (recordings show element-wise + -.*, vector * scalar and x(k) '
                     "only)" % (e.get("name") or e["op"]))
         if e["op"] in ("+", "-", "*", ".*") and self._ct:
             e["_ctc"] = self._ct
         e["_fa"] = self._fa_expr(f, e, line)
+        e["_col"] = self._column(f, e, t, line)
         return t
+
+    def _column(self, f, e, t, line):
+        """True for a column vector (a vector port), False for a row built in the code, None for a scalar or unknown."""
+        if t[0] != "vec":
+            return None
+        op, args = e["op"], e.get("args", [])
+        if op == "var":
+            return self.col.get((f["name"], e["name"]))
+        if op == "index":
+            return self.col.get((f["name"], e["base"]["name"]))
+        if op == "concat":
+            return len(args) == 1 and args[0].get("_col") is True
+        if op == "call" and e["name"] in self.funcs:
+            g = self.funcs[e.get("_spec", e["name"])]
+            return self.col.get((g["name"], g["outputs"][0]))
+        if op == "call" and e["name"] in ("zeros", "false"):
+            return False
+        got = {x.get("_col") for x in args if isinstance(x, dict)} - {None}
+        if len(got) > 1:
+            _refuse(line, "a vector port (a column) and a row built in the code in one operation: MATLAB makes a matrix of "
+                    "the two; not supported")
+        return got.pop() if got else None
 
     def _fa_expr(self, f, e, line):
         """The non-default fimath a value carries (None: the default / block fimath)."""
@@ -494,12 +589,17 @@ class Program:
                 cv = _const_value(c, line)
                 if real(ct, quant(cv, ct, NEAREST_SAT)) != cv:
                     _refuse(line, "a constant that is not exact in %s with an operand carrying its own fimath (its "
-                            "rounding there is not supported yet)" % tstr(ct))
+                            "rounding there was not recorded)" % tstr(ct))
             return fa
         if op in ("==", "~=", "<", "<=", ">", ">=", "&&", "||", "&", "|", "not"):
             return None
         if op == "call":
             nm = e["name"]
+            if nm in self.funcs:
+                g = self.funcs[e.get("_spec", nm)]
+                if any(self.fa.get((g["name"], o)) is not None for o in g["outputs"]):
+                    _refuse(line, "a value of the local function %s that carries its own fimath (not recorded); apply "
+                            "removefimath() to it inside the function" % nm)
             if nm == "fi":
                 if e.get("_fm_explicit"):
                     return e["_fm"] if e["_fm"] not in (None, self.default_fm) else None
@@ -508,8 +608,8 @@ class Program:
                     nm in INT_CLASSES:
                 return None
         if any(x is not None for x in fas):
-            _refuse(line, "%s of a value that carries its own fimath (only +, -, *, fi() and removefimath() are "
-                    "supported)" % (e.get("name") or op))
+            _refuse(line, "%s of a value that carries its own fimath (only +, -, *, fi() and removefimath() were "
+                    "recorded)" % (e.get("name") or op))
         return None
 
     def _type_inner(self, f, e, env, line):
@@ -529,10 +629,10 @@ class Program:
                 return self._power(f, e, env, line)
             if op == "prop":
                 if e["name"] == "numerictype":
-                    _refuse(line, "x.numerictype outside fi(x, x.numerictype, ...) (not supported yet)")
-                _refuse(line, "%s.%s of a value that is not fixed point (supported: fi values)"
+                    _refuse(line, "x.numerictype outside fi(x, x.numerictype, ...) (not recorded)")
+                _refuse(line, "%s.%s of a value that is not fixed point (recorded: fi values)"
                         % (e["base"]["name"], e["name"]))
-            _refuse(line, "%s of a value that is not a constant (supported: a constant)" % e["name"])
+            _refuse(line, "%s of a value that is not a constant (recorded: a constant)" % e["name"])
         if op == "num":
             return ("dbl",)
         if op == "var":
@@ -545,7 +645,7 @@ class Program:
                 _refuse(e.get("line"), "%s has no value here" % e["name"], "BAD_MATLAB")
             t = env[e["name"]]
             if e.get("colon") and t[0] == "vec":
-                _refuse(e.get("line"), "%s(:) of a vector in an expression (supported: scalars, where it is %s)"
+                _refuse(e.get("line"), "%s(:) of a vector in an expression (recorded: scalars, where it is %s)"
                         % (e["name"], e["name"]))
             if t == ("dbl",) and e["name"] not in self._loopvars_all(f) and (f["name"], e["name"]) not in self.dconst:
                 _refuse(e.get("line"), "a double variable at run time (only constants and loop indices)")
@@ -556,7 +656,7 @@ class Program:
         if op == "index":
             bt = self._type(f, e["base"], env, line)
             if bt[0] != "vec":
-                _refuse(line, "indexing the scalar %s (not supported yet)" % e["base"]["name"])
+                _refuse(line, "indexing the scalar %s (not recorded)" % e["base"]["name"])
             kind, val = self._index(f, args[0], env, line, bt[1], e["base"]["name"])
             if kind == "range":
                 e["_r"] = val
@@ -564,10 +664,10 @@ class Program:
             if kind == "const":
                 e["_k"] = val
             else:
-                e["_kx"] = True     # a run-time index (a ring buffer), checked when it runs
+                e["_kx"] = True     # a run-time index (recordings buffer), checked when it runs
             return bt[2]
         if op == "range":
-            _refuse(line, "a range a:b outside an index (not supported yet)")
+            _refuse(line, "a range a:b outside an index (not recorded)")
         if op == "concat":
             # [a, h(1:3)]: scalars and row vectors of one element type
             ets, n = [], 0
@@ -575,12 +675,15 @@ class Program:
                 t_ = self._type(f, x, env, line)
                 ets.append(t_[2] if t_[0] == "vec" else t_)
                 n += t_[1] if t_[0] == "vec" else 1
+                if t_[0] == "vec" and x.get("_col") is not False and len(args) > 1:
+                    _refuse(line, "a vector port (a column) inside [ ] beside other elements: MATLAB refuses the sizes or makes a "
+                            "matrix; not supported")
             if len(set(ets)) != 1 or ets[0][0] not in ("fi", "int", "bool"):
-                _refuse(line, "[ ] of elements of types %s (supported: one fixed-point type)"
+                _refuse(line, "[ ] of elements of types %s (recorded: one fixed-point type)"
                         % ", ".join(sorted(set(tstr(t_) for t_ in ets))))
             return ("vec", n, ets[0])
         if op == "/" and self._fold(f, e, env) is not None:
-            # constant / constant, in double (a + 1/3)
+            # constant / constant, in double (a + 1/3: recordings)
             v = self._fold(f, e, env)
             e.clear()
             e.update({"op": "num", "text": str(v)})
@@ -590,18 +693,21 @@ class Program:
             # (a / 3: sfix16_En8, Nearest: 128 / 3 -> 43; u / 3: int16, in double then half away: 101 / 3 -> 34)
             a, b = (self._type(f, x, env, line) for x in args)
             if b != ("dbl",) or a[0] not in ("fi", "int"):
-                _refuse(line, "division %s / %s (supported: a fixed-point or integer value divided by a double "
+                _refuse(line, "division %s / %s (recorded: a fixed-point or integer value divided by a double "
                         "constant)" % (tstr(a), tstr(b)))
             c = self._fold(f, args[1], env)
             if c is None or isinstance(c, bool) or c < 1:
-                _refuse(line, "division by %s (supported: a constant of at least 1)" % (c if c is not None else
+                _refuse(line, "division by %s (recorded: constants 2, 3, 4)" % (c if c is not None else
                                                                                    "a non-constant"))
             if a[0] == "fi" and args[0].get("_fa") is not None:
-                _refuse(line, "division of a value carrying its own fimath (not supported yet)")
+                _refuse(line, "division of a value carrying its own fimath (not recorded)")
             if a[0] == "fi" and c.denominator != 1:
                 # dividing by a constant not exact in the word length -- whether Simulink rounds the
-                # divisor first (as for a * c) is not supported yet
-                _refuse(line, "fixed-point division by %s (supported: integer constants)" % c)
+                # divisor first (as for a * c) was not recorded (2, 3, 4 only)
+                _refuse(line, "fixed-point division by %s (recorded: integer constants)" % c)
+            if a[0] == "fi" and (c.numerator // (c.numerator & -c.numerator)).bit_length() > a[2] - (1 if a[1] else 0):
+                _refuse(line, "fixed-point division of %s by %s, which needs more bits than the dividend has: Simulink rounds the "
+                        "divisor first; not supported" % (tstr(a), c))
             e["_c"] = c
             return a
         if op in ("+", "-", "*", ".*"):
@@ -614,7 +720,7 @@ class Program:
                         _refuse(line, "vectors of widths %d and %d" % (a[1], b[1]), "BAD_MATLAB")
                     if op == "*":
                         _refuse(line, "vector * vector is a matrix product in MATLAB (only .* and vector * scalar "
-                                "are supported)")
+                                "were recorded)")
                 w = a[1] if a[0] == "vec" else b[1]
                 ea = a[2] if a[0] == "vec" else a
                 eb = b[2] if b[0] == "vec" else b
@@ -629,18 +735,32 @@ class Program:
             _refuse(line, "unary minus of %s" % tstr(a))
         if op in ("==", "~=", "<", "<=", ">", ">="):
             for x in args:
-                t = self._type(f, x, env, line)
+                self._exact_constant(f, x, env, line)
+            two = [self._type(f, x, env, line) for x in args]
+            if len(two) == 2 and two[0][0] == two[1][0] == "int" and two[0] != two[1]:
+                _refuse(line, "comparison of %s with %s: two integer classes are not supported (not recorded); convert both to a type that holds both"
+                        % (tstr(two[0]), tstr(two[1])))
+            k_ = {">=": 1, "<=": 0}.get(op)
+            if len(two) == 2 and k_ is not None and two[k_] == ("dbl",) and two[1 - k_][0] == "fi":
+                c_ = self._fold(f, args[k_], env)
+                t_ = two[1 - k_]
+                if c_ is not None and not isinstance(c_, bool):
+                    top_ = _rng(t_[1], t_[2])[1]
+                    if top_ < c_ * (Fraction(2) ** t_[3]) < top_ + 1:
+                        _refuse(line, "comparison of %s with %s, less than one step above its largest value: Simulink takes the "
+                                "largest value as reaching it; write the largest value itself" % (tstr(t_), float(c_)))
+            for x, t in zip(args, two):
                 if t[0] not in ("fi", "int", "dbl", "bool"):
                     _refuse(line, "comparison of %s" % tstr(t))
                 if e.get("switch") and x is not args[0] and x.get("case_const"):
                     v = self._fold(f, x, env)
                     if v is None or isinstance(v, bool):
-                        # K = 3; case K: a case value computed at run time is not supported
-                        _refuse(line, "case %s is not a constant (supported: a constant variable)" % x["name"])
+                        # show K = 3; case K only: a case value computed at run time is not
+                        _refuse(line, "case %s is not a constant (recorded: a constant variable)" % x["name"])
                 if e.get("switch") and x is args[0] and t[0] != "int":
-                    # Simulink rejects a switch on a fixed-point value; only an integer switch is
-                    # supported
-                    _refuse(line, "switch on a %s value (supported: integers; Simulink rejects a fixed-point one)"
+                    # Simulink rejects a switch on a fixed-point value; only an integer switch was
+                    # recorded
+                    _refuse(line, "switch on a %s value (recorded: integers; Simulink rejects a fixed-point one)"
                             % tstr(t), "BAD_MATLAB" if t[0] == "fi" else "UNSUPPORTED_MATLAB")
             return ("bool",)
         if op in ("&&", "||", "&", "|", "not"):
@@ -652,7 +772,8 @@ class Program:
                     _nonzero(x)
                     t = self._type(f, x, env, line)
                 if t[0] != "bool":
-                    _refuse(line, "logical operation on %s (only boolean, fixed-point or integer operands are supported)" % tstr(t))
+                    _refuse(line, "logical operation on %s is not supported (supported: boolean, fixed-point or integer "
+                            "operands)" % tstr(t))
             return ("bool",)
         if op == "call":
             return self._call(f, e, env, line)
@@ -663,7 +784,7 @@ class Program:
         if ix.get("op") == "range":
             lo, hi = (self._fold(f, x, env) for x in ix["args"])
             if any(v is None or isinstance(v, bool) or v.denominator != 1 for v in (lo, hi)):
-                _refuse(line, "%s(a:b) with bounds that are not integer constants (not supported yet)" % name)
+                _refuse(line, "%s(a:b) with bounds that are not integer constants (not recorded)" % name)
             lo, hi = int(lo), int(hi)
             if not 1 <= lo <= hi <= n:
                 _refuse(line, "%s(%d:%d) outside 1..%d" % (name, lo, hi, n), "BAD_MATLAB")
@@ -678,17 +799,29 @@ class Program:
         it = self._type(f, ix, env, line)
         if it[0] == "int" or it[0] == "fi" and it[3] <= 0 or it == ("dbl",):
             return "run", None
-        _refuse(line, "an index of %s of type %s (supported: integers)" % (name, tstr(it)))
+        _refuse(line, "an index of %s of type %s (recorded: integers)" % (name, tstr(it)))
 
     def _power(self, f, e, env, line):
         """a ^ 2 / a .^ 2 of a fixed-point scalar: a * a at full precision (sfix16_En8
-        gives sfix32_En16); other exponents and operands are not supported yet."""
+        gives sfix32_En16); other exponents and operands are not recorded."""
         b, x = e["args"]
         k = self._fold(f, x, env)
         bt = self._type(f, b, env, line)
         if k != 2 or isinstance(k, bool) or bt[0] != "fi":
-            _refuse(line, "power of %s with exponent %s (supported: a fixed-point value squared, and constants)"
+            _refuse(line, "power of %s with exponent %s (recorded: a fixed-point value squared, and constants)"
                     % (tstr(bt), k if k is not None else "a non-constant"))
+
+        def calls(x):
+            if isinstance(x, dict):
+                if x.get("op") == "call" and x.get("name") in self.funcs:
+                    g = self.funcs[x["name"]]
+                    if _has_persistent(g) or calls(g["body"]):
+                        return True
+                return any(calls(v) for v in x.values())
+            return isinstance(x, (list, tuple)) and any(calls(v) for v in x)
+        if calls(b):
+            _refuse(line, "the square of an expression that calls a local function with persistent variables is not supported "
+                    "(the function would run twice a step); assign the value to a variable first")
         import copy
         e.clear()
         e.update({"op": "*", "args": [b, copy.deepcopy(b)]})
@@ -724,7 +857,7 @@ class Program:
         if a[0] == "int" and b == ("dbl",) or b[0] == "int" and a == ("dbl",):
             _const_value(args[1] if a[0] == "int" else args[0], line)
             return a if a[0] == "int" else b
-        plain_fi = a[0] == "fi" and b[0] == "fi"   # two fixed-point signals (no constant, no integer)
+        plain_fi = a[0] == "fi" and b[0] == "fi"   # show two fixed-point signals (no constant, no integer)
         if a[0] == "int":
             a = fi_of_int(a)
         if b[0] == "int":
@@ -736,20 +869,24 @@ class Program:
                 ct = ft   # the constant in the fi's own type
                 lo, hi = _rng(ct[1], ct[2])
                 if not lo <= cval * (Fraction(2) ** ct[3]) <= hi:
-                    _refuse(line, "the constant %s does not fit %s (its overflow is not supported yet)" % (cval, tstr(ct)))
+                    _refuse(line, "the constant %s does not fit %s (its overflow was not recorded)" % (cval, tstr(ct)))
             else:
+                if not ft[1] and cval < 0:
+                    # the constant takes the unsigned type: another fraction length and other words in Simulink
+                    _refuse(line, "a product of the unsigned %s and the negative constant %s is not supported; make the "
+                            "fixed-point value signed first" % (tstr(ft), float(cval)))
                 ct = ("fi", ft[1], ft[2], _best_fl(cval, ft[1], ft[2]))
             # rounded with the current fimath (default Nearest, block fimath Floor)
             self._ct = (c, ct)
             a, b = (ct, ft) if a == ("dbl",) else (ft, ct)
-        # full precision (mixed signedness): the result is signed if an operand is;
+        # full precision (recordings for mixed signedness): the result is signed if an operand is;
         # integer bits (sign excluded) the larger + 1 for a sum, fraction the larger; a product adds the word lengths
         sa, sb = a[1], b[1]
         if not sa and not sb and op == "-" and not (self.usub_sat and plain_fi):
-            # the type is the unsigned sum rule and a negative difference follows the
-            # fimath's overflow action -- supported only under the default fimath (Saturate: 0)
+            # recordings (f15/probe recordings): the type is the unsigned sum rule and a negative difference follows the
+            # fimath's overflow action -- recorded only under the default fimath (Saturate: 0)
             _refuse(line, "unsigned - unsigned (%s, %s): a negative difference follows the fimath's overflow action; "
-                    "supported only for two fixed-point signals under the default fimath (saturates to 0), not with a "
+                    "recorded only for two fixed-point signals under the default fimath (saturates to 0), not with a "
                     "constant, an integer class or a fimath in the function; cast an operand to a signed type first"
                     % (tstr(a), tstr(b)))
         # unsigned * unsigned: the full-precision product, unsigned (equal)
@@ -782,7 +919,7 @@ class Program:
                 else:
                     if _has_persistent(g):
                         _refuse(line, "local function %s with persistent variables called with a second argument "
-                                "type signature (%s): not supported yet" % (nm, ", ".join(tstr(t) for t in sig)))
+                                "type signature (%s): not recorded" % (nm, ", ".join(tstr(t) for t in sig)))
                     import copy
                     cp = copy.deepcopy(self._pristine[nm])
                     cp["name"] = "%s[signature %d]" % (nm, len(specs) + 1)
@@ -791,6 +928,11 @@ class Program:
             e["_spec"] = specs[sig]
             g = self.funcs[e["_spec"]]
             sub = dict(zip(g["inputs"], ts))
+            for k_, x in zip(g["inputs"], args):
+                if x.get("_col") is not None:
+                    if self.col.get((g["name"], k_), x["_col"]) != x["_col"]:
+                        _refuse(line, "the local function %s is called with a column and with a row (not recorded)" % nm)
+                    self.col[(g["name"], k_)] = x["_col"]
             sub = self._block(g, g["body"], sub, set())
             if len(g["outputs"]) != 1:
                 _refuse(line, "a subfunction call must return one value")
@@ -800,10 +942,10 @@ class Program:
         if nm == "zeros" or nm == "false" and len(args) == 2:
             # zeros(1, n), zeros(1, n, 'like', x), false(1, n) -- row vectors
             if len(args) not in (2, 4) or (len(args) == 4 and (args[2].get("op") != "str" or args[2]["text"] != "like")):
-                _refuse(line, "%s(1, n) or zeros(1, n, 'like', x) only (supported)" % nm)
+                _refuse(line, "%s(1, n) or zeros(1, n, 'like', x) only (recorded)" % nm)
             r_, n_ = (self._fold(f, x, env) for x in args[:2])
             if r_ != 1 or n_ is None or isinstance(n_, bool) or n_.denominator != 1 or not 1 <= n_ <= 64:
-                _refuse(line, "%s with sizes other than 1 x n (supported: row vectors)" % nm)
+                _refuse(line, "%s with sizes other than 1 x n (recorded: row vectors)" % nm)
             e["_n"] = int(n_)
             if nm == "false":
                 if len(args) != 2:
@@ -812,7 +954,7 @@ class Program:
             if len(args) == 4:
                 lt = self._type(f, args[3], env, line)
                 if lt[0] not in ("fi", "int"):
-                    _refuse(line, "zeros(..., 'like', x) of a %s (supported: fixed point)" % tstr(lt))
+                    _refuse(line, "zeros(..., 'like', x) of a %s (recorded: fixed point)" % tstr(lt))
                 return ("vec", int(n_), lt)
             return ("vec", int(n_), ("dbl",))
         if nm == "hdlfimath":
@@ -824,7 +966,7 @@ class Program:
             # the top bit, ufix1 -- bitget(x, word length)
             xt = self._type(f, args[0], env, line) if len(args) == 1 else None
             if xt is None or xt[0] != "fi":
-                _refuse(line, "getmsb of a fixed-point value only (supported)")
+                _refuse(line, "getmsb of a fixed-point value only (recorded)")
             e["name"] = "bitget"
             e["args"] = [args[0], {"op": "num", "text": str(xt[2])}]
             return self._call(f, e, env, line)
@@ -833,11 +975,11 @@ class Program:
             # with the all-ones pattern of that type
             xt = self._type(f, args[0], env, line) if len(args) == 1 else None
             if xt is None or xt[0] != "fi":
-                _refuse(line, "bitcmp of a fixed-point value only (supported)")
+                _refuse(line, "bitcmp of a fixed-point value only (recorded)")
             _, s_, wl_, fl_ = xt
             ones = Fraction(-1 if s_ else (1 << wl_) - 1, 1 << fl_) if fl_ >= 0 else None
             if ones is None:
-                _refuse(line, "bitcmp of a type with a negative fraction length (not supported yet)")
+                _refuse(line, "bitcmp of a type with a negative fraction length (not recorded)")
             cst = {"op": "call", "name": "fi", "args": [{"op": "num", "text": str(ones)}] + [
                 {"op": "num", "text": str(v)} for v in (s_, wl_, fl_)], "line": e.get("line"), "col": e.get("col")}
             e["name"] = "bitxor"
@@ -850,6 +992,8 @@ class Program:
                 _refuse(line, "mod(x, m)")
             xt = self._type(f, args[0], env, line)
             mt = self._type(f, args[1], env, line)
+            if xt[0] == "fi" and mt[0] != "dbl":   # native answers mod(x, fi(2,1,16,8)) for a fi x
+                _refuse(line, "mod of two fixed-point values")
             if xt[0] == "fi":
                 _refuse(line, "mod of a fixed-point value and a double (Simulink: fixed-point and floating-point "
                         "inputs cannot be combined)", "BAD_MATLAB")
@@ -859,13 +1003,13 @@ class Program:
             mv = self._fold(f, m_, env)
             if xt[0] != "int" or mt not in (("dbl",), xt) or mv is None or isinstance(mv, bool) or \
                     mv.denominator != 1 or mv < 1:
-                _refuse(line, "mod(%s, %s) (supported: an integer class and a positive integer constant)"
+                _refuse(line, "mod(%s, %s) (recorded: an integer class and a positive integer constant)"
                         % (tstr(xt), tstr(mt)))
             lo_, hi_ = _rng(*INT_CLASSES[xt[1]])
             if mv > hi_:
                 # a divisor beyond the class (int16(40000) saturates to 32767 in MATLAB; mod(int8, 300)
-                # gave 299) -- not supported yet
-                _refuse(line, "mod by %s, beyond the %s range (not supported yet)" % (mv, xt[1]))
+                # gave 299) -- not recorded
+                _refuse(line, "mod by %s, beyond the %s range (not recorded)" % (mv, xt[1]))
             e["_m"] = int(mv)
             return xt
         if nm == "ufi":
@@ -880,10 +1024,10 @@ class Program:
                 _refuse(line, "%s(x)" % nm)
             xt = self._type(f, args[0], env, line)
             # of sfix16_En8, floor gives sfix8 (int8) and ceil sfix9 (one more bit:
-            # 127.996 goes up to 128); supported on a signed fixed-point value with a fraction
+            # 127.996 goes up to 128); recorded on a signed fixed-point value with a fraction
             if xt[0] != "fi" or not xt[1] or not 0 < xt[3] < xt[2]:
-                _refuse(line, "%s of %s (supported: a signed fixed-point value with a fraction)" % (nm, tstr(xt)))
-            # floor of sfixN_En(N-1) is sfix2 -- at least 2 bits
+                _refuse(line, "%s of %s (recorded: a signed fixed-point value with a fraction)" % (nm, tstr(xt)))
+            # recordings (recorded): floor of sfixN_En(N-1) is sfix2 -- at least 2 bits
             return ("fi", 1, max(2, xt[2] - xt[3] + (1 if nm == "ceil" else 0)), 0)
         if nm in ("numerictype",):
             if len(args) != 3:
@@ -918,6 +1062,12 @@ class Program:
                 rest = rest[:-1]
                 args = args[:-1]
                 e["args"] = args
+                e["_fm_var"] = True
+            elif "_fm_var" in e:
+                # typed again -- a loop body, a function called twice, an operand of ^2 --: F is no longer among the
+                # arguments and was replaced by the default fimath without a word
+                _refuse(line, "fi(x, s, w, f, F) with the fimath in a variable inside a loop, under ^2, or in a function "
+                        "called more than once is not supported; write the fimath itself, fi(x, s, w, f, hdlfimath)")
             if len(rest) > 3 and len(rest) % 2 == 1 and all(x.get("op") == "str" for x in rest[3::2]) and fm is None:
                 # fi(x, s, wl, fl, 'OverflowAction', 'Saturate', ...): the fimath property pairs set the result's
                 # fimath, as fimath(...) would
@@ -958,12 +1108,22 @@ class Program:
             # without a fimath argument: the operand's own fimath when it carries one (fi(c + a,
             # 1, 8, 4) rounds by c's Floor / Wrap)
             e["_qfm"] = args[0].get("_fa")
+            if fm is not None:
+                self.written = getattr(self, "written", set()) | {(fm == self.default_fm, fl == 0 and wl in (8, 16, 32))}
+                if {x[0] for x in self.written} == {True, False}:
+                    _refuse(line, "a fimath written in the code that equals the block's own beside another one: Simulink refuses to "
+                            "combine such values, which this engine does not check; use one fimath")
+            elif self.default_fm not in (None, NEAREST_SAT) and xt[0] == "fi" and xt[3] == 0 and args[0].get("_fa") is None and (
+                    xt[2] == 64 or xt[2] in (8, 16, 32) and (True, True) in getattr(self, "written", ())):
+                _refuse(line, "fi() without a fimath of the integer-valued %s under a block fimath other than Nearest / Saturate: "
+                        "which rounding and overflow Simulink takes here is not followed; write the fimath in the call" % tstr(xt))
             int_like = xt[0] == "fi" and xt[3] == 0 and xt[2] in (8, 16, 32) and args[0].get("_fa") is None
             if xt[0] != "fi" or int_like:
-                # the integer rule follows x's type under BOTH
-                # TreatAsFi settings -- an sfix16_En0 product under the default 'Fixed-point' saturates as well (not only
-                # with integer inputs and 'Fixed-point & Integer')
-                # With TreatAsFi 'Fixed-point & Integer' (integer inputs made
+                # recordings (recordings re-check): the integer rule follows x's type under BOTH
+                # TreatAsFi settings -- an sfix16_En0 product under the default 'Fixed-point' saturates as well (it was
+                # applied only with integer inputs and 'Fixed-point & Integer': 9 / 9 differed)
+                # recordings (54 fresh designs, recordings/fresh recordings* / v* / q*; it decided by how x was written,
+                # recordings, and over-corrected 26 / 54): with TreatAsFi 'Fixed-point & Integer' (integer inputs made
                 # fi), fi(x, ...) takes the integer rule exactly when x's type is that of an integer class -- word
                 # length 8 / 16 / 32, fraction length 0 (int8 * int8 -> sfix16 saturates, int8 + int8 -> sfix9 and
                 # int8 * int16 -> sfix24 wrap by the block fimath, a * 3 -> sfix16_En5 wraps, z = a * b; fi(z, ...)
@@ -986,22 +1146,22 @@ class Program:
                 _refuse(line, "cast(x, 'like', y) only")
             xt, yt = self._type(f, args[0], env, line), self._type(f, args[2], env, line)
             if yt[0] == "fi" and xt == ("dbl",):
-                # cast(c, 'like', a) of a compile-time double c (a literal, a
+                # recordings (78 / 78): cast(c, 'like', a) of a compile-time double c (a literal, a
                 # constant expression, or a double variable assigned it once) is c quantised to a's type by the
                 # block fimath (default Nearest / Saturate; a UserSpecified Floor / Wrap floors and wraps), folded
-                # at compile time. Supported with a plain block input as a; a 'like' value carrying its own fimath
-                # is not supported yet.
+                # at compile time. Recorded with a plain block input as a; a 'like' value carrying its own fimath
+                # was not recorded.
                 cv = self._fold(f, args[0], env)
                 if cv is None or isinstance(cv, bool):
-                    _refuse(line, "cast of a double that is not a compile-time constant (supported: constants)")
+                    _refuse(line, "cast of a double that is not a compile-time constant (recorded: constants)")
                 if args[2].get("_fa") is not None or (args[2].get("op") == "var" and
                                                       (f["name"], args[2]["name"]) in self.fa):
-                    _refuse(line, "cast(c, 'like', x) of a constant with an x carrying its own fimath (supported: "
+                    _refuse(line, "cast(c, 'like', x) of a constant with an x carrying its own fimath (recorded: "
                             "the block fimath)")
                 e["_cval"] = cv
                 return yt
             if yt[0] != "fi" or xt[0] not in ("fi", "int"):
-                _refuse(line, "cast to a %s / of a %s (supported: a fixed-point cast of a fixed-point or integer value)" % (tstr(yt), tstr(xt)))
+                _refuse(line, "cast to a %s / of a %s (fixed point observed)" % (tstr(yt), tstr(xt)))
             return yt
         if nm in INT_CLASSES:
             if len(args) != 1:
@@ -1026,7 +1186,7 @@ class Program:
                 _refuse(line, "%s(x, n) of a fixed-point or integer x" % nm)
             n = _int_const(args[1], line)
             if ts[0][0] == "int" and nm in ("bitshift", "bitsll") and n > 0:
-                _refuse(line, "%s left of an integer class is not supported yet" % nm)
+                _refuse(line, "%s left of an integer class is not observed" % nm)
             if nm != "bitshift" and n < 0:
                 _refuse(line, "%s with a negative shift" % nm)
             e["_n"] = n
@@ -1045,7 +1205,7 @@ class Program:
             return ("fi", 0, sum(t[2] for t in ts), 0)
         if nm in ("bitget", "bitset"):
             if len(args) != 2 or ts[0][0] != "fi":
-                _refuse(line, "%s(x, n) of a fixed-point x (bitset(x, n, v) is not supported yet)" % nm)
+                _refuse(line, "%s(x, n) of a fixed-point x (bitset(x, n, v) not observed)" % nm)
             n = _int_const(args[1], line)
             if not 1 <= n <= ts[0][2]:
                 _refuse(line, "%s bit %d outside 1..%d" % (nm, n, ts[0][2]), "BAD_MATLAB")
@@ -1073,7 +1233,7 @@ class Program:
             if b[0] == "int":
                 b = fi_of_int(b)
             if a[0] != "fi" or b[0] != "fi":
-                _refuse(line, "%s of %s and %s (not supported yet)" % (nm, tstr(a), tstr(b)))
+                _refuse(line, "%s of %s and %s (not observed)" % (nm, tstr(a), tstr(b)))
             # the union, whatever the order: signed if either is, integer bits (sign excluded)
             # and fraction bits the larger
             fl = max(a[3], b[3])
@@ -1142,11 +1302,11 @@ class Program:
         return env
 
     def _run_index(self, f, ix, env, n, name, line):
-        """A run-time index: an integer 1..n, else refused when it happens (an out-of-range index is not
-        supported: the ring buffer stays in range)."""
+        """A run-time index: an integer 1..n, else refused when it happens (an out-of-range index was not
+        recorded: the recorded ring buffer stays in range)."""
         v = self._val(self._eval(f, ix, env))
         if v.denominator != 1 or not 1 <= v <= n:
-            _refuse(line or 0, "%s(%s) outside 1..%d at run time (an out-of-range index is not supported yet)"
+            _refuse(line or 0, "%s(%s) outside 1..%d at run time (an out-of-range index was not recorded)"
                     % (name, v, n))
         return int(v)
 
@@ -1178,7 +1338,7 @@ class Program:
                 return (("bool",), 0)
             if e["name"] not in env:
                 # a persistent read before it is assigned on this step's path (MATLAB: s is [];
-                # its behaviour is not supported yet) -- refused, never read as 0 (the validator refuses these first)
+                # its behaviour is not recorded) -- refused, never read as 0 (the validator refuses these first)
                 _refuse(e.get("line", 0), "%s is read before it is assigned (a persistent variable not initialised on "
                         "this path)" % e["name"])
             return env[e["name"]]
@@ -1202,6 +1362,7 @@ class Program:
                 s_, wl_ = INT_CLASSES[t[1]]
                 return (t, _ovf(int_dbl("/", a[1], e["_c"], True), s_, wl_, "Saturate" if self.int_sat else "Wrap"))
             # rounded by the fimath: the default Nearest, a block Floor / Wrap one by Floor
+            #
             return (t, quant(self._val(a) / Fraction(float(e["_c"])), t, self.default_fm))
         if op in ("+", "-", "*", ".*"):
             a, b = (self._eval(f, x, env) for x in args)
@@ -1313,7 +1474,7 @@ class Program:
         if nm in INT_CLASSES:
             x = self._eval(f, args[0], env)
             s, wl = INT_CLASSES[nm]
-            # int8() .. uint32() wrap when SaturateOnIntegerOverflow is off
+            # recordings (recorded): int8() .. uint32() wrap when SaturateOnIntegerOverflow is off
             return (rt, _ovf(_round(self._val(x), "Round"), s, wl, "Saturate" if self.int_sat else "Wrap"))
         if nm in ("true", "false"):
             return (("bool",), int(nm == "true"))
@@ -1455,7 +1616,8 @@ def _const_value(e, line):
         if v is None:
             _refuse(line, "a constant beyond the doubles (Inf in MATLAB)")
         return v if e["op"] == "num" else -v
-    _refuse(line, "a double value that is not a constant")
+    _refuse(line, "a double variable in this place is not supported: write the number itself (y = x*2) or give the "
+            "variable a type (k = fi(2,1,16,8))")
 
 
 def _int_const(e, line):
@@ -1467,7 +1629,7 @@ def _int_const(e, line):
 
 def _parse_fimath_args(args, line, base=NEAREST_SAT):
     """The (rounding, overflow) of fimath name / value pairs; the properties not named come from base (
-    supported: the block fimath for fimath(...), the operand's fimath for fi(x, s, w, f, 'Name', value))."""
+    recorded: the block fimath for fimath(...), the operand's fimath for fi(x, s, w, f, 'Name', value))."""
     if len(args) % 2:
         _refuse(line, "fimath(name, value, ...) pairs")
     rm, om = base
@@ -1490,7 +1652,7 @@ def _parse_fimath_text(text):
     import re
     if (text or "").strip() in ("hdlfimath", "hdlfimath()"):
         # the block fimath hdlfimath = Floor / Wrap with
-        # full-precision products and sums (hdlfimath in the code gives the same values)
+        # full-precision products and sums (recordings gives the same values for hdlfimath in the code)
         return HDLFIMATH
     # the whole text is parsed -- fimath('Name', 'Value', ...) with quoted pairs (and '...' line
     # continuations); anything else (Name=Value syntax, numbers, an unknown word) is refused, never defaulted
@@ -1544,7 +1706,7 @@ def _parse_fimath_text(text):
     return (rm, om)
 
 
-MAX_RECORDED_WL = 67   # widest supported fixed-point word: intermediates of 33 .. 67 bits (multiply-add, 64-bit accumulators, 3-tap FIR) and output ports of 40 .. 64 bits
+MAX_SUPPORTED_WL = 67   # up to 32 bits; recordings: intermediates of 33 .. 67 bits (multiply-add, 64-bit accumulators, 3-tap FIR) and output ports of 40 .. 64 bits, both fimaths, 34 / 34 equal on both paths
 
 
 def _widest(node, out):
@@ -1573,13 +1735,16 @@ def _wl(t):
 def compile(text, in_types, chart=None, out_types=None):
     ast = P.validate(P.parse(text))
     prog = Program(ast, in_types, chart or {}, out_types or [])
-    # refuse what is not supported: a fixed-point value (a port, a variable, an intermediate result) wider than the
-    # widest supported is not computed
+    # refuse what is not recorded: a fixed-point value (a port, a variable, an intermediate result) wider than the
+    # widest recorded is not computed
     ts = list(prog.types.values()) + list(prog.in_types) + list(prog.out_types) + _widest(list(prog.funcs.values()), [])   # every typed copy too
+    if any(t[:1] == ("fi",) and t[1] and t[2] == 1 for t in (t[2] if isinstance(t, tuple) and t[:1] == ("vec",) else t for t in ts) if isinstance(t, tuple)):
+        # native (a reader, s_signed1): y = fi(u, 1, 1, 0) stops the model; a signed fixed-point type has at least two bits
+        _refuse(0, 'a signed fixed-point type of 1 bit: Simulink does not run it')
     w = max([_wl(t) for t in ts] or [0])
-    if w > MAX_RECORDED_WL:
-        _refuse(0, 'a %d-bit fixed-point value: MATLAB Function values are supported up to %d bits'
-                   '; wider values are not supported yet' % (w, MAX_RECORDED_WL))
+    if w > MAX_SUPPORTED_WL:
+        _refuse(0, 'a %d-bit fixed-point value: MATLAB Function values are recorded up to %d bits'
+                   '; not computed until Simulink is recorded there' % (w, MAX_SUPPORTED_WL))
     return prog
 
 

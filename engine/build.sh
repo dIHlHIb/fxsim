@@ -1,10 +1,10 @@
 #!/bin/sh
-# Build the C cores (system clang only, no third-party code). -ffp-contract=off: no fused multiply-add, so the
+# Build the C cores (the system's clang or gcc, chosen by cc.sh; no third-party code). -ffp-contract=off: no fused multiply-add, so the
 # double reference rounds step by step as the Python one does (arm64 clang fused the lookup a*b+c)
-cd "$(dirname "$0")" && clang -O2 -std=c99 -ffp-contract=off -Wall -Wextra -o fxchain_core fxchain_core.c -lm \
-  && clang -O2 -std=c99 -ffp-contract=off -Wall -Wextra -Wno-unused-function -o fxgraph_core fxgraph_core.c -lm \
+cd "$(dirname "$0")" && sh ./cc.sh -O2 -std=c99 -ffp-contract=off -Wall -Wextra -o fxchain_core fxchain_core.c -lm \
+  && sh ./cc.sh -O2 -std=c99 -ffp-contract=off -Wall -Wextra -Wno-unused-function -o fxgraph_core fxgraph_core.c -lm \
   && echo "build ok: engine/fxchain_core, engine/fxgraph_core" \
-  || { echo "build FAILED (needs the system clang, C99)" >&2; exit 1; }
+  || { echo "build FAILED (needs clang or gcc, C99)" >&2; exit 1; }
 # Prepare Python bytecode once for the interpreter that runs the tools (PYTHON, else python3). checked-hash: every
 # import compares the source's hash with the one recorded in the cache, so an edited source is compiled afresh and
 # the stale cache is not used; a different Python version reads its own cache tag and ignores this one. When the

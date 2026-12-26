@@ -1,8 +1,8 @@
-"""Exact-design restoration of a short list of listed designs.
+"""Exact-design restoration of a short list of recorded designs.
 
-Each listed design was verified against Simulink with an earlier version of this engine, which matched it word for
-word; those engine versions are kept read-only under engine/frozen_a/ and engine/frozen_b/ (their Python path only,
-the files that path uses).  A request reaches one only when its design is the listed design text exactly: the same blocks with the same
+Each listed design has a Simulink recording that a historical engine (41c2e9bd, or 09431b8 for three designs) matched
+word for word; those engines are kept read-only under engine/frozen_<id>/ (their Python path only, the files that path
+uses).  A request reaches one only when its design is the listed design text exactly: the same blocks with the same
 parameters, each value the same JSON value character for character (no default filled in, no whitespace, number or
 type spelling normalised -- MATLAB reads text in ways a normalisation can change, and a spelling the engine rejects
 must keep its refusal), the same lines (in any order), the same hardware settings, the same input port types and the
@@ -19,18 +19,18 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FROZEN = {e: os.path.join(HERE, e) for e in ("frozen_a", "frozen_b")}   # earlier engine versions, read-only
+FROZEN = {e: os.path.join(HERE, "frozen_" + e) for e in ("41c2e9bd", "09431b8")}   # historical engines, read-only
 _LIST = None
-C_MESSAGE = ("this listed design is answered on its Python path only (no C-core form); "
+C_MESSAGE = ("this recorded design is answered on its recorded Python path only (no C-core form); "
              "use engine auto or python")
 FREE_KEYS = ("engine", "detail", "inputs", "nsteps", "stop_time")   # the caller's run, not the design
 
 
 def recorded():
-    """digest -> {"id", "receipt", "engine", "design", "hw"} of the listed designs."""
+    """digest -> {"id", "recording", "engine", "design", "hw"} of the listed designs."""
     global _LIST
     if _LIST is None:
-        with open(os.path.join(HERE, "recorded_restore.json")) as f:
+        with open(os.path.join(HERE, "recorded_restore.json"), encoding="utf-8") as f:
             _LIST = json.load(f)
     return _LIST
 
@@ -68,15 +68,50 @@ def digest(req):
 
 
 def match(req):
-    """The listed entry a request's design matches (python / auto only), else None."""
+    """The listed entry a request's design matches (python / auto only), else None. A retired entry (its frozen
+    engine gives words native does not give) is never matched: that design gets this engine's own answer;
+    it still counts for near(), so its neighbourhood keeps the C refusal it had."""
     if not isinstance(req, dict) or req.get("engine", "auto") not in ("python", "auto") \
             or req.get("detail", "full") not in ("full", "summary"):
         return None
     try:
         dg = digest(req)
-        return recorded().get(dg) if dg is not None else None
+        e = recorded().get(dg) if dg is not None else None
+        return None if e is None or e.get("retired") else e
     except Exception:   # a request this module cannot read (or a missing list) is the engine's own business
         return None
+
+
+def near(req):
+    """True when the request's design is a listed design's text or one setting away from it: the same block names and
+    lines, the block parameters and the hardware setting differing in at most one value (as exact JSON text). Such a
+    design gets this engine's own Python answer; the C core is not extended there (engine/fxgraph: the n-D Lookup
+    Table forms added after the list keep its earlier C refusal next to a listed design)."""
+    try:
+        d = req.get("design") if isinstance(req, dict) else None
+        if not isinstance(d, dict) or not isinstance(d.get("blocks"), dict) or not isinstance(d.get("lines"), list):
+            return False
+        names = set(d["blocks"])
+        lines = sorted(_exact(ln) for ln in d["lines"])
+        hw = _exact(req["hw"]) if "hw" in req else None
+        for entry in recorded().values():
+            ed = entry["design"]
+            if set(ed["blocks"]) != names or sorted(_exact(ln) for ln in ed["lines"]) != lines:
+                continue
+            diffs = int((_exact(entry["hw"]) if entry.get("hw") is not None else None) != hw)
+            for n, b in d["blocks"].items():
+                eb = ed["blocks"][n]
+                if not isinstance(b, dict):
+                    diffs += 2
+                    break
+                diffs += sum(1 for k in set(b) | set(eb) if (k in b) != (k in eb) or _exact(b[k]) != _exact(eb[k]))
+                if diffs > 1:
+                    break
+            if diffs <= 1:
+                return True
+    except Exception:   # a request this module cannot read is the engine's own business
+        return False
+    return False
 
 
 def answer(req):
@@ -93,7 +128,7 @@ def answer(req):
     try:
         root = FROZEN[entry["engine"]]
         p = subprocess.run([sys.executable, "-I", "-B", os.path.join(root, "engine", "fxgraph")], cwd=root,
-                           input=json.dumps(wire) + "\n", text=True, capture_output=True, timeout=600, env=env)
+                           input=json.dumps(wire) + "\n", text=True, capture_output=True, timeout=600, env=env, encoding="utf-8")
         out = [ln for ln in p.stdout.splitlines() if ln.strip()]
         res = json.loads(out[0]) if len(out) == 1 else None
     except (OSError, ValueError, subprocess.SubprocessError):
@@ -101,6 +136,7 @@ def answer(req):
     if not isinstance(res, dict) or res.get("status") != "ok":
         return None
     res.pop("input_sha256", None)
-    res.setdefault("metrics", {})["restored_from_receipt"] = dict(design=entry["id"], receipt=entry["receipt"],
-                                                                   engine="%s python path" % entry["engine"])
+    # the design by the first digits of its digest in the list: where its recording lies is no business of the caller
+    number = next(k for k, v in recorded().items() if v is entry)[:12]
+    res.setdefault("metrics", {})["restored_from_receipt"] = dict(design=number, engine="%s python path" % entry["engine"])
     return res

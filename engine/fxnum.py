@@ -3,10 +3,11 @@
 A parameter is a MATLAB numeric literal ("0.5", "-3e-2", "Inf"), or a bracketed list / matrix of them
 ("[0.5 -0.25]", "[1 2; 3 4]", "[0.5]"), or a scalar with a transpose ("0.5'"). Those are accepted and given back in a
 canonical form the engine's float() calls read ("[0.5]" -> "0.5"). Anything else is either
-  * a MATLAB expression the engine does not evaluate -- function calls, workspace variables ("pi/4", "h") --
-    valid for Simulink: UNSUPPORTED (plain arithmetic such as "2^-8", "1+1" or "--1" is evaluated); or
+  * a MATLAB expression -- operators, function calls, workspace variables ("2^-8", "pi/4", "h", "1+1", "--1") --
+    valid for Simulink, not evaluated by the engine: UNSUPPORTED; or
   * not MATLAB at all ("1_000", "1.5.5", "abc def", non-ASCII digits): BAD_PARAM.
 """
+import math
 import re
 
 _NUM = r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|[+-]?(?:Inf|inf|NaN|nan)"
@@ -66,18 +67,25 @@ def _classify_other(t):
     return NumError("BAD_PARAM", "not a number: %r" % t[:60])
 
 
-FUNCTIONS = ("nextpow2",)   # functions _arith_value evaluates (the .slx reader leaves their names in place)
+# functions _arith_value evaluates (the .slx reader leaves their names in place). recordings: pi,
+# sqrt, abs, floor, ceil, round, fix and mod / rem of integer-valued operands give MATLAB's double exactly (signed
+# zeros included); x/0, a complex result, a non-exact power and any other name stay refused
+FUNCTIONS = ("nextpow2", "sqrt", "abs", "floor", "ceil", "round", "fix", "mod", "rem")
 _ATOK = re.compile(r"\s*(?:(?P<num>(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)|(?P<lst>\[[^\[\]]*\])"
-                   r"|(?P<fn>nextpow2)(?=\s*\()|(?P<op>\.\^|\.\*|\./|[-+*/^()]))")
+                   r"|(?P<fn>nextpow2|sqrt|abs|floor|ceil|round|fix|mod|rem|exp|log2|log10|log|sin|cos|tan|atan)(?=\s*\()|(?P<pi>pi)(?![A-Za-z0-9_(])"
+                   r"|(?P<op>\.\^|\.\*|\./|[-+*/^(),]))")
 
 
-def _arith_value(t):
+TRANSCENDENTAL = ("exp", "log", "log2", "log10", "sin", "cos", "tan", "atan")
+
+
+def _arith_value(t, trans=None):
     """Value of plain arithmetic on numeric literals, as MATLAB computes it in double: a float, or a matrix of floats
     (a tuple of row tuples) when a bracketed list of literals takes part. Operators + - * / and .* ./ .^ ^ with
     MATLAB's precedence (^ binds tighter than a unary sign, which binds tighter than * /, then + -; all left
     associative), parentheses. A list combines element-wise with a scalar or with a list of the same shape; a matrix
     product or division between two lists, ^ on a list, and a power whose exact result is not a double give None, as
-    does anything else (names, functions other than nextpow2 of a scalar, ranges). '[1 2 3]*2+1' is [3 5 7], not [1 2 3]*(2+1)."""
+    does anything else (names, functions other than nextpow2 of a scalar, ranges). recordings: '[1 2 3]*2+1' is [3 5 7], not [1 2 3]*(2+1)."""
     from fractions import Fraction
     toks, pos = [], 0
     t = t.strip()
@@ -89,6 +97,8 @@ def _arith_value(t):
             toks.append(("n", float(m.group("num"))))
         elif m.group("fn"):
             toks.append(("f", m.group("fn")))
+        elif m.group("pi"):
+            toks.append(("n", 3.141592653589793))   # MATLAB pi: the double nearest to pi
         elif m.group("lst"):
             rows = _elements(m.group("lst")[1:-1])
             if rows is None or not rows:
@@ -111,7 +121,25 @@ def _arith_value(t):
         else:
             toks.append(("o", m.group("op")))
         pos = m.end()
+    # nesting limits: 32 nested abs calls evaluate, 33 and more are
+    # rejected by Simulink (InvParamSetting); a run of 33 unary signs evaluates, 200 is rejected. Deeper parentheses
+    # and longer sign runs are refused here (None) instead of answered or overflowing the parser's recursion.
+    depth = run = 0
+    for kind_, v_ in toks:
+        if kind_ == "o" and v_ == "(":
+            depth += 1
+            if depth > 32:
+                return None
+        elif kind_ == "o" and v_ == ")":
+            depth -= 1
+        if kind_ == "o" and v_ in ("+", "-"):
+            run += 1
+            if run > 33:
+                return None
+        else:
+            run = 0
     k = [0]
+    trans_calls = []
 
     def peek():
         return toks[k[0]] if k[0] < len(toks) else (None, None)
@@ -134,6 +162,14 @@ def _arith_value(t):
         return tuple(tuple(f(x, y) for x, y in zip(ra, rb)) for ra, rb in zip(a, b))
 
     def exact_pow(b, e):
+        if b == 0 and e == int(e) and e > 0:
+            # IEEE / MATLAB: (-0)^odd is -0, (-0)^even is +0 (native: (-0)^3 is 8000000000000000); the exact rational
+            # below has no signed zero
+            return math.copysign(0.0, b) if int(e) % 2 else 0.0
+        if trans is not None:
+            exact_ = Fraction(b) ** int(e) if e == int(e) and (b != 0 or e >= 0) and abs(e) <= 2200 else None
+            if exact_ is None or Fraction(float(exact_)) != exact_:
+                return _trans_call("pow", (b, e))
         if e == int(e) and abs(e) > 2200 and abs(b) not in (0.0, 1.0):
             # a power far outside the double range (nested chains reach 3^(3^27)): not evaluated exactly
             raise ValueError("power outside the double range")
@@ -151,10 +187,10 @@ def _arith_value(t):
         return power()
 
     def power():
-        # unsigned exponents fold left; a
+        # recordings (MATLAB R2026b, 29,066 chains): unsigned exponents fold left; a
         # signed exponent takes as its operand the rest of the chain up to -- not including -- the chain's final
         # exponent, and inside that span a signed exponent takes the rest of the span (2^-1^-1^3 = (2^-(1^-1))^3 =
-        # 0.125; 2^-3^2 = (2^-3)^2); two signs on one exponent (2^--1^3) are not
+        # 0.125; 2^-3^2 = (2^-3)^2). 29,052 / 29,055 chains equal; two signs on one exponent (2^--1^3) are not
         # modelled (refused)
         b = atom()
         items = []
@@ -196,10 +232,25 @@ def _arith_value(t):
         k[0] += 1
         if kind == "n":
             return v
+        if kind == "f" and v in TRANSCENDENTAL:
+            if trans is None:
+                raise ValueError("transcendental function outside its lane")
+            if peek() != ("o", "("):
+                raise ValueError
+            k[0] += 1
+            a = expr()
+            if peek() != ("o", ")"):
+                raise ValueError
+            k[0] += 1
+            if ismat(a) or a != a or a in (float("inf"), float("-inf")):
+                raise ValueError("argument")
+            return _trans_call(v, (a,))
+        if kind == "f" and v != "nextpow2":
+            return _func(v)
         if kind == "f":
             # nextpow2(x): the smallest integer p with 2^p >= |x|, nextpow2(0) = 0 (22
             # values -- 0, negative, fractional, 1e-300 -> -996, 2^53 + 2 -> 54 -- all follow it; HDL Counter word
-            # lengths are written nextpow2(N-1), supported configurations). A list argument is not supported
+            # lengths are written nextpow2(N-1), recorded configurations). A list argument is not recorded
             # (None); Inf / NaN give a non-finite result, refused below
             if peek() != ("o", "("):
                 raise ValueError
@@ -209,7 +260,7 @@ def _arith_value(t):
                 raise ValueError
             k[0] += 1
             if ismat(x) or x != x or x in (float("inf"), float("-inf")):
-                raise ValueError("nextpow2 argument not supported yet")
+                raise ValueError("nextpow2 argument not recorded")
             a = abs(Fraction(x))
             if a == 0:
                 return 0.0
@@ -226,6 +277,70 @@ def _arith_value(t):
             k[0] += 1
             return r
         raise ValueError
+
+    def _trans_call(name, args):
+        # the correctly rounded double of name(args), moved by this call's offset in ULPs (trans: the offsets of the
+        # calls in order; a missing offset is 0)
+        import math
+        c = correctly_rounded(name, args)
+        i = len(trans_calls)
+        trans_calls.append((name, args, c))
+        off = trans[i] if i < len(trans) else 0
+        for _ in range(abs(off)):
+            c = math.nextafter(c, math.inf if off > 0 else -math.inf)
+        return c
+
+    def _func(name):
+        import math
+        if peek() != ("o", "("):
+            raise ValueError
+        k[0] += 1
+        args = [expr()]
+        while peek() == ("o", ","):
+            k[0] += 1
+            args.append(expr())
+        if peek() != ("o", ")"):
+            raise ValueError
+        k[0] += 1
+        if any(ismat(a) or a != a or a in (float("inf"), float("-inf")) for a in args):
+            raise ValueError("list or non-finite argument not recorded")
+        if len(args) != (2 if name in ("mod", "rem") else 1):
+            raise ValueError("argument count")
+        x = args[0]
+
+        def keep_sign(r):   # an integral result of 0 keeps the argument's sign (MATLAB: ceil(-0.5) is -0)
+            return math.copysign(0.0, x) if r == 0 else float(r)
+        if name == "sqrt":
+            if x < 0:
+                raise ValueError("complex result")
+            return math.sqrt(x) if x != 0 else 0.0   # recordings: MATLAB's sqrt(-0) is +0 (not IEEE's -0)
+        if name == "abs":
+            return abs(x)
+        if name == "floor":
+            return keep_sign(math.floor(x))
+        if name == "ceil":
+            return keep_sign(math.ceil(x))
+        if name == "fix":
+            return keep_sign(math.trunc(x))
+        if name == "round":
+            # half away from zero, computed exactly (Python's round is half-even)
+            a = abs(Fraction(x))
+            r = int(a + Fraction(1, 2))
+            return keep_sign(r if x >= 0 else -r)
+        y = args[1]
+        if x != int(x) or y != int(y):
+            raise ValueError("mod / rem of non-integer operands not recorded")
+        xi, yi = int(x), int(y)
+        if yi == 0:
+            if name == "rem":
+                raise ValueError("rem(x, 0) is NaN")
+            return float(x)
+        if name == "mod":
+            r = xi - (xi // yi) * yi
+            return float(r) if r else math.copysign(0.0, y)   # recordings: a zero mod takes the divisor's sign (mod(6,-3) is -0)
+        q = abs(xi) // abs(yi)
+        r = xi - (q if (xi >= 0) == (yi >= 0) else -q) * yi
+        return float(r) if r else math.copysign(0.0, x)   # recordings: a zero rem takes x's sign (rem(-6,3) is -0)
 
     def term():
         r = unary()
@@ -257,7 +372,157 @@ def _arith_value(t):
     flat = [x for r in v for x in r] if ismat(v) else [v]
     if any(x != x or x in (float("inf"), float("-inf")) for x in flat):
         return None
+    if trans is not None:
+        return None if ismat(v) else (v, trans_calls)
     return v
+
+
+# ---- the transcendental lane (Constant values with a fixed-point output type only) ----
+from fractions import Fraction   # noqa: E402
+
+
+def _dec_pi(ctx):
+    from decimal import Decimal
+    # Machin: pi = 16 atan(1/5) - 4 atan(1/239)
+    def atan_inv(n):
+        x = Decimal(1) / n
+        x2, term, total, k = x * x, x, x, 1
+        while True:
+            term = -term * x2
+            k += 2
+            add = term / k
+            if abs(add) < Decimal(10) ** (-(ctx.prec + 5)):
+                break
+            total += add
+        return total
+    return 16 * atan_inv(5) - 4 * atan_inv(239)
+
+
+def _dec_sincos(x, ctx):
+    from decimal import Decimal
+    pi = _dec_pi(ctx)
+    two_pi = 2 * pi
+    r = x - two_pi * (x / two_pi).to_integral_value(rounding="ROUND_HALF_EVEN")
+    def series(r, start):
+        term = Decimal(1) if start == 0 else r
+        total, k = term, start
+        r2 = r * r
+        while True:
+            term = -term * r2 / ((k + 1) * (k + 2))
+            k += 2
+            if abs(term) < Decimal(10) ** (-(ctx.prec + 5)):
+                break
+            total += term
+        return total
+    return series(r, 1), series(r, 0)
+
+
+def _dec_atan(x, ctx):
+    from decimal import Decimal
+    # halve the argument until it is small: atan(x) = 2 atan(x / (1 + sqrt(1 + x^2)))
+    n = 0
+    while abs(x) > Decimal("0.1"):
+        x = x / (1 + (1 + x * x).sqrt())
+        n += 1
+    x2, term, total, k = x * x, x, x, 1
+    while True:
+        term = -term * x2
+        k += 2
+        add = term / k
+        if abs(add) < Decimal(10) ** (-(ctx.prec + 5)):
+            break
+        total += add
+    return total * (2 ** n)
+
+
+def correctly_rounded(name, args):
+    """The double nearest to the exact value of name(args) (decimal arithmetic at 80 digits), or ValueError for a
+    complex / infinite / undefined result or a value too close to a midpoint between two doubles to round surely."""
+    from decimal import Decimal, localcontext
+    with localcontext() as ctx:
+        ctx.prec = 80
+        a = [Decimal(Fraction(x).numerator) / Decimal(Fraction(x).denominator) for x in args]
+        x = a[0]
+        if name == "exp":
+            v = x.exp()
+        elif name in ("log", "log2", "log10"):
+            if x <= 0:
+                raise ValueError("log of a non-positive value")
+            v = x.ln() if name == "log" else (x.log10() if name == "log10" else x.ln() / Decimal(2).ln())
+        elif name in ("sin", "cos", "tan"):
+            sn, cs = _dec_sincos(x, ctx)
+            if name == "tan" and cs == 0:
+                raise ValueError("tan pole")
+            v = sn if name == "sin" else (cs if name == "cos" else sn / cs)
+        elif name == "atan":
+            v = _dec_atan(x, ctx)
+        elif name == "pow":
+            b, e = a
+            if b < 0 or (b == 0 and e <= 0):
+                raise ValueError("complex or infinite power")
+            v = Decimal(0) if b == 0 else (e * b.ln()).exp()
+        else:
+            raise ValueError(name)
+        d = float(v)
+        if d in (float("inf"), float("-inf")):
+            raise ValueError("overflow")
+        if v != 0:
+            import math
+            lo, hi = math.nextafter(d, -math.inf), math.nextafter(d, math.inf)
+            for nb in (lo, hi):
+                m = (Fraction(d) + Fraction(nb)) / 2
+                dm = Decimal(m.numerator) / Decimal(m.denominator)
+                if abs(v - dm) <= abs(v) * Decimal(10) ** -60:
+                    raise ValueError("too close to a rounding midpoint")
+        return d
+
+
+def transcendental_constant(t, s, w, f):
+    """A Constant value written with exp / log / log2 / log10 / sin / cos / tan / atan or a non-exact power, for a
+    fixed-point output (s, w, f): the double MATLAB computes if its functions are correctly rounded, given back only
+    when moving every transcendental result by up to two ULPs either way (each offset -2..2, alone and together, the
+    rest of the expression recomputed so cancellation is seen) leaves the rounded stored integer unchanged and Python's
+    math agrees within one ULP; else None with the reason. Two ULPs, not one: the recordings come from one platform's
+    libm (Mac), while MATLAB on Windows / Linux may use another; a libm within one ULP of the correctly rounded value
+    on each platform is covered by +-2 ULPs around it."""
+    import itertools, math
+    try:
+        r0 = _arith_value(t, trans=[])
+    except (ValueError, ArithmeticError):
+        r0 = None
+    if r0 is None:
+        return None, "not a scalar expression of the transcendental subset"
+    v0, calls = r0
+    if not calls:
+        return None, "no transcendental function"
+    if len(calls) > 2:
+        return None, "more than two transcendental calls"
+    pyf = {"exp": math.exp, "log": math.log, "log2": math.log2, "log10": math.log10, "sin": math.sin,
+           "cos": math.cos, "tan": math.tan, "atan": math.atan, "pow": math.pow}
+    for name, args, c in calls:
+        try:
+            py = pyf[name](*args)
+        except (ValueError, OverflowError):
+            return None, "%s outside its domain" % name
+        if py not in (c, math.nextafter(c, math.inf), math.nextafter(c, -math.inf)):
+            return None, "%s: the platform result differs from the correctly rounded one by more than one ULP" % name
+
+    def stored(v):
+        x = Fraction(v) * (Fraction(2) ** f)
+        q, rem_ = divmod(x.numerator, x.denominator)
+        twice = 2 * rem_
+        if twice == x.denominator:
+            return None   # on a rounding tie: a neighbouring double rounds the other way
+        return q + (1 if twice > x.denominator else 0)
+    n0 = stored(v0)
+    if n0 is None:
+        return None, "the value sits on a quantisation tie"
+    for offs in itertools.product((-2, -1, 0, 1, 2), repeat=len(calls)):
+        r = _arith_value(t, trans=list(offs))
+        if r is None or stored(r[0]) != n0:
+            return None, ("a difference of up to two ULPs in a transcendental result (another platform's libm) would "
+                          "change the stored integer")
+    return v0, None
 
 
 def _scalar_arith(t):
@@ -282,7 +547,7 @@ def _elementwise_arith(body):
     """A bracket body whose elements are each plain arithmetic on numeric literals ('1/3 0.1; -0.7 2/3', '-5*2^-12 3'):
     the list of their MATLAB double values as "[a b; c d]", else None. Elements are separated by white space or
     commas as MATLAB reads them; an element that is a bare operator ('1 - 2', where MATLAB's white-space rule decides
-    between one and two elements) or anything but literals and + - * / ^ gives None (the text stays refused).
+    between one and two elements) or anything but literals and + - * / ^ () gives None (the text stays refused).
     every Gain Matrix written with such elements is equal once evaluated."""
     if "..." in body or "[" in body or "]" in body:
         return None
@@ -326,7 +591,7 @@ def _elements(body):
     return rows
 
 
-# typed constants the engine reads itself (ref/fxcore.py _const_value / the Constant block;
+# typed constants the engine reads itself (ref/fxcore.py _const_value / the Constant block; recordings:
 # fi(value, s, wl, fl) and int8(...) .. uint32(...)): passed through as written
 _TYPED = re.compile(r"^(?:fi\(\s*%s\s*,\s*[01]\s*,\s*[0-9]+\s*,\s*-?[0-9]+\s*\)|u?int(?:8|16|32)\(\s*%s\s*\))$"
                     % ("(?:%s)" % _NUM, "(?:%s)" % _NUM))
@@ -345,7 +610,7 @@ def _range_values(e):
     q = (b - a) / st
     if q.denominator != 1 and abs(q - round(q)) < Fraction(1, 1 << 20):
         # an end a hair short of (or past) a step -- MATLAB's colon applies a floating tolerance there
-        # that is not supported; refused rather than guessed either way
+        # that is not recorded; refused rather than guessed either way
         return None
     vals, k = [], 0
     while (st > 0 and a + k * st <= b) or (st < 0 and a + k * st >= b):
@@ -365,15 +630,15 @@ def port_count(text, signs=""):
     t = str(text).strip() if text is not None else ""
     if signs and t and not set(t) - set(signs):
         return t
-    if signs and (t.startswith("[") or (t[:1] and t[:1] in "+-")):   # "" in "+-" is True
-        # Simulink rejects Sum Inputs '[1]' and Product
+    if signs and (t.startswith("[") or (t[:1] and t[:1] in "+-")):   # recorded: "" in "+-" is True
+        # a previous version: Simulink rejects Sum Inputs '[1]' and Product
         # Inputs '+2' at set_param (Simulink:Commands:BadSetParamValue); the canonical integer read them as counts.
-        # The supported forms are rejected, their unsupported mirrors (Sum '+2', Product '[2]') are not answered
+        # The recorded forms are rejected, their unrecorded mirrors (Sum '+2', Product '[2]') are not answered
         recorded = (t.startswith("[") and "+" in signs) or (t[:1] in ("+", "-") and "*" in signs)
         return NumError("BAD_PARAM" if recorded else "UNSUPPORTED",
                         "Inputs %r: a bracketed or signed number of inputs %s; give the count as plain digits or the "
                         "operator signs" % (t[:40], "is rejected by Simulink (BadSetParamValue)" if recorded else
-                                            "is not supported yet"))
+                                            "is not recorded"))
     return canonical(t, "int")
 
 
@@ -416,12 +681,12 @@ def canonical(text, kind="any"):
       'typed'   one value, or a typed constant fi(...) / int8(...) .. uint32(...) the block reads itself;
       'vector'  one row or column (a column is written as a row, colon ranges of binary-exact literals expanded);
       'any'     a list or matrix as written (colon ranges kept for their readers);
-      'typed_any' as 'any', or a typed constant (the Constant block's value: fi(...))."""
+      'typed_any' as 'any', or a typed constant (the Constant block's value: fi(...), recordings)."""
     if kind == "typed_any":   # the Constant block reads fi(...) itself, not int8(...)
         kind = "typed" if str(text).strip().startswith("fi(") else "any"
     if text is not None:
         # the native expression path, MATLAB eval semantics. The
-        # block-parameter path applies Simulink's own trimming first (fxgraph_lib param text rules)
+        # block-parameter path applies Simulink's own trimming first (fxgraph_lib param text rules, recordings)
         raw_ = str(text)
         body_ = raw_.rstrip(" \t\r\n\x0b\x0c")   # trailing white space ends the statement harmlessly ('3\x0b' is 3)
         depth_ = 0
@@ -476,7 +741,7 @@ def canonical(text, kind="any"):
                         "line" % t[:60])
     if kind == "int" and t in ("true", "false"):
         # a logical literal makes the parameter boolean,
-        # which Shift Arithmetic rejects (InvFixptAndNonBoolBuiltinPortDType); not supported as accepted anywhere
+        # which Shift Arithmetic rejects (InvFixptAndNonBoolBuiltinPortDType); not recorded as accepted anywhere
         return NumError("UNSUPPORTED", "a logical value %r for an integer parameter: Simulink makes it boolean, which "
                         "blocks such as Shift Arithmetic reject; write the number" % t)
     if kind == "int" and not _NUM_RE.match(t):

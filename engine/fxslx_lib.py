@@ -1,6 +1,6 @@
-"""fxslx: read Simulink .slx models into fxgraph design JSON, and write data types back.
+"""fxslx: read Simulink .slx models into fxgraph design JSON, and write data types back .
 
-Format handled (as publicly described; see docs/en/SLX.md): an .slx file is a zip archive; block
+Format handled, read off models Simulink R2026b saved itself (more than 100 designs): an .slx file is a zip archive; block
 diagrams are XML. A system holds Block elements (attributes BlockType, Name, SID; parameters as
 <P Name="...">value</P> children) and Line elements whose endpoints are written either as
 "SID#out:k" / "SID#in:k" (P Name="Src"/"Dst", with nested Branch elements for fan-out) or, in the
@@ -28,13 +28,13 @@ MAX_MEMBER_BYTES = 256 << 20
 
 _NUM = re.compile(r"^\s*[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?\s*$")
 _NUM1 = r"[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?"
+# a numeric row vector literal "[a b c]" / "[a, b, c]" (v1 vector signals: per-element parameters, engine/fxvector)
 # a complex literal (Gain 0.5+0.25i)
 _CPLXNUM = re.compile(r"^\s*([-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?\s*[-+]\s*(\d+(\.\d*)?|\.\d+)?([eE][-+]?\d+)?"
                       r"|[-+]?((\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?)?)\s*[ij]\s*$")
 # a pure imaginary literal (2i, -i, 0.5i) as well -- the engine takes it, the export writes it
 # inside the brackets only spaces / tabs separate elements -- a newline starts a new row in MATLAB, so
-# a value with one is not a vector literal (fxnum reads it as a matrix and the block refuses it).
-# _VECNUM: a numeric row vector literal "[a b c]" / "[a, b, c]" (per-element parameters, engine/fxvector)
+# a value with one is not a vector literal (fxnum reads it as a matrix and the block refuses it)
 _VECNUM = re.compile(r"^\s*\[[ \t]*%s([ \t]*[,;]?[ \t]*%s)*[ \t]*\]\s*$" % (_NUM1, _NUM1))   # rows separated by ";"
 _EP = re.compile(r"^(\d+(?::\d+)*)#(in|out):(\d+)$")
 # an enabled subsystem's enable port, or an action subsystem's action port (#ifaction,
@@ -44,7 +44,7 @@ _EP_ENABLE = re.compile(r"^(\d+(?::\d+)*)#(enable|ifaction|trigger|Reset)$")
 
 def _src_key(kv):
     """Order of connections (dst sid, port) -> source: a port may be a number or a name (real models: 'enable',
-    'trigger'); both kinds are ordered without comparing a number with a name."""
+    'trigger'); comparing the two raised TypeError (real R2026b models: INTERNAL on scoped reads)."""
     (d, p), (s_, sp) = kv
     num = lambda v: (0, v, "") if isinstance(v, int) else (1, 0, str(v))
     return (str(d), num(p), str(s_), num(sp))
@@ -68,18 +68,22 @@ class OffBaseSampleTime(SlxError):
 
 
 # ---------------------------------------------------------------- execution context
-# Only discrete fixed-step models are accepted.
+# Only single-rate discrete models are accepted: the engine runs every block once per step.
 SUPPORTED_SOLVERS = ("FixedStepDiscrete",)
 _ST = re.compile(r"^\s*\[?\s*([-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?|inf|Inf)\s*(?:[ ,]\s*([-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?))?\s*\]?\s*$")
 
 
+# the libraries whose blocks blockspec.LIBRARY describes
+OWN_LIBRARIES = ("simulink", "sl_discontinuities", "hdlsllib", "dsparch4", "dspsigops", "dspmlti4", "dspsrcs4", "dsphdlfiltering2",
+                 "dsphdlsigops2", "dsphdlsrcs2")
 HW_KEYS = ("ProdHWDeviceType", "ProdBitPerChar", "ProdBitPerShort", "ProdBitPerInt", "ProdBitPerLong",
            "ProdBitPerLongLong", "ProdLongLongMode")
 
 
 def _config_parts(m):
-    """The configuration part the model runs with: the one configSetInfo.json marks as active, never simply the
-    first configSet*.json in name order. One entry of configSetInfo.json is "Active" and names its part; a file with several configuration parts and
+    """The configuration part the model runs with (the first configSet*.json in name order was
+    read, whatever configSetInfo.json marks as active -- an inactive set's hardware or solver could be taken).
+    One entry of configSetInfo.json is "Active" and names its part; a file with several configuration parts and
     no such entry is refused."""
     import json
     parts = sorted(n for n in m.members if re.match(r"^simulink/configSet\d*\.json$", n))
@@ -112,7 +116,7 @@ def _config_parts(m):
 
 
 def _hardware(m):
-    """Production-hardware settings of the model configuration (configSet*.json), as an engine hw dict
+    """Production-hardware settings of the model configuration (R2026b configSet*.json), as an engine hw dict
     (bit sizes as integers); {} when the file carries none. Inherited internal rules depend on them."""
     import json
     for part in _config_parts(m):
@@ -134,8 +138,8 @@ def _hardware(m):
         walk(j)
         if found:
             return {k: (int(float(v)) if k.startswith("ProdBitPer") else str(v)) for k, v in found.items()}
-    # XML configuration sets: read the same fields from <P Name="..."> elements (an ASIC/FPGA setting kept there
-    # must not fall back to the host rule)
+    # XML configuration sets (an ASIC/FPGA setting kept there was missed and the host rule applied, a
+    # 1-LSB error reported as ok); read the same fields from <P Name="..."> elements
     for part in sorted(n for n in m.members if re.match(r"^simulink/configSet\d*\.xml$", n)):
         t = m._tree(part)
         if t is None:
@@ -152,7 +156,7 @@ def _hardware(m):
             except ValueError:
                 raise SlxError("BAD_SLX", part, "production hardware word sizes are not numbers: %s" % found)
     # no hardware field in any configuration set: Simulink leaves default settings out of the file, so the default
-    # production hardware (x86-64 host) applies
+    # production hardware (x86-64 host) applies -- every genuine R2026b file in recordings follows this (66 files)
     other = [n for n in m.members if re.match(r"^simulink/configSet", n) and not re.search(r"\.(json|xml|rels)$", n)]
     if other:
         raise SlxError("UNSUPPORTED", other[0], "configuration set in a format the reader does not parse; the "
@@ -161,7 +165,7 @@ def _hardware(m):
 
 
 def _solver(m, raw_step=False, field="FixedStep"):
-    """(solver name, fixed step text) from the model configuration (configSet*.json, or <P> elements
+    """(solver name, fixed step text) from the model configuration (R2026b configSet*.json, or <P> elements
     of an XML configuration set); (None, None) if the file carries none."""
     import json
     for part in _config_parts(m):
@@ -200,7 +204,7 @@ def _solver(m, raw_step=False, field="FixedStep"):
 
 def _stop_time(m):
     """The model's StopTime text from its configuration (configSet*.json, or <P Name="StopTime"> of an XML part);
-    None when the file does not write it."""
+    None when the file does not write it (agents asked for it to size their runs)."""
     import json
     for part in _config_parts(m):
         try:
@@ -226,7 +230,7 @@ def _stop_time(m):
     return None
 
 
-# Simulink's effective SampleTime of a block whose saved model omits it (the
+# Simulink's effective SampleTime of a block whose saved model omits it (R2026b, recordings: the
 # built-in default, and get_param after deleting SampleTime from the saved XML; Simulink writes the parameter out
 # whenever the dialog value -1 differs from the built-in default, so an omitted one is the built-in default)
 OMITTED_SAMPLE_TIME = {"UnitDelay": "1", "DiscreteIntegrator": "1", "Delay": "-1", "DiscreteFir": "-1",
@@ -260,13 +264,15 @@ def _check_sample_time(where, text, base, bt, clock="sample"):
     if v == -1:
         return
     if v <= 0:
-        # 0 (continuous) or another negative value on a discrete block is refused, also when FixedStep is auto
+        # 0 (continuous) or another negative value on a discrete block was accepted when
+        # FixedStep is auto
         raise SlxError("UNSUPPORTED_PARAM", where + ".SampleTime", "sample time %s on %s (a discrete period, or -1 "
                        "for inherited, is required)" % (period, bt))
     if base is None:
         # FixedStep 'auto': the step is the blocks' own period; more than one period is refused after the walk
-        # ("several sample times ...") -- e.g. FixedStepDiscrete with FixedStep auto and every block at 1, or From
-        # Workspace at 1 with a Repeat making the faster rate itself
+        # ("several sample times ...") -- the native recordings run FixedStepDiscrete with FixedStep auto and every
+        # block at 1, which the reader refused before
+        # (recorded: recordings -- From Workspace at 1, the Repeat makes the faster rate itself)
         return
     if v != base:
         raise OffBaseSampleTime(where, period, base, clock)
@@ -350,9 +356,13 @@ def _time_text(text):
 
 def _params(el):
     """Block parameters: <P> children, plus a library (Reference) block's own parameters, which a saved
-    model keeps under <InstanceData> (seen in saved files). Sample times written as literal arithmetic are read as
+    model keeps under <InstanceData> (seen in R2026b files). Sample times written as literal arithmetic are read as
     their value."""
-    d = {p.get("Name"): (p.text or "") for p in el.findall("P")}
+    # (a value the file keeps apart from the text -- Ref -- is not read: any use of it is then refused)
+    d = {p.get("Name"): ("(saved as data)" if p.get("Ref") else p.text or "") for p in el.findall("P")}
+    for p in el.findall("Array"):
+        if p.get("PropName") or p.get("Name"):
+            d.setdefault(p.get("PropName") or p.get("Name"), "(saved as data)")
     inst = el.find("InstanceData")
     if inst is not None:
         for p in inst.findall("P"):
@@ -382,7 +392,7 @@ class Model:
         if bd is None and "simulink/systems/system_root.xml" not in self.members:
             raise SlxError("BAD_SLX", "simulink/blockdiagram.xml", "missing block diagram part "
                            "(neither blockdiagram.xml nor systems/system_root.xml)")
-        # Simulink saves the model-level parts as JSON (blockDiagram.json, bddefaults.json); the latter held
+        # R2026b saves the model-level parts as JSON (blockDiagram.json, bddefaults.json); the latter held
         # no block parameter defaults in every file seen, so omitted parameters take Simulink's built-in
         # defaults -- reported as info.assumed_defaults
         self.json_parts = sorted(n for n in self.members if n.startswith("simulink/") and n.endswith(".json"))
@@ -476,14 +486,14 @@ class _Sys:
             return (g.split(":")[-1] if g not in self.blocks else g), kd
         m = _EP.match((text or "").strip())
         if not m and "::" in (text or ""):
-            # in real models "<SID>::<N>#out:<k>" appears in the contents of MATLAB
+            # real R2026b models: "<SID>::<N>#out:<k>" appears in the contents of MATLAB
             # Function blocks and similar containers (a chart's own ports) -- not read
             raise SlxError("UNSUPPORTED", "slx:" + "/".join(self.path) + " line", "line endpoint %r belongs to the "
                            "contents of a MATLAB Function block or chart (written <SID>::<N>), which the reader does "
                            "not read" % text)
         if not m:
             raise SlxError("UNSUPPORTED", "slx:" + "/".join(self.path) + " line",
-                           "line endpoint %r is not a port the reader supports" % text)
+                           "line endpoint %r is not a data port (enable/trigger/state ports are not supported)" % text)
         sid = m.group(1).split(":")[-1] if m.group(1) not in self.blocks else m.group(1)
         if m.group(2) != kind:
             raise SlxError("BAD_SLX", "slx:" + "/".join(self.path), "endpoint %r is not an %s port" % (text, kind))
@@ -536,10 +546,10 @@ class _Sys:
 
 def list_model(data):
     """.slx bytes -> {"top_level": [{name, type}], "subsystems": [path]}: what can be read and which scope to choose
-    (a model with its own signal source at the top level cannot be read whole; this shows its subsystem names
-    without unzipping the file)."""
+    (recordings cold start: a model with its own signal source at the top level cannot be read whole, and its subsystem
+    names were only visible by unzipping the file)."""
     m = Model(data)
-    problems = []   # an unsupported line is reported here instead of failing the whole list
+    problems = []   # recordings (real models): list failed whole at the first unsupported line
     top = _Sys(m, m.root[0], m.root[1], [], problems=problems)
     subs = []
 
@@ -555,8 +565,9 @@ def list_model(data):
                     continue
                 walk(_Sys(m, part, el, path, sys, sid, problems=problems))
     walk(top)
-    # the input may be built from the model's own signal source, so the source's parameters (Sine Wave amplitude,
-    # frequency, sample time) are listed: every top-level block comes with its parameters as written in the file (the model's
+    # recordings, second cold start: the guide says to build the input from the model's own signal source, but the
+    # source's parameters (Sine Wave amplitude, frequency, sample time) were only visible by unzipping the file;
+    # every top-level block now comes with its parameters as written in the file (the model's
     # BlockParameterDefaults merged under them), and every top-level subsystem with what drives its inputs
     out = []
     for sid, b in top.blocks.items():
@@ -604,7 +615,7 @@ def _foreach_of(sys):
 
 def _foreach_block(sys, sid):
     """The engine's ForEach marker (engine/fxvector.py: element-wise partition, outputs concatenated); a parameter
-    not listed in _FOREACH_KEYS is refused."""
+    the recordings did not show is refused."""
     own = {k: v for k, v in _params(sys.blocks[sid]).items() if k not in COSMETIC}
     for k in own:
         if k not in _FOREACH_KEYS:
@@ -670,7 +681,7 @@ _IDENT = re.compile(r"(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?|([A-Za-z_]\w*)")
 
 
 def _mat_scalars(raw):
-    """Variables of a model workspace saved in the .slx (simulink/modelWorkspace.mxarray:
+    """Variables of a model workspace saved in the .slx (simulink/modelWorkspace.mxarray, recordings:
     a MATLAB level-5 data element -- 4 bytes 00 01 'I' 'M', 4 bytes, then one miMATRIX struct whose fields are the
     variables). Returns {name: value text} for real double scalars and row vectors, {name: None} for any other
     field (not read); None when the part cannot be parsed."""
@@ -755,6 +766,9 @@ def _mask_vars(block):
                 mp.get("Type"), (" with " + ", ".join(sorted(extra))) if extra else "")
         else:
             out[nm] = (v.text or "").strip() if v is not None else ""
+    why.pop(None, None)
+    if init is not None and (init.text or "").strip():
+        why[None] = "a mask around the block runs initialization code, which can set it"   # (any name but the mask's own)
     return out, why
 
 
@@ -764,9 +778,9 @@ def _workspace_chain(m, sys):
     chain, s = [], sys
     while s is not None and s.up[0] is not None:
         if getattr(s, "mref", None):
-            # a referenced model's names are its own -- the masks and workspace of
+            # recordings (silent wrong): a referenced model's names are its own -- the masks and workspace of
             # the parent model are not visible inside it (Simulink: BlkParamUndefined when only the parent has it).
-            # its model arguments take the instance's values -- a scope between its
+            # recordings (silent wrong): its model arguments take the instance's values -- a scope between its
             # masks and its workspace (the workspace holds only the default), so a mask value naming one gets it
             if getattr(s, "args", None):
                 chain.append(({k: str(v) for k, v in s.args.items()}, {}))
@@ -906,6 +920,8 @@ def _eval_names(text, chain, depth=0):
                 return None, "%s names both a variable and a function" % nm
             continue
         for i, (vs, why) in enumerate(chain):
+            if nm not in vs and None in why:
+                return None, "%s: %s" % (nm, why[None])
             if nm in vs:
                 if vs[nm] is None:
                     return None, "%s: %s" % (nm, why.get(nm, "not usable"))
@@ -1002,6 +1018,22 @@ def _rate_transition_receivers(design):
     return receivers
 
 
+def _own_block_clock(design, info, name):
+    """A block whose explicit [P o] is its own clock rather than the inherited one -- the recorded shape only
+   : a Gain / Sum / Unit Delay driven only by
+    root Inports under SingleTasking, or a Constant, each read only by root Outports."""
+    blocks, lines = design["blocks"], design.get("lines", [])
+    bt = blocks[name]["type"]
+    drivers = [blocks[l["src"]]["type"] for l in lines if l["dst"] == name]
+    readers = [blocks[l["dst"]]["type"] for l in lines if l["src"] == name]
+    if not readers or any(t != "Outport" for t in readers):
+        return False
+    if bt == "Constant":
+        return not drivers
+    return bt in ("Gain", "Sum", "UnitDelay") and bool(drivers) and all(t == "Inport" for t in drivers) and \
+        info["hw"].get("SolverMode", "SingleTasking") == "SingleTasking"
+
+
 def _verify_export_clocks(design, info, stated, boundary, receivers):
     """Verify newly carried interior clocks from the file, independent of the export request."""
     if not stated and not boundary:
@@ -1023,7 +1055,8 @@ def _verify_export_clocks(design, info, stated, boundary, receivers):
         # Removing each declaration must leave its own and all driving clocks
         # equal. In particular a slow Unit Delay fed from a faster domain does
         # not qualify for this extension.
-        if any((periods.get(k), graph.mr_offsets.get(k, 0)) != clock for k in [name, *graph.src[name]]):
+        if any((periods.get(k), graph.mr_offsets.get(k, 0)) != clock for k in [name, *graph.src[name]]) and \
+                not _own_block_clock(design, info, name):
             raise SlxError("UNSUPPORTED_PARAM", where + ".SampleTime",
                            "The explicit block clock differs from the inherited signal clock.")
     # fxgraph models the offset on the driving signal. The same explicit
@@ -1032,13 +1065,37 @@ def _verify_export_clocks(design, info, stated, boundary, receivers):
         design["blocks"][name].pop("SampleTime")
 
 
+def _own_clock_blocks(root):
+    """Whether a top-level Gain / Sum / Unit Delay / Constant states its own finite sample time."""
+    for b in root.findall("Block"):
+        if b.get("BlockType") in ("Gain", "Sum", "UnitDelay", "Constant"):
+            mm = _ST.fullmatch(b.findtext("P[@Name='SampleTime']") or "")
+            if mm and mm[1] not in ("inf", "Inf") and float(mm[1]) > 0:
+                return True
+    return False
+
+
 def _read_model(m, scope, refs=None):
-    """Read the plain format first, so models without the exact-clock marker keep their representation."""
+    """Read the legacy format first so previously replayable models retain their representation."""
     if m.zf.comment == EXACT_CLOCK_FORMAT:
         return _read_system(m, scope, refs, exact=True)
     try:
         return _read_system(m, scope, refs, exact=False)
-    except OffBaseSampleTime:
+    except SlxError as err:
+        if not isinstance(err, OffBaseSampleTime):
+            if not (err.code == "UNSUPPORTED_PARAM" and err.where.endswith(".SampleTime")
+                    and err.message.startswith("sample time offset ")):
+                raise
+        root = m.root[1]
+        if not scope and root.find("Block[@BlockType='SubSystem']") is None and \
+                _solver(m, raw_step=True, field="SolverMode")[1] in ("SingleTasking", "Auto") and \
+                _own_clock_blocks(root):
+            # native recordings ex_* designs saved by save_system (flat, blueprint hash in the ZIP comment):
+            # a Gain / Sum / Unit Delay / Constant at its own [P o] is read with the exact clocks, whose check
+            # (_verify_export_clocks / _own_block_clock) admits only the recorded shape
+            return _read_system(m, scope, refs, exact=True)
+        if not isinstance(err, OffBaseSampleTime):
+            raise
         # save_system flattens the DUT and stores its blueprint hash in the ZIP
         # comment. Establish its slow clock from the actual blocks and wiring.
         root = m.root[1]
@@ -1049,13 +1106,308 @@ def _read_model(m, scope, refs=None):
                                                     "CIC Decimation", "CIC Interpolation")
                    for b in root.findall("Block")):
             raise
-        if _solver(m, raw_step=True, field="SolverMode")[1] != "SingleTasking":
+        # Auto / MultiTasking: native recordings ri_* / tc_* designs saved by save_system in their own mode
+        # (the exact read carries the mode to the replay)
+        if _solver(m, raw_step=True, field="SolverMode")[1] not in ("SingleTasking", "Auto", "MultiTasking"):
             raise
     return _read_system(m, scope, refs, exact=True)
 
 
+def _tasking_mode(m):
+    """The tasking mode of a saved model. R2026b writes EnableMultiTasking "on" for Auto and nothing at all for SingleTasking (recorded: 80
+    models saved with SolverMode Auto hold it, some 6,700 set to SingleTasking hold neither name); packages of fxsim and older files
+    write SolverMode itself. None: no configuration to read it from."""
+    mode = _solver(m, raw_step=True, field="SolverMode")[1]
+    if mode is None and any(p.endswith(".json") for p in _config_parts(m)):
+        mode = "Auto" if _solver(m, raw_step=True, field="EnableMultiTasking")[1] == "on" else "SingleTasking"
+    return mode
+
+
+def _check_carried_clocks(design, own, base, explicit, around, mode):
+    """The design gives a block the rate of its inputs. Refuse a saved model where that is not the block's rate, an integrator
+    or a Rate Limiter whose step the design does not state, and several rates in another tasking mode than the design's."""
+    from fractions import Fraction
+    blocks = design["blocks"]
+
+    def whole(v):
+        mm = _ST.fullmatch(_time_text(str(v)) or "")
+        return float(mm[1]) if mm and mm[1] not in ("inf", "Inf") and float(mm[1]) > 0 else None
+    src = {}
+    for ln in design["lines"]:
+        src.setdefault(ln["dst"], []).append(ln["src"])
+    per = {n: whole(b.get("SampleTime")) for n, b in blocks.items() if b["type"] not in ("Outport", "Constant")}
+    for n, b in blocks.items():
+        if b["type"] == "RateTransition" and str(b.get("OutPortSampleTimeOpt", "Specify")).strip() == "Specify":
+            per[n] = whole(b.get("OutPortSampleTime"))
+        elif whole(b.get("tsamp")) is not None:
+            per[n] = whole(b["tsamp"])
+    per = {n: p for n, p in per.items() if p is not None}
+    stated = set(per.values()) | {whole(b.get("SampleTime")) for b in blocks.values() if b["type"] == "Outport"} | {
+        whole(b.get("tsamp")) for b in blocks.values()}
+    stated.discard(None)
+    factor = {"Downsample": "DownsamplingFactor", "Upsample": "UpsamplingFactor", "Repeat": "N", "FIRDecimation": "D", "FIRInterpolation": "L",
+              "CICDecimation": "R", "CICInterpolation": "R"}
+    unknown = set()   # behind a block whose own rate is not worked out here
+    more = True
+    while more:
+        more = False
+        for n, b in blocks.items():
+            if n in per or b["type"] in ("Inport", "Constant"):
+                continue
+            ins = [per[s] for s in src.get(n, []) if s in per]
+            new = None
+            if b["type"] == "RateTransition" and str(b.get("OutPortSampleTimeOpt", "")).strip().startswith("Multiple") and \
+                    n not in unknown and not any(s in unknown for s in src.get(n, [])):
+                if not ins:
+                    continue   # (its source comes later in the list, or states no period)
+                k = whole(b.get("OutPortSampleTimeMultiple"))
+                if k:
+                    per[n] = ins[0] * k
+                    more = True
+                    continue
+            if n not in unknown and (b["type"] == "RateTransition" or b["type"] == "ZeroOrderHold" or
+                                     any(s in unknown for s in src.get(n, []))):
+                unknown.add(n)
+                more = True
+            if n in unknown or not ins:
+                continue
+            new = min(ins)
+            if b["type"] in factor:
+                try:
+                    k = 1 if str(b.get("RateOptions", "")).strip().startswith("Enforce") and "Down" in b["type"] else int(str(b.get(factor[b["type"]], "")).strip())
+                except ValueError:
+                    unknown.add(n)
+                    more = True
+                    continue
+                new = new * k if "Down" in b["type"] or "Decim" in b["type"] else new / k
+            per[n] = new
+            more = True
+    todo = list(unknown)   # (whatever the order of the blocks: what reads an unknown rate is unknown, up to a block that states one)
+    while todo:
+        x = todo.pop()
+        for n in blocks:
+            if x in src.get(n, []) and n not in unknown and blocks[n]["type"] != "RateTransition" and \
+                    whole(blocks[n].get("SampleTime")) is None:
+                unknown.add(n)
+                todo.append(n)
+    for n, v in sorted(own.items()):
+        for x in ([n] if n in blocks else [y for y in blocks if y.startswith(n + "/")]):
+            if x in blocks and blocks[x]["type"] == "Constant" and x == n and stated - {v}:
+                raise SlxError("UNSUPPORTED_PARAM", n + ".SampleTime", "a Constant with a sample time of its own, %g, in a model with "
+                               "other sample times: what it feeds inherits that rate, which this reader does not carry; set it to "
+                               "inf and change the rate with a Rate Transition block" % v)
+            if x in blocks and blocks[x]["type"] in ("Inport", "Outport", "Constant"):
+                continue
+            if x not in per or x in unknown:
+                # its rate comes from a source this reader cannot give a period
+                if x not in unknown and per and abs(min(per.values()) - v) <= 1e-12 * v:
+                    continue   # (fed by no clock at all -- a counter's loop, an unstated Inport: the engine runs it at the fastest rate)
+                if stated - {v} or stated and any(b["type"] in G.MR_BLOCKS + ("Repeat", "ZeroOrderHold") for b in blocks.values()):
+                    raise SlxError("UNSUPPORTED_PARAM", n + ".SampleTime", "a sample time of its own, %g, behind a source whose rate "
+                                   "the model does not state, in a model with other sample times: this reader does not carry a "
+                                   "block's own period; write the SampleTime of every root Inport and Rate Transition" % v)
+                continue
+            if abs(per[x] - v) > 1e-12 * v:
+                raise SlxError("UNSUPPORTED_PARAM", n + ".SampleTime", "a sample time of its own, %g, where the signals it reads run "
+                               "at %g: this reader does not carry a block's own period; set it to -1 and change the rate with a "
+                               "Rate Transition block" % (v, per[x]))
+    if mode is None:
+        return   # (the read with exact clocks has its own checks of the mode and the step)
+    several = len(stated) > 1 or any(b["type"] in G.MR_BLOCKS + ("Repeat",) for b in blocks.values())
+    if several and mode not in ("SingleTasking", "Auto", "MultiTasking"):
+        raise SlxError("UNSUPPORTED_PARAM", "model.SolverMode", "a model with several rates and the tasking mode %s: the words depend "
+                       "on it, and this reader does not guess it; write SolverMode in the model's configuration" % mode)
+    if not (around and not stated and all(float(x) == 1.0 for x in around)):
+        step = base if base is not None else next(iter(explicit)) if explicit and not stated else None
+        for n, b in sorted(blocks.items()):
+            if stated and n in per and n not in unknown:
+                continue   # its inputs state the period
+            if (step != 1 or stated - {1.0}) and (b["type"] == "RateLimiter" or b["type"] == "DiscreteIntegrator" and str(b.get(
+                    "IntegratorMethod", "Integration: Forward Euler")).startswith("Integration")):
+                raise SlxError("UNSUPPORTED", n + ".SampleTime", "%s in a model whose step is %s: the step enters its result and no "
+                               "Inport states it; write the period into the SampleTime of the root Inports"
+                               % (b["type"], "not given (FixedStep auto: Simulink uses stop time / 50)" if step is None else step))
+    return several and mode != "SingleTasking"
+
+
+# settings of the whole model that change what it computes and that the design does not carry: name -> values refused
+MODEL_SETTINGS = {"LoadInitialState": ("on",), "BooleanDataType": ("off",), "GainParamInheritBuiltInType": ("on",),
+                  "IntegerOverflowMsg": ("error",), "IntegerSaturationMsg": ("error",), "ParameterPrecisionLossMsg": ("error",)}
+MODEL_CALLBACKS = ("PreLoadFcn", "PostLoadFcn", "InitFcn", "StartFcn")
+# settings refused at any value but native's own default (the recordings, SETTINGS_2: the default read back, the same design run with it and without):
+# name in the file -> (default, what the changed setting did)
+SETTINGS_REFUSED = {
+    "AutoInsertRateTranBlk": ("off", "Simulink puts Rate Transitions of its own between the rates"),
+    "Decimation": ("1", "Simulink records only every n-th sample"),
+    "LimitDataPoints": ("off", "Simulink records only the last samples"),
+    "SampleTimeConstraint": ("Unconstrained", "Simulink stops where a block writes a sample time, and runs at StopTime / 50 otherwise"),
+    "ParameterUnderflowMsg": ("none", "Simulink can stop at a parameter that becomes 0 in its type"),
+    "FixptConstPrecisionLossMsg": ("none", "Simulink can stop at a scaling factor it cannot hold exactly"),
+    "SignalRangeChecking": ("none", "Simulink can stop when a signal leaves its design range"),
+    "SignalInfNanChecking": ("none", "Simulink can stop at a signal that is Inf or NaN"),
+    "UnderSpecifiedDataTypeMsg": ("none", "Simulink can stop at a signal whose type nothing states"),
+    "SingleTaskRateTransMsg": ("none", "Simulink can stop where two rates meet"),
+    "UnconnectedInputMsg": ("none", "Simulink can stop at an input that is not connected"),
+    "UnconnectedOutputMsg": ("none", "Simulink can stop at an output that is not connected")}
+# the configuration's settings this reader acts on (used, checked or refused), and what the file says about itself
+SETTINGS_READ = frozenset(HW_KEYS) | frozenset(MODEL_SETTINGS) | frozenset(SETTINGS_REFUSED) | {
+    "SolverName", "SolverMode", "EnableMultiTasking", "FixedStep", "StartTime", "StopTime", "DataTypeOverride", "Name",
+    "Description", "Version", "CurrentDlgPage", "ConfigPrmDlgPosition", "ExtraOptions"}
+# settings that change nothing at these values: the defaults native read back (requests a recording, SETTINGS_1), what every native file saved for
+# ASIC/FPGA holds, and the diagnostics where this engine stops too
+SETTINGS_PLAIN = {
+    "SaveOutput": "on", "SaveTime": "on", "SaveFormat": "Dataset", "SignalLogging": "on", "OutputSaveName": "yout", "ReturnWorkspaceOutputs": "on",
+    "LoadExternalInput": "off", "ExternalInput": "[t, u]", "ParameterOverflowMsg": "error", "ParameterDowncastMsg": "error",
+    "InsertRTBMode": "Whenever possible", "MaxDataPoints": "1000", "OutputOption": "RefineOutputTimes", "OutputTimes": "[]",
+    "DefaultUnderspecifiedDataType": "double", "UseDivisionForNetSlopeComputation": "off", "DefaultParameterBehavior": "Tunable",
+    "FixptConstOverflowMsg": "none", "FixptConstUnderflowMsg": "none", "ArrayBoundsChecking": "none", "ConsistencyChecking": "none",
+    "InheritedTsInSrcMsg": "warning", "AlgebraicLoopMsg": "error", "ProdBitPerPointer": "32", "ProdBitPerPtrDiffT": "32", "ProdBitPerSizeT": "32", "ProdEndianess": "Unspecified",
+    "ProdEqTarget": "off", "ProdIntDivRoundTo": "Undefined", "ProdLargestAtomicFloat": "None", "ProdWordSize": "32", "TargetBitPerLong": "64",
+    "TargetBitPerPointer": "64", "TargetBitPerPtrDiffT": "64", "TargetBitPerSizeT": "64", "TargetEndianess": "LittleEndian",
+    "TargetHWDeviceType": "Custom Processor->MATLAB Host Computer", "TargetIntDivRoundTo": "Zero", "TargetLongLongMode": "on",
+    "TargetWordSize": "64"}
+# parts of the configuration for generated code and coverage: no simulated value depends on them
+_CODE_PARTS = ("Simulink.RTWCC", "SlCovCC.ConfigComp", "hdlcoderui.hdlcc")
+
+
+def ignored_settings(m):
+    """{setting: value as written} of the active configuration that this reader does not know. R2026b leaves a setting at its default out of the
+    file, so these are the ones somebody changed"""
+    import json
+    out = {}
+
+    def put(k, v):
+        v = v if isinstance(v, str) else json.dumps(v)
+        if k not in SETTINGS_READ and SETTINGS_PLAIN.get(k) != v.strip():
+            out.setdefault(k, v[:200])
+
+    def walk(o):
+        if isinstance(o, list):
+            for x in o:
+                walk(x)
+        elif isinstance(o, dict) and o.get("_object_class") not in _CODE_PARTS:
+            for k, v in o.items():
+                items = v.get("_elements") if isinstance(v, dict) else v
+                if not isinstance(v, (dict, list)):
+                    if not k.startswith("_"):
+                        put(k, v)
+                elif not k.startswith("_") and isinstance(items, list) and items and not any(isinstance(x, (dict, list)) for x in items):
+                    put(k, items)
+                else:
+                    walk(v)
+    parts = _config_parts(m)
+    for part in parts:
+        try:
+            walk(json.loads(m.members[part].decode("utf-8")))
+        except ValueError:
+            raise SlxError("BAD_SLX", part, "configuration part is not valid JSON")
+    if not parts:
+        for part in sorted(n for n in m.members if re.match(r"^simulink/configSet\d*\.xml$", n)):
+            t = m._tree(part)
+            for el in t.iter("P") if t is not None else ():
+                if el.get("Name"):
+                    put(el.get("Name"), el.text or "")
+    return dict(sorted(out.items()))
+
+
+def _check_model_settings(m):
+    for k, bad in MODEL_SETTINGS.items():
+        v = str(_solver(m, raw_step=True, field=k)[1]).strip().lower()
+        if v in bad:
+            raise SlxError("UNSUPPORTED_PARAM", "model." + k, "%s = %s is not modelled: Simulink computes otherwise, or stops, "
+                           "where this engine gives an answer; set it back to its default" % (k, v))
+    for k, (default, why) in SETTINGS_REFUSED.items():
+        v = _solver(m, raw_step=True, field=k)[1]
+        if v is not None and v.strip() != default:
+            raise SlxError("UNSUPPORTED_PARAM", "model." + k, "%s = %s is not supported by fxsim: %s; set it back to %s, Simulink's default"
+                           % (k, v, why, default))
+    start = _solver(m, raw_step=True, field="StartTime")[1]   # (not written: 0)
+    try:
+        zero = start is None or float(start) == 0
+    except ValueError:
+        zero = False
+    if not zero:
+        # native: the first step is at StartTime, the samples before it are not read; the design carries no start time
+        raise SlxError("UNSUPPORTED_PARAM", "model.StartTime", "StartTime = %s is not supported by fxsim: every run here starts at time 0; set "
+                       "StartTime to 0" % start)
+    code = [(el.get("Name"), el.text) for el in m.root[1].iter("P") if el.get("Name") in MODEL_CALLBACKS]
+    for part in m.json_parts + ["simulink/blockdiagram.xml"]:
+        for mm in re.finditer(r'"(%s)"\s*:\s*"((?:[^"\\]|\\.)*)"|<P Name="(%s)">([^<]*)</P>' % (("|".join(MODEL_CALLBACKS),) * 2),
+                              m.members.get(part, b"").decode("utf-8", "replace")):
+            code.append((mm[1] or mm[3], mm[2] or mm[4]))
+    for name, text in code:
+        if (text or "").strip():
+            raise SlxError("UNSUPPORTED_PARAM", "model." + name, "the model runs code of its own (%s: %s), which can change "
+                           "its parameters; this reader does not run it: write the values into the model and remove the callback"
+                           % (name, text.strip().splitlines()[0][:80]))
+
+
+def _atomic(sys, sid):
+    return str(_params(sys.blocks[sid]).get("TreatAsAtomicUnit", "off")).strip() == "on"
+
+
+def _holds_back(sys, sid):
+    """Whether the block's output does not depend on its input of the same step (it breaks a ring)"""
+    p = _params(sys.blocks[sid])
+    bt = sys.btype(sid)
+    if bt == "Reference":
+        t = p.get("SourceType", "")
+        return t in ("Unit Delay Enabled Synchronous", "Unit Delay Resettable Synchronous", "Unit Delay Enabled Resettable Synchronous") or \
+            t in ("Tapped Delay", "Tapped Delay Enabled Synchronous") and str(p.get("includeCurrent", "off")).strip() == "off"
+    return bt in ("UnitDelay", "Delay", "Memory") or bt == "DiscreteIntegrator" and "Forward" in p.get("IntegratorMethod", "Forward")
+
+
+def _ring_without_delay(sys, sid, systems, children):
+    """Whether an output of subsystem `sid` reaches one of its own inputs with no delay on the way outside it. Every other block, a second atomic
+    subsystem too, hands all its inputs on; a virtual subsystem and Goto / From are followed as the wires they are"""
+    todo = [(sys, v) for (d, p), v in sys.src.items() if d == sid]
+    seen = set()
+    while todo:
+        s, (x, port) = todo.pop()
+        if s is sys and x == sid:
+            return True
+        if (id(s), x, port) in seen:
+            continue
+        seen.add((id(s), x, port))
+        bt = s.btype(x)
+        inner = children.get((id(s), x))
+        if bt == "From":
+            tag = _params(s.blocks[x]).get("GotoTag", "")
+            for s2 in systems:
+                for g in s2.blocks:
+                    if s2.btype(g) == "Goto" and _params(s2.blocks[g]).get("GotoTag", "") == tag and (s2 is s or _params(s2.blocks[g]).get(
+                            "TagVisibility", "local") != "local") and (g, 1) in s2.src:
+                        todo.append((s2, s2.src[(g, 1)]))
+        elif bt == "Inport":
+            if s.parent is not None and s.parent.btype(s.owner) == "SubSystem" and not _atomic(s.parent, s.owner):
+                v = s.parent.src.get((s.owner, s.port_no(x)))
+                if v is not None:
+                    todo.append((s.parent, v))
+        elif bt == "SubSystem" and inner is not None and not _atomic(s, x) and not any(inner.btype(y) in _CONDITIONAL for y in inner.blocks):
+            todo += [(inner, inner.src[(y, 1)]) for y in inner.blocks if inner.btype(y) == "Outport" and inner.port_no(y) == port and
+                     (y, 1) in inner.src]
+        elif not _holds_back(s, x):
+            todo += [(s, v) for (d, _p), v in s.src.items() if d == x]
+    return False
+
+
+# a model that states no sample time on any block while its step is not 1: "refuse", or "warn" to answer it at step 1 and name FixedStep as ignored
+NO_SAMPLE_TIME_ANYWHERE = "refuse"
+
+
+def _states_a_time(blocks):
+    """Whether a block of the design has a sample time of its own"""
+    for b in blocks.values():
+        for k in ("SampleTime", "tsamp", "samptime", "CountSampTime", "OutPortSampleTime"):
+            t = _ST.fullmatch(_time_text(str(b.get(k, "1" if (b["type"], k) == ("HDLCounter", "CountSampTime") else "-1"))) or "")
+            if t and t[1] not in ("inf", "Inf") and float(t[1]) > 0:
+                return True
+    return False
+
+
 def _read_system(m, scope, refs, *, exact):
     """Return the flattened design, solver metadata and corresponding saved block elements."""
+    _check_model_settings(m)
     top = _Sys(m, m.root[0], m.root[1], [])
     outer = []   # the scope's own SubSystem block and those around it: (system, sid, system inside the block)
     scope_parent = scope_owner = None
@@ -1075,8 +1427,8 @@ def _read_system(m, scope, refs, *, exact):
     _check_model_override(m)
     solver, step = _solver(m)
     if solver is None:
-        raise SlxError("UNSUPPORTED", "model", "no solver configuration found: cannot confirm a discrete "
-                       "fixed-step model")
+        raise SlxError("UNSUPPORTED", "model", "no solver configuration found: cannot confirm a single-rate "
+                       "discrete model (the engine runs every block once per step)")
     if solver not in SUPPORTED_SOLVERS:
         raise SlxError("UNSUPPORTED", "model.SolverName", "solver %s (only %s is supported)"
                        % (solver, ", ".join(SUPPORTED_SOLVERS)))
@@ -1086,10 +1438,11 @@ def _read_system(m, scope, refs, *, exact):
             raise SlxError("UNSUPPORTED", "model.FixedStep", "fixed step %r is not a numeric literal" % step)
         base = float(step)
     blocks, lines, origin, inport_types, assumed, elements = {}, [], {}, {}, {}, {}
-    assumed_v = {}   # block -> {parameter: the value the engine used}
+    assumed_v = {}   # block -> {parameter: the value the engine used} (second cold start)
     filled = {}
     ignored = {}
     explicit_clocks = {}
+    own_clocks = {}   # (system, sid) -> a period the block or subsystem has of its own and the design does not carry
     sampled_constants = {}
     explicit_counter_clocks = {}
     boundary_clocks = {}
@@ -1100,6 +1453,7 @@ def _read_system(m, scope, refs, *, exact):
     systems = []
 
     referenced = {}
+    left_out = ignored_settings(m)
 
     def walk(sys):
         systems.append(sys)
@@ -1123,6 +1477,11 @@ def _read_system(m, scope, refs, *, exact):
                         float(rm.ref_step) != float(step):
                     raise SlxError("UNSUPPORTED", sys.where(sid), "referenced model %s has the fixed step %s, the "
                                    "model %s" % (name, rm.ref_step, step))
+                left_out.update({"%s: %s" % (name, k_): v_ for k_, v_ in ignored_settings(rm).items()})
+                a_, b_ = _hardware(rm), _hardware(m)
+                if any(a_[k_] != b_[k_] for k_ in a_ if k_ in b_):
+                    raise SlxError("UNSUPPORTED", sys.where(sid), "referenced model %s has other production hardware settings than "
+                                   "the model: its types would follow its own; give both the same" % name)
                 declared = MR.model_args(rm)
                 if sorted(args) != declared:
                     raise SlxError("UNSUPPORTED_PARAM", sys.where(sid), "instance arguments %s, the referenced model "
@@ -1139,7 +1498,7 @@ def _read_system(m, scope, refs, *, exact):
                 mref_ft["/".join(sys.path[len(top.path):] + [b.get("Name")])] = ft_
                 if ft_:
                     # a loop in this system back to the Model block with no delay on it: Simulink stops with
-                    # UnableToSolveAlgLoop (refused even though the inlined content may hold the delay). Other blocks of
+                    # UnableToSolveAlgLoop (the inlined content may hold the delay; it was answered). Other blocks of
                     # the system: a delay breaks the path, anything else (a subsystem, another Model block) carries it
                     nofb_ = ("UnitDelay", "Delay", "Memory", "DiscreteIntegrator", "TappedDelay")
                     nxt_ = {}
@@ -1226,7 +1585,7 @@ def _read_system(m, scope, refs, *, exact):
             if src is None:
                 raise SlxError("BAD_CONNECTION", sys.parent.where(sys.owner), "subsystem input %d is not connected" % pn)
             return resolve(sys.parent, src[0], src[1], seen + 1)
-        if bt in ("BusSelector", "ComplexToRealImag", "SwitchCase", "If", "PreLookup", "ComplexToMagnitudeAngle"):
+        if bt in ("BusSelector", "ComplexToRealImag", "SwitchCase", "If", "PreLookup", "ComplexToMagnitudeAngle"):   # recordings; recordings
             return (sys, sid) if port == 1 else (sys, sid, port)
         hdl_hit = bt == "Reference" and port >= 2 and \
             _params(sys.blocks[sid]).get("SourceBlock", "").split("/")[-1].replace("\n", " ") in (
@@ -1290,7 +1649,8 @@ def _read_system(m, scope, refs, *, exact):
                                "iterated subsystem (%s)" % bad[0])
     # A scope whose inputs are each driven directly by a block with its own written sample time, and those differ
     # from the model step or from each other (or carry an offset): the scope is a multirate design -- the driver's
-    # sample time is carried onto the scope's Inport (the model is replayed this way). Any other surrounding that changes how the scope runs is refused.
+    # sample time is carried onto the scope's Inport (the model is replayed this way; the checkers used to add
+    # the periods by hand). Any other surrounding that changes how the scope runs is refused.
     carried = {}
     if scope_parent is not None:
         direct = {}
@@ -1376,12 +1736,20 @@ def _read_system(m, scope, refs, *, exact):
                 raise SlxError("UNSUPPORTED", sys.where(sid) + ".DataTypeOverride", "data type override %r (only %s)"
                                % (own["DataTypeOverride"], " / ".join(_DTO_OK)))
             if bt == "SubSystem":
+                if _atomic(sys, sid) and (id(sys), sid) in children and _ring_without_delay(sys, sid, systems, children):
+                    # flattened, a delay inside would hide it; native stops at its default, NoNonvirtSubsysSelfLoops or UnableToSolveAlgLoop, and
+                    # runs with MinAlgLoopOccurrences on (SETTINGS_1), which is not read: refused either way
+                    raise SlxError("UNSUPPORTED", sys.where(sid), "an output of the atomic subsystem %s comes back to its own input with no delay on "
+                                   "the way outside it: not supported by fxsim. Simulink stops there at its default; the subsystem's setting "
+                                   "MinAlgLoopOccurrences, with which it can run, is not read here. Put a Unit Delay on that way, or clear 'Treat "
+                                   "as atomic unit'"
+                                   % b.get("Name"))
                 extra_ = sorted(k for k in own if k not in COSMETIC and k not in _SUBSYS_READ)
-                if extra_:   # a subsystem's own parameters are reported in ignored_parameters too
+                if extra_:   # F3: a subsystem's own parameters never reached ignored_parameters
                     ignored[name_of(sys, sid)] = extra_
             if bt == "Inport" and sys.parent is not None and "OutDataTypeStr" in own and \
                     not str(own["OutDataTypeStr"]).strip().startswith("Inherit"):
-                # a typed Inport of a flattened subsystem is the same constraint as a typed Outport
+                # F4: a typed Inport of a flattened subsystem is the same constraint as a typed Outport
                 typed_inports.append((sys, sid, str(own["OutDataTypeStr"]).strip()))
             st = own.get("SampleTime", own.get("SystemSampleTime"))
             if bt == "Constant" and (sid, 1) in decimator_drivers and st not in (None, "-1", "inf", "Inf"):
@@ -1399,6 +1767,15 @@ def _read_system(m, scope, refs, *, exact):
                 raw = b.findtext("P[@Name='SampleTime']")
                 match = _ST.fullmatch(st or "")
                 if raw is not None and match and match[1] not in ("inf", "Inf") and float(match[1]) > 0:
+                    explicit_clocks[(sys, sid)] = raw
+            if exact and bt == "Constant" and (sys, sid) not in sampled_constants:
+                # native recordings cs_2_out_st / cs_21_out_au: a Constant at its own finite [P o] off the
+                # model step (only those -- an on-step one keeps the existing check); its shape is checked in
+                # _verify_export_clocks (_own_block_clock)
+                raw = b.findtext("P[@Name='SampleTime']")
+                match = _ST.fullmatch(st or "")
+                if raw is not None and match and match[1] not in ("inf", "Inf") and float(match[1]) > 0 and \
+                        base is not None and (float(match[1]) != base or float(match[5] or 0) != 0):
                     explicit_clocks[(sys, sid)] = raw
             if exact and bt == "Reference" and own.get("SourceType") in ("Counter Limited", "Counter Free-Running"):
                 raw = b.findtext("InstanceData/P[@Name='tsamp']")
@@ -1423,12 +1800,12 @@ def _read_system(m, scope, refs, *, exact):
             if bt == "ZeroOrderHold":
                 st = None   # its SampleTime is the hold's output rate (engine/fxzoh.py checks it)
             if st is None and "SampleTime" not in sys.model.defaults.get(bt, {}) and bt in OMITTED_SAMPLE_TIME:
-                # Simulink's value for the omitted parameter (get_param gives 1 on a Unit Delay a saved model
-                # left without one) -- a real period, so
+                # Simulink's value for the omitted parameter (R2026b
+                # get_param gives 1 on all 124 Unit Delays a saved model left without one) -- a real period, so
                 # it must match the base step like an explicit one
                 st = _OMITTED_CHECK[bt]
             # a counter's period is its "tsamp", not SampleTime -- it takes part in the
-            # single-rate check like any other period
+            # single-rate check like any other period (a counter at 1 among blocks at 2 was read as single-rate)
             for k_st, st_ in enumerate((st, own.get("tsamp"))):
                 if st_ is None:
                     continue
@@ -1446,8 +1823,33 @@ def _read_system(m, scope, refs, *, exact):
                         counter_own.add(float(st_))
                     else:
                         explicit.add(float(_ST.match(st_).group(1)))
-            # parameters that change Simulink's result and must not be dropped
+                        if not k_st and _ST.match(st_).group(1) not in ("inf", "Inf"):
+                            own_clocks[(sys, sid)] = float(_ST.match(st_).group(1))
+            # recordings (runs/recordings): parameters that change Simulink's result but were dropped
             where_ = sys.where(sid)
+            for k_ in ("LatchByDelayingOutsideSignal", "LatchInputForFeedbackSignals"):
+                if bt == "Inport" and str(own.get(k_, "off")).strip() == "on":
+                    raise SlxError("UNSUPPORTED_PARAM", where_ + "." + k_, "a subsystem input latched outside the subsystem is not "
+                                   "modelled: Simulink reads the value of the step before; set it to off, or put a Unit Delay in "
+                                   "front of the subsystem")
+            if bt not in ("SubSystem", "ModelReference") and any(
+                    re.search(r"\b%s\b" % re.escape(k_), str(v_)) for k_ in _mask_vars(b)[0] for v_ in own.values()):
+                raise SlxError("UNSUPPORTED", where_ + ".Mask", "a mask with parameters on a %s block itself is not read: its "
+                               "parameters hide the model's names; remove the mask, or put the block into a masked subsystem" % bt)
+            if bt == "DiscreteIntegrator" and str(own.get("WrapState", "off")).strip() == "on":
+                raise SlxError("UNSUPPORTED_PARAM", where_ + ".WrapState", "an integrator that wraps its state between two values is "
+                               "not modelled; set WrapState to off")
+            if bt == "Math" and str(own.get("Operator", "exp")).strip() in ("square", "magnitude^2") and \
+                    str(own.get("RndMeth", "Floor")).strip() != "Floor":
+                raise SlxError("UNSUPPORTED_PARAM", where_ + ".RndMeth", "the rounding of a Math Function square is not read from a "
+                               "file; use Floor, or a Product with two inputs")
+            if bt == "Math" and any("Algorithm" in k_ and str(v_).strip() not in ("Exact", "") for k_, v_ in own.items()) and \
+                    str(own.get("Operator", "exp")).strip() == "reciprocal":
+                raise SlxError("UNSUPPORTED_PARAM", where_ + ".AlgorithmType", "Math Function reciprocal by an approximation: only "
+                               "the method Exact is modelled")
+            if bt == "Inport" and sys is top and not scope and str(own.get("OutDataTypeStr", "")).strip() == "boolean":
+                # the caller's data must be boolean, as Simulink demands: checked after compile
+                workspace_types.append({"block": name_of(sys, sid), "type": "boolean", "where": where_ + ".OutDataTypeStr"})
             if str(own.get("Commented", "off")).strip() != "off":
                 # 'on' removes the block (its readers see 0), 'through' wires input to output: not modelled
                 raise SlxError("UNSUPPORTED", where_ + ".Commented", "commented-out block (Commented = %r): "
@@ -1455,12 +1857,12 @@ def _read_system(m, scope, refs, *, exact):
             if bt in ("RelationalOperator", "Logic") and "OutDataTypeStr" in own and \
                     str(own["OutDataTypeStr"]).strip() != "boolean" and \
                     str(own["OutDataTypeStr"]).replace(" ", "") not in G.LOGIC_OUT_TYPES:
-                raise SlxError("UNSUPPORTED", where_ + ".OutDataTypeStr", "%s output type %r (only boolean and the "
-                               "supported logic output types are accepted)" % (bt, own["OutDataTypeStr"]))
+                raise SlxError("UNSUPPORTED", where_ + ".OutDataTypeStr", "%s output type %r (only boolean is "
+                               "recorded)" % (bt, own["OutDataTypeStr"]))
             if bt == "Outport" and "OutDataTypeStr" in own and \
                     not str(own["OutDataTypeStr"]).strip().startswith("Inherit"):
                 # a port does not convert: its declared type must be the compiled type of its signal -- carried to
-                # the engine, which checks it after compile
+                # the engine, which checks it after compile (recorded, recordings; it was refused outright)
                 typed_outports.append((sys, sid, str(own["OutDataTypeStr"]).strip()))
             for k_, ok_ in (("filtFrom", "Dialog parameters"), ("FactorSource", "Dialog parameter"),
                             ("inputOffset", "0")):
@@ -1489,13 +1891,14 @@ def _read_system(m, scope, refs, *, exact):
             meth = str(own.get("IntegratorMethod", "Integration: Forward Euler"))
             # an explicit period on any block reaches the engine (Design takes it as T); only a
             # model with no period anywhere leaves T to the model step
-            # the export's own model feeds the DUT from From Workspace blocks at their periods;
-            # when every such period is 1 the integrator inherits step 1 -- the recorded case
+            # the export's own model feeds the DUT from From Workspace blocks at their periods (around);
+            # when every such period is 1 the integrator inherits step 1 -- the recorded case (it was refused there,
+            # so a Discrete-Time Integrator > Downsample package failed its own round trip)
             if st_ == "-1" and meth.startswith("Integration") and not explicit and period != 1 and \
                     not (around and all(float(x) == 1.0 for x in around)):
                 raise SlxError("UNSUPPORTED", sys_.where(sid) + ".SampleTime", "Discrete-Time Integrator "
                                "(integration) inheriting its sample time in a model whose step is %s: write the "
-                               "block's SampleTime or FixedStep 1 (a sample time equal to the step is not supported)"
+                               "block's SampleTime or FixedStep 1 (T = step is not recorded)"
                                % ("not given (FixedStep auto with no period: Simulink uses stop time / 50)"
                                   if period is None else period))
     for sys in systems:
@@ -1515,8 +1918,8 @@ def _read_system(m, scope, refs, *, exact):
                     mm_ = _ST.match(mlp)
                     if mm_ is None or float(mm_.group(1)) != (period if period is not None else 1.0):
                         raise SlxError("UNSUPPORTED_PARAM", sys.where(sid) + ".sampleTime", "MATLAB Function "
-                                       "chart sample time %s differs from the model's step %s: a MATLAB Function "
-                                       "chart at another rate is not supported" % (mlp, period if period is not None else 1))
+                                       "chart sample time %s differs from the model's step %s: multi-rate models "
+                                       "are not supported" % (mlp, period if period is not None else 1))
                 origin[name] = {"part": sys.part, "sid": sid, "path": "/".join(sys.path + [b.get("Name")])}
                 elements[name] = (sys.part, b)
                 continue
@@ -1550,7 +1953,7 @@ def _read_system(m, scope, refs, *, exact):
                 mref_scalar_inports.append((name_of(sys, sid), sys.where(sid), pd_))
                 if pd_ not in ("-1", ""):
                     # Simulink checks a declared dimension against the driving signal
-                    # (PortDimsMismatch) -- not modelled for a referenced model's port, so refused
+                    # (PortDimsMismatch) -- not modelled for a referenced model's port; was answered
                     raise SlxError("UNSUPPORTED", sys.where(sid) + ".PortDimensions", "root Inport of the referenced "
                                    "model %s declares PortDimensions %s: the dimension check against the driving "
                                    "signal is not modelled; leave it -1 (inherited)" % (sys.mref, pd_))
@@ -1588,11 +1991,17 @@ def _read_system(m, scope, refs, *, exact):
             if bt == "Reference":
                 src = own.get("SourceBlock", "")
                 lib = LIBRARY.get(src.split("/")[-1].replace("\n", " "))
+                if lib is not None and src.split("/")[0] not in OWN_LIBRARIES:
+                    raise SlxError("UNSUPPORTED_BLOCK", sys.where(sid), "library block %s has the name of a Simulink block but comes "
+                                   "from another library: its content is not read; break the link, or use Simulink's block" % src)
                 if lib is None:
                     name_ = src.split("/")[-1].replace("\n", " ")
                     if name_ in ("Sine", "Cosine"):
-                        raise SlxError("UNSUPPORTED_BLOCK", sys.where(sid), "%s is not supported" % name_)
+                        raise SlxError("UNSUPPORTED_BLOCK", sys.where(sid), "%s is not supported yet " % name_)
                     raise SlxError("UNSUPPORTED_BLOCK", sys.where(sid), "library block %s is not supported" % (src or "?"))
+                if b.find("LinkData") is not None and len(b.find("LinkData")):
+                    raise SlxError("UNSUPPORTED_BLOCK", sys.where(sid), "library block %s with changed content (LinkData): the "
+                                   "changes are not read; restore the link" % src)
                 et, keys = lib
                 if et in ("HDLFIRFilter", "HDLFIRDecimator") and not src.startswith("dsphdlfiltering2/"):
                     raise SlxError("UNSUPPORTED_BLOCK", sys.where(sid), "library block %s (the DSP HDL filters are "
@@ -1628,13 +2037,13 @@ def _read_system(m, scope, refs, *, exact):
             else:
                 et, keys = TYPEMAP[bt]
             if getattr(sys, "args", None):
-                # a mask parameter of a subsystem inside the referenced model is
+                # recordings (silent wrong): a mask parameter of a subsystem inside the referenced model is
                 # nearer than the model argument of the same name -- it is not substituted there
                 near_, s_ = set(), sys
                 while s_ is not None and s_.up[0] is not None and not getattr(s_, "mref", None):
                     near_ |= set(_mask_vars(s_.up[0].blocks[s_.up[1]])[0] or {})   # masks inside the referenced model
                     s_ = s_.up[0]
-                # (class: anything Simulink derives from a model argument when it
+                # recordings (silent wrong; class: anything Simulink derives from a model argument when it
                 # compiles the referenced model, which it does once, with the argument's DEFAULT value -- an
                 # inherited parameter type, best-precision scaling): the names this block's parameters use that are
                 # model arguments, directly or through a mask value inside the referenced model
@@ -1719,7 +2128,7 @@ def _read_system(m, scope, refs, *, exact):
                     raise SlxError("UNSUPPORTED_PARAM", sys.where(sid) + "." + k, "parameter %s=%r: %s" % (
                         k, v, _l2_unresolved_why(v, why) if k in _l2b.NAMED_NUMERIC.get(et, ()) else why))
                 elif et == "ExtractBits" and k == "bitIdxRange" and _core_index_vector(v) is not None:
-                    # (ref/fxcore.py _index_vector): the core evaluates the
+                    # recordings (a previous version, ref/fxcore.py _index_vector): the core evaluates the
                     # MATLAB forms of a range ('[int8(1) 2]', '[0x1 2]', '[true 2]' ...) element by element; a text it
                     # reads is passed on unchanged (names it cannot read keep the reader's refusal and its reason)
                     pass
@@ -1731,7 +2140,7 @@ def _read_system(m, scope, refs, *, exact):
                     if k in own:
                         own[k] = val
                 elif k in _l2b.NAMED_NUMERIC.get(et, ()):
-                    # an integer parameter
+                    # recordings (the error reporting contract): a recorded integer parameter
                     # whose names cannot be resolved says why, not "integer literal required"
                     raise SlxError("UNSUPPORTED_PARAM", sys.where(sid) + "." + k, "parameter %s=%r is not evaluated: "
                                    "%s; write the number" % (k, v, _l2_unresolved_why(v, why)))
@@ -1774,8 +2183,8 @@ def _read_system(m, scope, refs, *, exact):
                                       (" (%s)" % why_) if why_ and why_ != "no names" else ""))
             if bt == "BusCreator":
                 # bus element names: the names of the signals feeding the Bus Creator, carried
-                # through subsystem ports and Goto / From as Simulink does (reading only the line at the
-                # Bus Creator would swap them); an unnamed input is Simulink's signal<j>
+                # through subsystem ports and Goto / From as Simulink does (7 / 7 swapped when only the
+                # line at the Bus Creator was read); an unnamed input is Simulink's signal<j>
                 k = int(p.get("Inputs", "2"))
                 nms = [label_up(sys, sid, j) for j in range(1, k + 1)]
                 if any(nms):
@@ -1808,8 +2217,9 @@ def _read_system(m, scope, refs, *, exact):
                     nb[k] = p[k]
             if (sys, sid) in sampled_constants:
                 nb["SampleTime"] = sampled_constants[(sys, sid)]
-            # a design range (ParamMax ...) and the lookup search / out-of-range settings must reach the engine's
-            # checks (not be listed as ignored): carried so the .slx path goes through the same checks
+            # recordings (silent wrong): a design range (ParamMax ...) and the lookup search / out-of-range settings
+            # were listed as ignored and never reached the engine's checks (recordings closed the JSON entry only);
+            # carried so the .slx path goes through the same checks
             for k in sorted(own):
                 v_ = str(own[k]).strip()
                 if (G.DESIGN_RANGE_RE.match(k) and v_ not in ("[]", "")) or \
@@ -1824,26 +2234,29 @@ def _read_system(m, scope, refs, *, exact):
                 nb["Inputs"] = nb["Inputs"].replace("|", "")
             if et == "DiscreteFir" and "Coefficients" not in p and p.get("CoefSource", "Dialog parameters") in (
                     "Dialog parameters", "Dialog"):
-                # a saved file leaves the coefficients out when they are the block's default [0.5 0.5]
+                # recordings (b04 libcoef_*, b01 recordings, 8 models): a saved file leaves the coefficients out when
+                # they are the block's default [0.5 0.5]; the run then failed MISSING_FIELD, labelled a request error
                 nb["Coefficients"] = "[0.5 0.5]"
                 assumed.setdefault(name0, []).append("Coefficients")
                 assumed_v.setdefault(name0, {})["Coefficients"] = "[0.5 0.5]"
             pk_ = {"Demux": "Outputs", "Mux": "Inputs"}.get(et)
             if pk_ and pk_ not in p:
-                # a saved file leaves Outputs / Inputs out when it is the block type's built-in default, 4 -- not the library's 2,
-                # which the engine would otherwise take
+                # recordings (6 directed + 20 models) and recordings: a saved file
+                # leaves Outputs / Inputs out when it is the block type's built-in default, 4 -- not the library's 2,
+                # which the engine took (a 4-output Demux read as 2 outputs of width 2: silently wrong wiring)
                 nb[pk_] = "4"
                 assumed.setdefault(name0, []).append(pk_)
                 assumed_v.setdefault(name0, {})[pk_] = "4"
             # every parameter whose allowed values the engine restricts travels with the block, so the
             # engine's own validator (fxgraph_lib META_VALUES) refuses the same configurations as on the JSON path
+            # (the .slx path had dropped ApplyFullPrecisionForLinearInterpolation / ApplyAccurateEfficientRounding)
             for k in own:
                 if k in G.META_VALUES and k not in nb:
                     nb[k] = p[k]
             # a saved file leaves InputSameDT / AllPortsSameDT out only when it equals the block type's
-            # built-in default, which for these types is 'on' (Simulink writes 'off' explicitly;
-            # get_param('built-in/<type>') gives 'on' and a Switch model with the value stripped fails to compile)
-            # -- carried as 'on' so differing inputs are rejected as Simulink would
+            # built-in default, which for these types is 'on' (R2026b writes 'off' explicitly: 49 / 49 Relational
+            # Operator, 4 / 4 Switch, 2 / 2 Multiport Switch, 8 / 8 Logical Operator saved blocks; recorded: recordings
+            # slx_inputsamedt_default, get_param('built-in/<type>') gives 'on' and the stripped Switch model fails to compile) -- carried as 'on' so differing inputs are rejected as Simulink would
             sd = {"RelationalOperator": "InputSameDT", "Switch": "InputSameDT", "MultiportSwitch": "InputSameDT",
                   "LogicalOperator": "AllPortsSameDT"}.get(et)
             if sd and sd not in nb:
@@ -1860,7 +2273,7 @@ def _read_system(m, scope, refs, *, exact):
                     if k not in p and (et, k) in _ABSENT_UNKNOWN:
                         raise SlxError("UNSUPPORTED", sys.where(sid) + "." + k, _ABSENT_MSG % (k, et))
                     if k not in p and (et, k) == ("MultiportSwitch", "DiagnosticForDefault"):
-                        # a saved file leaves it out when it is the block type's default,
+                        # recordings (argued): a saved file leaves it out when it is the block type's default,
                         # 'Error' -- the safe reading (the run stops on an out-of-range control instead of
                         # taking the default port silently)
                         nb[k] = "Error"
@@ -1871,7 +2284,7 @@ def _read_system(m, scope, refs, *, exact):
                 if k not in nb:
                     if k not in p:
                         # a saved file leaves a parameter out only when it is the built-in default
-                        # the built-in default of these is not recorded -- refused, not assumed sample based
+                        #; the built-in default of these is not recorded -- refused, not assumed sample based
                         raise SlxError("UNSUPPORTED", sys.where(sid) + "." + k, _ABSENT_MSG % (k, et))
                     nb[k] = p[k]
             # carried so the engine checks them (a root Outport's SignalType against the signal's
@@ -1983,7 +2396,7 @@ def _read_system(m, scope, refs, *, exact):
 
         def _other_rate(st):
             # the period carried onto an Inport of the scope (a source outside it at rate 2) counts
-            # too, not only the rates inside the scope
+            # too -- the recordings check looked only inside the scope
             m_ = _ST.match(str(st).strip()) if st is not None else None
             try:
                 return m_ is not None and float(m_.group(1)) not in (-1.0, base_)
@@ -1991,13 +2404,20 @@ def _read_system(m, scope, refs, *, exact):
                 return False
         mr_ += sorted(n_ for n_, b_ in blocks.items() if isinstance(b_, dict) and _other_rate(b_.get("SampleTime")))
         if mr_ or any(x != base_ for x in explicit):
-            # Simulink runs a referenced model with inherited sample times at its
+            # recordings (silent wrong): Simulink runs a referenced model with inherited sample times at its
             # own fixed step (every base step, the input held); the reader inlines it, so it inherited a slower
             # source's rate -- a Model block in a multirate model is not supported
             raise SlxError("UNSUPPORTED", "slx", "a Model block (%s) in a model with more than one rate (%s): Simulink "
                            "runs the referenced model at its own fixed step, which the inlined read does not model"
                            % (", ".join(sorted(referenced)), ", ".join(mr_) if mr_ else "sample times %s"
                               % sorted(explicit)))
+    if base != 1 and not explicit and not around and not _states_a_time(blocks):
+        # native runs every block at the step: FixedStep 0.5 gives a sample each 0.5, auto takes StopTime / 50 (SETTINGS_1); the design runs at 1
+        if NO_SAMPLE_TIME_ANYWHERE == "refuse":
+            raise SlxError("UNSUPPORTED", "model.FixedStep", "no block of the model states a sample time, and its fixed step is %s: Simulink runs it "
+                           "at that step, fxsim at 1; write the SampleTime of the root Inports, or set FixedStep to 1"
+                           % ("auto, which is StopTime / 50 then" if base is None else step))
+        left_out["FixedStep"] = str(step or "auto")
     info = {"blocks": len(blocks), "lines": len(lines), "inport_types": inport_types, "origin": origin,
             "scope": scope or "", "parts": sorted(m.members),
             # parameters absent from the model and from its BlockParameterDefaults: the engine's own default
@@ -2023,7 +2443,12 @@ def _read_system(m, scope, refs, *, exact):
             # workspace variables, read as values: block -> {parameter: [as written, value used]}
             "named_parameters": {k: dict(sorted(v.items())) for k, v in sorted(named.items())},
             "unresolved_names": {k: dict(sorted(v.items())) for k, v in sorted(unresolved.items())},
+            # root Inports declared single or double: not in inport_types, which speaks of fixed point only
+            "inport_float_types": {name_of(top, x): v_ for x in top.blocks if top.btype(x) == "Inport" for v_ in (
+                str(_params(top.blocks[x]).get("OutDataTypeStr", "")).strip(),) if v_ in ("single", "double", "half")},
             "referenced_models": dict(sorted(referenced.items()))}   # referenced: name -> sha256 of the file read
+    if left_out:   # settings of the model that nothing here reads: name -> value as written
+        info["ignored_settings"] = dict(sorted(left_out.items()))
 
     design_ = {"blocks": blocks, "lines": lines}
     if port_types:
@@ -2040,12 +2465,18 @@ def _read_system(m, scope, refs, *, exact):
             clock = _ST.fullmatch(_time_text(raw) or "")
             if clock and clock[1] not in ("Inf", "inf") and float(clock[1]) > 0:
                 blocks[name]["SampleTime"] = raw
+    mode_ = None if exact else _tasking_mode(m) or "not written"
+    if _check_carried_clocks(design_, {name_of(*k): v for k, v in own_clocks.items()}, base, explicit, around, mode_):
+        info["hw"]["SolverMode"] = mode_   # several rates: the words depend on the mode the file states (native: facade_multirate_save)
     if exact:
         info["solver"]["fixed_step"] = _solver(m, raw_step=True)[1]
         # Exact-clock exports always carry an explicit tasking mode in their active solver.
         _, mode = _solver(m, raw_step=True, field="SolverMode")
-        if mode not in ("Auto", "SingleTasking"):
+        # MultiTasking: native recordings tc_us2_ds21_mt / us_*_mt designs saved in their own mode
+        if mode not in ("Auto", "SingleTasking", "MultiTasking"):
             raise SlxError("UNSUPPORTED_PARAM", "model.SolverMode", "Cannot resolve the saved tasking mode.")
+        if mode == "MultiTasking":
+            info["hw"]["SolverMode"] = mode
         if mode == "Auto":
             info["hw"]["SolverMode"] = mode
             # The replay engine represents fixed dialog FIR coefficients by
@@ -2065,7 +2496,8 @@ def _literal_vector(v, where):
     """A numeric vector literal: "[a b c]", or the colon form "[a:b]" / "[a:s:b]" expanded; else refused."""
     m = _RANGE.match(v)
     if m:
-        # one range reader for every path (engine/fxnum.py _range_values: exact for steps and ends exact in binary, else refused)
+        # the end used a 1e-9 tolerance ('[0:1:0.9999999995]' gave [0 1]); one range reader for every
+        # path now (engine/fxnum.py _range_values: exact for steps and ends exact in binary, else refused)
         import fxnum
         groups = [g for g in (m.group(1), m.group(5), m.group(9)) if g is not None]
         vals = fxnum._range_values(":".join(groups))
@@ -2083,10 +2515,20 @@ def _literal_vector(v, where):
                    "arithmetic are supported" % v)
 
 
+def _reshape_matrix(text):
+    """Whether a table is written reshape([literals], [m n]) with m, n at least 2 and as many literals: a matrix in the
+    engine's own reading (fxcore.lutnd_reshape), kept as written."""
+    try:
+        _, shape = G.fc.lutnd_reshape(text)
+    except ValueError:
+        return False
+    return len(shape) == 2 and min(shape) >= 2
+
+
 def _adapt_block(bt, et, nb, p, where, counter_clock=None):
-    """Block-type specific reading of some saved blocks."""
+    """Block-type specific reading of the blocks added for recordings"""
     if et == "ZeroOrderHold" and "SampleTime" not in nb:
-        # a Zero-Order Hold saved without SampleTime loads as 1 (get_param), not the library's -1
+        # recordings-a Zero-Order Hold saved without SampleTime loads as 1 (get_param), not the library's -1
         nb = dict(nb, SampleTime="1")
     if et == "CompareToConstant" and p.get("SourceBlock", "").split("/")[-1].replace("\n", " ") == "Compare To Zero":
         # Compare To Constant with 0; the library defaults relop <=, boolean in the library model.
@@ -2144,7 +2586,7 @@ def _adapt_block(bt, et, nb, p, where, counter_clock=None):
                 nb[k] = _literal_vector(nb[k], where + "." + k)
         if dims == "1":
             nb["Table"] = _literal_vector(nb["Table"], where + ".Table")
-        elif not re.match(r"^\s*\[[-+0-9.eE ,;\s]*\]\s*$", nb["Table"]):
+        elif not re.match(r"^\s*\[[-+0-9.eE ,;\s]*\]\s*$", nb["Table"]) and not _reshape_matrix(nb["Table"]):
             raise SlxError("UNSUPPORTED_PARAM", where + ".Table", "table %r is an expression" % nb["Table"])
         return nb
     if et in ("CounterLimited", "CounterFreeRunning"):
@@ -2160,7 +2602,7 @@ def _adapt_block(bt, et, nb, p, where, counter_clock=None):
                            "period only)" % ts_)
         if ts_ != "-1":
             # an explicit period is the design's (a multirate design needs it: the engine refuses a
-            # counter left inherited there), so it is kept
+            # counter left inherited there); it was dropped, so an exported Counter -> Downsample failed its read-back
             nb["tsamp"] = ts_
     if et in ("DetectChange", "DetectIncrease", "DetectDecrease"):
         ip = nb.pop("InputProcessing", "Elements as channels (sample based)")
@@ -2179,13 +2621,20 @@ def _adapt_block(bt, et, nb, p, where, counter_clock=None):
             "CICInterpolation": (("InputProcessing", "Elements as channels (sample based)"),
                                  ("framing", "Allow multirate processing")),
             "CICDecimation": (("RateOptions", "Allow multirate processing"),),
-            # Upsample: sample based, both rate options give the multirate result; the value only has to be in
-            # the file
+            # Upsample: sample based, both rate options give the multirate result (
+            # recordings); the value only has to be in the file
             "Upsample": (("InputProcessing", "Elements as channels (sample based)"), ("RateOptions", None)),
-            # Downsample: both rate options are engine rules;
+            # Downsample: both rate options are engine rules (7 single-rate ones);
             # the value only has to be in the file
             "Downsample": (("RateOptions", None), ("InputProcessing", "Elements as channels (sample based)"))}
+    if et == "Downsample" and p.get("InputProcessing") == "Columns as channels (frame based)" and \
+            p.get("RateOptions") == "Allow multirate processing":
+        # native recordings ds_frame_* designs: frame based with multirate processing on a scalar signal
+        # gives the sample-based answer (the engine's rule, fxgraph_lib); carried so the design reads back as saved
+        nb["InputProcessing"] = p["InputProcessing"]
     for k, v in need.get(et, ()):
+        if et == "Downsample" and k == "InputProcessing" and "InputProcessing" in nb:
+            continue
         if v is None:
             if k not in p:
                 raise SlxError("UNSUPPORTED_PARAM", where + "." + k, "Set %s explicitly. Its library default is unsupported." % k)
@@ -2201,9 +2650,9 @@ def _adapt_block(bt, et, nb, p, where, counter_clock=None):
         lib = p.get("SourceBlock", "").split("/")[-1].replace("\n", " ")
         want_rt = {"Simple Dual Port RAM System": "Simple dual port", "Dual Port RAM System": "Dual port",
                    "Single Port RAM System": "Single port"}[lib]
-        # the Dual Port RAM System set to Single port / Simple dual port runs as the RAM of
-        # that type; True dual port and Simple tri port
-        # pair their ports asymmetrically in Simulink -- refused
+        # recordings (dprs_*): the Dual Port RAM System set to Single port / Simple dual port runs as the RAM of
+        # that type; True dual port and Simple tri port were
+        # recorded once each, with ports Simulink pairs asymmetrically -- refused
         if lib == "Dual Port RAM System" and str(p.get("RAMType", want_rt)).strip() in ("Single port",
                                                                                         "Simple dual port"):
             want_rt = str(p["RAMType"]).strip()
@@ -2227,8 +2676,8 @@ def _adapt_block(bt, et, nb, p, where, counter_clock=None):
         if lib == "Single Port RAM":
             nb["WriteOutputValue"] = p.get("dout_type", "New data")
         return nb
-    # DiscreteIntegrator: InitialConditionSource / ExternalReset travel with the block (dropping a reset would be
-    # wrong)
+    # DiscreteIntegrator: InitialConditionSource / ExternalReset travel with the block since recordings
+    # (they were dropped when MUST pinned them to internal / none -- with MUST lifted, dropping a reset would be wrong)
     return nb
 
 
@@ -2243,7 +2692,7 @@ def _resolve_goto(blocks, lines, origin):
 
     def parent_of(n):
         # coverage per block: a block at the model's top level has the path of its own name;
-        # its system is the root (""), not the name (so a local Goto and a From both at the top level pair)
+        # its system is the root (""), not the name -- a local Goto and a From both at the top level did not pair
         path = origin[n]["path"]
         return path.rsplit("/", 1)[0] if "/" in path else ""
     for n, b in blocks.items():
@@ -2280,7 +2729,7 @@ def _resolve_goto(blocks, lines, origin):
         g = gotos.get((tag, "local", parent)) or (gotos.get((tag, "scoped", root)) if root is not None else None) \
             or gotos.get((tag, "global", ""))
         if g is not None and origin[g].get("models", []) != origin[f].get("models", []):
-            # a Goto tag does not cross a model boundary -- the From inside a
+            # recordings (silent wrong): a Goto tag does not cross a model boundary -- the From inside a
             # referenced model was wired to the parent's Goto (Simulink runs it with the From unmatched, giving 0)
             raise SlxError("UNSUPPORTED", "blocks." + f, "From %s (tag %s) has no Goto in its own model (the Goto %s "
                            "is in another model; a tag does not cross a Model block); Simulink runs it with the From "
@@ -2368,7 +2817,7 @@ def write_types(data, assignments, scope=None, report=None):
                 raise SlxError("BAD_TYPE", "blocks.%s.%s" % (name, k), "fixdt(s,w,f), an integer type or an Inherit: string required")
         inst = b.find("InstanceData")   # library (Reference) blocks keep their mask parameters there
         for k, v in params.items():
-            # a Reference block may carry the parameter directly, under InstanceData, or both (the reader
+            # F9: a Reference block may carry the parameter directly, under InstanceData, or both (the reader
             # prefers the direct one) -- every copy is set; a new one goes where the block keeps its parameters
             ps = [p for t_ in ((b, inst) if inst is not None else (b,)) for p in t_.findall("P")
                   if p.get("Name") == k]
@@ -2384,6 +2833,7 @@ def write_types(data, assignments, scope=None, report=None):
         touched.add(part)
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.comment = m.zf.comment   # keep the archive comment (an exact-clock export says so there)
         for info_z in m.zf.infolist():
             raw = m.members[info_z.filename]
             if info_z.filename in touched:

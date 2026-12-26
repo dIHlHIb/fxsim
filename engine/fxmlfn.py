@@ -2,20 +2,20 @@
 
 This module only parses: it turns the function text into a small AST, and refuses everything outside the subset with
 a stable code (UNSUPPORTED_MATLAB) and the line / column. It assigns no numeric meaning to anything -- the semantics
-of every construct (default fimath, type inheritance, overflow, persistent initial values, ...) live in
-the semantics module (fxmlsem).
+of every construct (default fimath, type inheritance, overflow, persistent initial values, ...) wait for recordings
+of recordings and are implemented construct by construct as it arrives.
 
 Subset (accepted by the parser):
   function header with scalar in / out arguments; subfunctions
   statements: assignment (x = e; x(:) = e), if / elseif / else, for k = a:b or a:s:b with constant bounds,
               persistent declarations, `if isempty(p) ... end` initialisation
-  expressions: numbers, names, + - * / (binary), unary -, ^ and .^, comparisons (== ~= < <= > >=), logical
-               (&& || & | ~), parentheses, calls of the functions in ALLOWED_CALLS and of the file's own subfunctions
-Refused: while, try, break / continue / return, function handles, matrices / vectors ([...] other than
-[a, b] = g(...), indexing other than x(:)), cell arrays ({}), strings other than name / value arguments and the text
-of an extrinsic warning, transpose, global, eval and any other call, left division \\, the element-wise operator ./,
-ranges outside a for header.
-Also accepted: switch / case / otherwise on a variable, x(:) in expressions, x.WordLength / .FractionLength / .Signed / .numerictype,
+  expressions: numbers, names, + - * (binary), unary -, comparisons (== ~= < <= > >=), logical (&& || & | ~),
+               parentheses, calls of the functions in ALLOWED_CALLS and of the file's own subfunctions
+Refused: while, switch, try, break / continue / return, function handles, matrices / vectors ([...], indexing other
+than x(:)), cell arrays ({}), structs (a.b), strings ('...' or "..."), division / power / transpose, global, eval and
+any other call, element-wise operators ./, ranges outside a for header.
+Opened since by recordings: switch / case /
+otherwise on a variable, ^ and .^, x(:) in expressions, x.WordLength / .FractionLength / .Signed / .numerictype,
 coder.extrinsic / coder.unroll and extrinsic warning('...') calls, [a, b] = g(...), structs of scalar fields
 (desugared to one variable per field), hdlfimath, ufi, floor, ceil, nextpow2, struct."""
 import re
@@ -35,7 +35,7 @@ ALLOWED_CALLS = {"removefimath", "fi", "numerictype", "fimath", "cast", "bitand"
 # string arguments are only allowed as the name / value pairs of these (e.g. fimath('RoundingMethod', 'Floor'),
 # cast(x, 'like', y))
 STRING_ARG_CALLS = {"fi", "numerictype", "fimath", "cast", "struct", "zeros"}
-# fi properties read as `x.Name` (numerictype)
+# fi properties read as `x.Name` (numerictype: recordings)
 FI_PROPS = ("WordLength", "FractionLength", "Signed", "numerictype")
 
 
@@ -64,6 +64,7 @@ KEYWORDS = {"function", "end", "if", "elseif", "else", "for", "while", "switch",
 def tokenize(text):
     out, line, pos, line_start = [], 1, 0, 0
     prev_sig = None
+    brackets = []   # the open ( [ {
     while pos < len(text):
         m = _TOKEN.match(text, pos)
         if not m:
@@ -71,6 +72,17 @@ def tokenize(text):
         kind = m.lastgroup
         tok_text = m.group(0)
         col = pos - line_start + 1
+        if kind == "op" and tok_text in ("+", "-", "(") and brackets[-1:] == ["["] and out and prev_sig is out[-1] and \
+                (prev_sig[0] in ("name", "num") or prev_sig[1] in (")", "]", "'")) and text[pos - 1] in " \t\n" and \
+                (tok_text == "(" or text[pos + 1:pos + 2] not in ("", " ", "\t", "\n") and
+                 text[pos + 1:pos + 4] != "..."):
+            # [a -b] and [a (1)] are two elements in MATLAB, [a - b] and [a(1)] one; the tokens do not keep the spacing
+            raise MlError("UNSUPPORTED_MATLAB", line, col, "a space before '%s' and none after it inside [ ] starts a new "
+                          "element in MATLAB; write commas between the elements, or no space for one" % tok_text)
+        if kind == "op" and tok_text in ("(", "[", "{"):
+            brackets.append(tok_text)
+        elif kind == "op" and tok_text in (")", "]", "}") and brackets:
+            brackets.pop()
         if kind == "cont":
             line += 1
             line_start = m.end()
@@ -80,7 +92,10 @@ def tokenize(text):
                 line += 1
                 line_start = m.end()
         elif kind in ("ws", "comment"):
-            pass
+            if tok_text.strip() == "%{" and not text[line_start:pos].strip():
+                # the lines up to %} are a comment in MATLAB; they were run as code here
+                raise MlError("UNSUPPORTED_MATLAB", line, col, "a block comment %{ ... %} is not supported; start each "
+                              "of its lines with % instead")
         else:
             if kind == "op" and tok_text == "'" and prev_sig and (prev_sig[0] in ("name", "num") or
                                                                    prev_sig[1] in (")", "]")):
@@ -133,7 +148,8 @@ class _P:
 
 def parse(text):
     """MATLAB Function text -> {"functions": [{"name", "inputs", "outputs", "body"}], "main": name}."""
-    p = _P(tokenize(text))
+    import fxmltable
+    p = _P(tokenize(fxmltable.tables(text)))
     funcs = []
     p.skip_nl()
     while p.peek()[0] != "eof":
@@ -148,6 +164,7 @@ def parse(text):
     _expand_massign(ast)
     for f in funcs:
         _desugar_structs(f)
+        fxmltable.loops(f)
     _check_calls(ast)
     return ast
 
@@ -215,12 +232,12 @@ def _statement(p):
         return _coder(p)
     if p.peek(1)[1] == "(" and tok[1] in p.extrinsic:
         # a bare call of a function declared coder.extrinsic (warning('x') runs in
-        # MATLAB, the block's values are unchanged); supported: warning with text arguments only
+        # MATLAB, the block's values are unchanged); recorded: warning with text arguments only
         p.next()
         p.next()
         # warning(['limit ', num2str(u), ' reached']) -- the message runs in MATLAB and changes no
         # value. Its arguments are texts, or a row [ ... ] of texts and num2str / int2str of an expression
-        # (an unbalanced message or a bare value in it is refused)
+        # (review of recordings: an unbalanced message or a bare value in it was accepted)
         reads = []
 
         def msg_item():
@@ -232,7 +249,7 @@ def _statement(p):
                 p.expect("op", ")")
                 reads.extend(n for n in _nodes(x) if n.get("op") == "var")
                 return
-            _refuse(a, "%r in the message of %s (supported: texts and num2str(...))" % (a[1], tok[1]))
+            _refuse(a, "%r in the message of %s (recorded: texts and num2str(...))" % (a[1], tok[1]))
         if not p.accept("op", ")"):
             while True:
                 if p.accept("op", "["):
@@ -247,7 +264,7 @@ def _statement(p):
                     break
                 p.expect("nl", ",", "',' between the arguments of %s" % tok[1])
         if tok[1] != "warning":
-            _refuse(tok, "a call of the extrinsic function %s (supported: warning)" % tok[1])
+            _refuse(tok, "a call of the extrinsic function %s (recorded: warning)" % tok[1])
         _end_of_statement(p)
         # the variables the message reads must hold values there (validate), like any read
         return {"op": "nop", "what": "extrinsic call", "name": tok[1], "reads": reads, "line": tok[2]}
@@ -298,15 +315,15 @@ def _statement(p):
 def _index_arg(p):
     """One index of a row vector: an expression, or a range a:b."""
     if p.peek()[1] == ",":
-        _refuse(p.peek(), "two indices (matrices) are not supported (supported: row vectors)")
+        _refuse(p.peek(), "two indices (matrices) are not supported (recorded: row vectors)")
     a = _expr(p)
     if p.accept("op", ":"):
         b = _expr(p)
         if p.peek()[1] == ":":
-            _refuse(p.peek(), "a stepped range as an index (not supported yet)")
+            _refuse(p.peek(), "a stepped range as an index (not recorded)")
         a = {"op": "range", "args": [a, b]}
     if p.peek()[1] == ",":
-        _refuse(p.peek(), "two indices (matrices) are not supported (supported: row vectors)")
+        _refuse(p.peek(), "two indices (matrices) are not supported (recorded: row vectors)")
     return a
 
 
@@ -366,7 +383,7 @@ def _expand_massign(ast):
                 n = e["name"]
                 if n not in funcs or n == ast["main"]:
                     raise MlError("UNSUPPORTED_MATLAB", st["line"], st["col"], "[...] = %s(...): only a local "
-                                  "function's outputs (supported)" % n)
+                                  "function's outputs (recorded)" % n)
                 g = funcs[n]
                 if len(st["targets"]) > len(g["outputs"]):
                     raise MlError("BAD_MATLAB", st["line"], st["col"], "%s returns %d values, %d asked"
@@ -374,14 +391,18 @@ def _expand_massign(ast):
                 if stateful(n):
                     # each output's copy would keep its own persistent state
                     raise MlError("UNSUPPORTED_MATLAB", st["line"], st["col"], "[...] = %s(...) of a function with "
-                                  "persistent variables (not supported yet)" % n)
+                                  "persistent variables (not recorded)" % n)
+                if any(c_["name"] in funcs and stateful(c_["name"]) for c_ in _calls(e["args"], [])):
+                    raise MlError("UNSUPPORTED_MATLAB", st["line"], st["col"], "[...] = %s(...) with a call of a function with "
+                                  "persistent variables among its arguments is not supported (it would run once for each "
+                                  "output); assign that call to a variable first" % n)
                 named = [t for t in st["targets"] if t]
                 read = {x["name"] for x in _nodes(e["args"]) if x.get("op") == "var"}
                 if len(set(named)) != len(named) or set(named) & read:
                     # [p, q] = g(p, q) -- the copies run one after the other, the second would read the
                     # new p
                     raise MlError("UNSUPPORTED_MATLAB", st["line"], st["col"], "[...] = %s(...) assigning a name "
-                                  "twice or one its arguments read (not supported yet)" % n)
+                                  "twice or one its arguments read (not recorded)" % n)
                 import copy
                 for k, t in enumerate(st["targets"]):
                     if t is None:
@@ -433,29 +454,29 @@ def _desugar_structs(f):
                 raise MlError("BAD_MATLAB", st["line"], st["col"], "a field named twice in struct(...)")
             if fields.setdefault(st["target"], names) != names:
                 raise MlError("UNSUPPORTED_MATLAB", st["line"], st["col"], "%s built with different fields (not "
-                              "supported)" % st["target"])
+                              "recorded)" % st["target"])
             for v in a[1::2]:
                 if v.get("op") == "str" or ctor(v):
                     raise MlError("UNSUPPORTED_MATLAB", st["line"], st["col"], "a struct field holding a text or "
-                                  "a struct (supported: scalar values)")
+                                  "a struct (recorded: scalar values)")
     _fieldwise(f, fields)
     tmp_no = [0]
     if not fields:
         for e in _nodes(f["body"]):
             if e.get("op") == "assign" and e.get("field"):
                 # y.a = ... of a variable that is no struct built here
-                raise MlError("UNSUPPORTED_MATLAB", e["line"], e["col"], "structure fields are not in the supported "
+                raise MlError("UNSUPPORTED_MATLAB", e["line"], e["col"], "structure fields is not in the supported "
                               "subset (%s.%s = ...: only fields of a struct(...) built in the function)"
                               % (e["target"], e["field"]))
             if e.get("op") == "field":
-                raise MlError("UNSUPPORTED_MATLAB", e["line"], e["col"], "structure fields are not in the supported "
+                raise MlError("UNSUPPORTED_MATLAB", e["line"], e["col"], "structure fields is not in the supported "
                               "subset (%s.%s: only fields of a struct(...) built in the function, and fi "
                               "properties)" % (e["base"]["name"], e["name"]))
         return
     if set(fields) & {st["var"] for st in _all_stmts(f["body"]) if st["op"] == "for"}:
-        raise MlError("UNSUPPORTED_MATLAB", f["line"], 1, "a loop variable that is also a struct (not supported yet)")
+        raise MlError("UNSUPPORTED_MATLAB", f["line"], 1, "a loop variable that is also a struct (not recorded)")
     if set(fields) & (set(f["inputs"]) | set(f["outputs"])):
-        raise MlError("UNSUPPORTED_MATLAB", f["line"], 1, "a struct input or output (not supported yet)")
+        raise MlError("UNSUPPORTED_MATLAB", f["line"], 1, "a struct input or output (not recorded)")
 
     def fname(base, fd, line, col):
         if fd not in fields[base]:
@@ -471,7 +492,7 @@ def _desugar_structs(f):
         if op == "field":
             b = e["base"]["name"]
             if b not in fields:
-                raise MlError("UNSUPPORTED_MATLAB", e["line"], e["col"], "structure fields are not in the supported "
+                raise MlError("UNSUPPORTED_MATLAB", e["line"], e["col"], "structure fields is not in the supported "
                               "subset (%s is not a struct built in the function)" % b)
             return {"op": "var", "name": fname(b, e["name"], e["line"], e["col"]), "group": b, "line": e["line"],
                     "col": e["col"]}
@@ -482,7 +503,7 @@ def _desugar_structs(f):
                                   "group": a0["name"], "line": a0.get("line"), "col": a0.get("col")}])
         if op == "var" and e["name"] in fields:
             raise MlError("UNSUPPORTED_MATLAB", e.get("line", 0), e.get("col", 1), "the struct %s used as a whole "
-                          "(supported: its fields)" % e["name"])
+                          "(recorded: its fields)" % e["name"])
         if ctor(e):
             raise MlError("UNSUPPORTED_MATLAB", e.get("line", 0), e.get("col", 1), "struct(...) other than as the "
                           "value of a variable")
@@ -504,7 +525,7 @@ def _desugar_structs(f):
             elif op == "assign" and st["target"] in fields and not st.get("field"):
                 if st.get("whole") or not ctor(st["expr"]):
                     raise MlError("UNSUPPORTED_MATLAB", st["line"], st["col"], "%s assigned other than by "
-                                  "struct(...) (supported: the constructor and field writes)" % st["target"])
+                                  "struct(...) (recorded: the constructor and field writes)" % st["target"])
                 a = st["expr"]["args"]
                 vals = [expr(v) for v in a[1::2]]
                 if any(n.get("group") == st["target"] for v in vals for n in _nodes(v)):
@@ -523,7 +544,7 @@ def _desugar_structs(f):
                                 "ctor": k, "whole": False, "expr": v, "line": st["line"], "col": st["col"]})
             elif op == "assign" and st.get("field"):
                 if st["target"] not in fields:
-                    raise MlError("UNSUPPORTED_MATLAB", st["line"], st["col"], "structure fields are not in the "
+                    raise MlError("UNSUPPORTED_MATLAB", st["line"], st["col"], "structure fields is not in the "
                                   "supported subset (%s is not a struct built in the function)" % st["target"])
                 out.append(dict({"op": "assign", "target": fname(st["target"], st["field"], st["line"], st["col"]),
                                  "group": st["target"], "whole": bool(st.get("whole")), "expr": expr(st["expr"]),
@@ -551,16 +572,16 @@ def _whole_struct_assign(st, fields):
     semantics (st["_struct_copy"]). Becomes dst.a = src.a; dst.b = src.b, the first one creating dst."""
     dst, src = st["target"], st["expr"]["name"]
     if dst == src:
-        raise MlError("UNSUPPORTED_MATLAB", st["line"], st["col"], "%s = %s (not supported yet)" % (dst, src))
+        raise MlError("UNSUPPORTED_MATLAB", st["line"], st["col"], "%s = %s (not recorded)" % (dst, src))
     fd, fs = fields[dst], fields[src]
     have = st.get("_src_have", {}).get(src, fs)
     if have != fs:
         missing = [x for x in fs if x not in have]
         raise MlError("BAD_MATLAB", st["line"], st["col"], "structure field '%s.%s' is undefined where %s is "
-                      "assigned to %s (Simulink refuses a field that may be unassigned on some path)" % (src, missing[0], src, dst))
+                      "assigned to %s (Simulink: undefined on some execution paths)" % (src, missing[0], src, dst))
     if fd != fs and st.get("_copy_into"):
         raise MlError("UNSUPPORTED_MATLAB", st["line"], st["col"], "%s copied from %s and then given other fields "
-                      "(not supported yet)" % (dst, src))
+                      "(not recorded)" % (dst, src))
     if fd != fs:
         for k, (a, b) in enumerate(zip(fd, fs)):
             if a != b:
@@ -578,14 +599,14 @@ def _whole_struct_assign(st, fields):
 
 def _fieldwise(f, fields):
     """Structs built field by field, without struct(...): s.a = u; s.b = u + 1 builds s with fields
-    (a, b), as struct('a', u, 'b', u + 1) would (same values and types).
-    Simulink's conditions, checked here on every control path:
+    (a, b), as struct('a', u, 'b', u + 1) would (same values and types, recordings equals
+    recordings). Simulink's conditions, checked here on every control path:
       - the fields are created in the same order on all paths (rejected;
-        the case where it is accepted is not supported yet);
+        recordings: accepted);
       - a field is read only after it was assigned (rejected);
       - a persistent struct gets all its fields in its `if isempty(r)` initialisation (
         a field set nowhere else is invalid there).
-    Creating a field inside a loop, or on some paths only, is not supported yet and is refused. Adds the structs to
+    Creating a field inside a loop, or on some paths only, was not recorded and is refused. Adds the structs to
     fields (name -> field order) and marks each creating assignment with st["_create"] = its index."""
     fw = []
     built = set(fields)       # built by struct(...): the structs a field-built one may be copied from
@@ -600,10 +621,10 @@ def _fieldwise(f, fields):
     for b in fw:
         if b in loopvars:
             raise MlError("UNSUPPORTED_MATLAB", f["line"], 1, "%s is both a loop variable and a struct (not "
-                          "supported)" % b)
+                          "recorded)" % b)
         if b in ins:
             raise MlError("UNSUPPORTED_MATLAB", f["line"], 1, "fields of the port %s (a struct / bus port, not "
-                          "supported)" % b)
+                          "recorded)" % b)
         order = []
         init_seen = [False]
 
@@ -624,11 +645,12 @@ def _fieldwise(f, fields):
                         st.setdefault("_src_have", {})[b] = list(have if b not in pers or init else order)
                     if st["target"] == b and not st.get("field") and not st.get("whole") and \
                             st["expr"].get("op") == "var" and st["expr"]["name"] in built and not have:
-                        # b = st, a copy of a struct(...)-built struct, then fields changed
+                        # b = st, a copy of a struct(...)-built struct, then fields changed (recordings
+                        # recordings)
                         if in_loop or b in pers:
                             raise MlError("UNSUPPORTED_MATLAB", st["line"], st["col"], "%s copied from a struct %s "
                                           % (b, "inside a loop" if in_loop else "into a persistent struct") +
-                                          "(not supported yet)")
+                                          "(not recorded)")
                         have = list(fields[st["expr"]["name"]])
                         st["_copy_into"] = True
                         if not order:
@@ -642,7 +664,7 @@ def _fieldwise(f, fields):
                         if fd not in have:
                             if in_loop:
                                 raise MlError("UNSUPPORTED_MATLAB", st["line"], st["col"], "field %s.%s created "
-                                              "inside a loop (not supported yet)" % (b, fd))
+                                              "inside a loop (not recorded)" % (b, fd))
                             if b in pers and not init:
                                 raise MlError("BAD_MATLAB", st["line"], st["col"], "field %s.%s is not assigned in "
                                               "the `if isempty(%s)` initialisation (Simulink: invalid structure "
@@ -659,7 +681,7 @@ def _fieldwise(f, fields):
                                                   "control-flow paths)" % b)
                     elif st["target"] == b:
                         raise MlError("UNSUPPORTED_MATLAB", st["line"], st["col"], "%s assigned as a whole after "
-                                      "being built field by field (not supported yet)" % b)
+                                      "being built field by field (not recorded)" % b)
                 elif op == "if":
                     outs = []
                     after_init = False
@@ -670,7 +692,7 @@ def _fieldwise(f, fields):
                             # a second `if isempty(r)` (after r exists, or nested in
                             # the first) never runs once r is set -- a field created there would be read as 0
                             raise MlError("UNSUPPORTED_MATLAB", st["line"], 1, "a second `if isempty(%s)` "
-                                          "initialisation of the persistent struct %s (not supported yet)" % (b, b))
+                                          "initialisation of the persistent struct %s (not recorded)" % (b, b))
                         if is_init:
                             init_seen[0] = True
                         # the arms after the initialisation see the struct of the step before
@@ -685,7 +707,7 @@ def _fieldwise(f, fields):
                         longest = max(real, key=len)
                         if all(o == longest[:len(o)] for o in real):
                             raise MlError("UNSUPPORTED_MATLAB", st["line"], 1, "fields of %s created on some paths "
-                                          "only (not supported yet)" % b)
+                                          "only (not recorded)" % b)
                         raise MlError("BAD_MATLAB", st["line"], 1, "the fields of %s are assigned in a different "
                                       "order on different paths (Simulink: struct fields must be assigned in the "
                                       "same order on all control-flow paths)" % b)
@@ -698,7 +720,7 @@ def _fieldwise(f, fields):
         walk(f["body"], [], False, False)
         if b in pers and not order:
             raise MlError("UNSUPPORTED_MATLAB", f["line"], 1, "persistent %s built field by field outside its "
-                          "`if isempty(%s)` initialisation (not supported yet)" % (b, b))
+                          "`if isempty(%s)` initialisation (not recorded)" % (b, b))
         fields[b] = order
 
 
@@ -777,7 +799,7 @@ def _end_of_statement(p):
 
 def _coder(p):
     """coder.extrinsic('f', ...) declares functions that run in MATLAB; coder.unroll (bare, before a for) is a
-    code-generation hint. Neither changes a value; the declared names may then be
+    code-generation hint. recordings: neither changes a value; the declared names may then be
     called as statements (see _statement)."""
     tok = p.next()
     p.next()
@@ -799,13 +821,13 @@ def _coder(p):
     if what[1] == "unroll" and p.peek()[1] != "(":
         _end_of_statement(p)
         return {"op": "nop", "what": "coder.unroll", "line": tok[2]}
-    _refuse(what, "coder.%s is not in the supported subset (supported: coder.extrinsic, a bare coder.unroll)"
+    _refuse(what, "coder.%s is not in the supported subset (recorded: coder.extrinsic, a bare coder.unroll)"
             % what[1])
 
 
 def _switch(p):
-    """switch v / case c / case {c1, c2} / otherwise / end on a variable, with constant cases
-    (e.g. int16 u), rewritten as if / elseif / else on v == c; the semantics refuse a switch on a fixed-point
+    """switch v / case c / case {c1, c2} / otherwise / end on a variable, with constant cases (recordings
+    recordings: int16 u), rewritten as if / elseif / else on v == c; the semantics refuse a switch on a fixed-point
     value, as Simulink does (its case constants are compared fi == non-fi), and anything but an integer."""
     tok = p.expect("kw", "switch")
     subj = _expr(p)
@@ -862,7 +884,7 @@ def _case_const(p):
         p.next()
         return {"op": "var", "name": tok[1], "case_const": True, "line": tok[2], "col": tok[3]}
     if tok[0] != "num":
-        _refuse(tok, "case values must be numeric constants (supported)")
+        _refuse(tok, "case values must be numeric constants (recorded)")
     p.next()
     n = {"op": "num", "text": tok[1]}
     return {"op": "neg", "args": [n]} if neg else n
@@ -870,7 +892,7 @@ def _case_const(p):
 
 def _condition(e):
     """An if / elseif condition: & and | short-circuit there like && and || (
-    with `a > 0 & g(a) > 0` MATLAB does not call g when a <= 0, as with &&). The chain of
+    with `a > 0 & g(a) > 0` MATLAB does not call g when a <= 0 -- the same 16 steps as the && program). The chain of
     & / | / && / || operators at the top of the condition is rewritten; elsewhere (an assignment) & stays
     element-wise and evaluates both sides."""
     # only the chain of & / | at the top of the condition -- not under ~, ==, && or || (an & in
@@ -954,7 +976,7 @@ def _literal_value(e):
         a, b = (_literal_value(x) for x in e["args"])
         if a is None or b is None or op == "/" and b == 0:
             return None
-        # MATLAB computes in double (1:0.3/0.1 runs twice -- 2.9999999999999996)
+        # MATLAB computes in double (review of recordings: 1:0.3/0.1 runs twice -- 2.9999999999999996)
         import math
         try:
             fa, fb = float(a), float(b)
@@ -999,7 +1021,7 @@ def _expr(p, level=0):
             left = {"op": tok[1], "args": [left, right]}
             continue
         if tok[0] == "op" and tok[1] in _REFUSED_OPS:
-            _refuse(tok, "%s: not in the supported subset" % _REFUSED_OPS[tok[1]])
+            _refuse(tok, "%s is not in the supported subset" % _REFUSED_OPS[tok[1]])
         return left
 
 
@@ -1014,7 +1036,7 @@ def _unary(p):
 
 def _power(p):
     """a ^ b and a .^ b: binds tighter than unary minus (-a^2 is -(a^2)), left to
-    right; the exponent may carry a sign (2^-1). The semantics decide which operands are supported."""
+    right; the exponent may carry a sign (2^-1). The semantics decide which operands are recorded."""
     left = _primary(p)
     while p.peek()[0] == "op" and p.peek()[1] in ("^", ".^"):
         tok = p.next()
@@ -1070,32 +1092,33 @@ def _primary(p):
                             # x(a:b) -- a range, kept for indexing a vector; refused elsewhere
                             a_ = {"op": "range", "args": [a_, _expr(p)]}
                             if p.peek()[1] == ":":
-                                _refuse(p.peek(), "a stepped range a:s:b as an index (not supported yet)")
+                                _refuse(p.peek(), "a stepped range a:s:b as an index (not recorded)")
                         args.append(a_)
                     if p.accept("op", ")"):
                         break
                     p.expect("nl", ",", "',' between arguments")
             return {"op": "call", "name": tok[1], "args": args, "line": tok[2], "col": tok[3]}
         if p.peek()[0] == "op" and p.peek()[1] in ("{", "."):
-            _refuse(p.peek(), "%s: not in the supported subset" % _REFUSED_OPS[p.peek()[1]])
+            _refuse(p.peek(), "%s is not in the supported subset" % _REFUSED_OPS[p.peek()[1]])
         return {"op": "var", "name": tok[1], "line": tok[2], "col": tok[3]}
     if tok[0] == "op" and tok[1] == "[":
         # [a, h(1:3)]: a row of scalars and row vectors separated by commas
         items = []
         if p.accept("op", "]"):
-            _refuse(tok, "an empty matrix [] (not supported yet)")
+            _refuse(tok, "an empty matrix [] (not recorded)")
         while True:
             items.append(_expr(p))
             if p.accept("op", "]"):
                 break
             nx = p.peek()
             if nx[1] == ";":
-                _refuse(nx, "a column or matrix [a; b] (supported: a row [a, b])")
+                _refuse(nx, "a column or matrix [a; b] (recorded: a row [a, b])")
             if not p.accept("nl", ","):
-                _refuse(nx, "elements of [ ] separated other than by commas (supported: [a, b])")
+                _refuse(nx, "elements of [ ] separated other than by commas (recorded: [a, b] of one fixed-point type); "
+                        "for a few constants use one variable each")
         return {"op": "concat", "args": items, "line": tok[2], "col": tok[3]}
     if tok[0] == "op" and tok[1] in _REFUSED_OPS:
-        _refuse(tok, "%s: not in the supported subset" % _REFUSED_OPS[tok[1]])
+        _refuse(tok, "%s is not in the supported subset" % _REFUSED_OPS[tok[1]])
     _refuse(tok, "unexpected %r in an expression" % tok[1], "BAD_MATLAB")
 
 
@@ -1128,7 +1151,7 @@ def _check_calls(ast):
             if e.get("op") == "call":
                 if e["name"] not in ALLOWED_CALLS and e["name"] not in own:
                     raise MlError("UNSUPPORTED_MATLAB", e["line"], e["col"], "call of %s is not in the supported "
-                                  "subset" % e["name"])
+                                  "subset%s" % (e["name"], INSTEAD.get(e["name"], "")))
                 if e["name"] not in STRING_ARG_CALLS and any(a.get("op") == "str" for a in e["args"]):
                     a = next(a for a in e["args"] if a.get("op") == "str")
                     raise MlError("UNSUPPORTED_MATLAB", a["line"], a["col"], "a string argument to %s" % e["name"])
@@ -1207,8 +1230,7 @@ def _persistent_placement(f):
     """MATLAB's placement rule for persistent: a declaration only at the top level of
     the function, and before any other reference to the variable -- a second declaration, an assignment, a read, or
     the variable being an input or output all count as references. MATLAB refuses everything else at compile time
-    (a declaration inside an if or a loop is rejected as not at the top level; any other misplaced one as a reference
-    that comes before the declaration)."""
+    (declare persistent variables in the function body before their first use)."""
     seen = set(f["inputs"]) | set(f["outputs"])
 
     def refs(node, out):
@@ -1230,7 +1252,7 @@ def _persistent_placement(f):
     def nested(stmts):
         for st in stmts:
             if st["op"] == "persistent":
-                raise MlError("BAD_MATLAB", st["line"], 1, "a persistent declaration must sit at the top "
+                raise MlError("BAD_MATLAB", st["line"], 1, "persistent declarations are only allowed at the top "
                               "level of a function (MATLAB refuses one inside an if or a loop)")
             if st["op"] == "if":
                 for _c, b in st["arms"]:
@@ -1266,6 +1288,11 @@ def _persistent_placement(f):
     nested([st for st in f["body"] if st["op"] != "persistent"])
 
 
+INSTEAD = {"round": "; write fi(x,1,16,0,'RoundingMethod','Round') with the word length you want",
+           **dict.fromkeys(("numel", "length", "size"), "; the sizes are fixed in a block: write the number")}
+CONSTANTS = {"pi": "3.141592653589793", "eps": "2.220446049250313e-16"}
+
+
 def _validate_function(f, funcs):
     _persistent_placement(f)
     persistent = set()
@@ -1275,7 +1302,10 @@ def _validate_function(f, funcs):
         for v in _expr_names(e, []):
             if v["name"] in persistent:
                 continue   # whether a persistent variable holds a value here: fxmldefassign
-            if v["name"] not in defined and v["name"] not in ("true", "false", "pi"):
+            if v["name"] not in defined and v["name"] in CONSTANTS:
+                raise MlError("UNSUPPORTED_MATLAB", v.get("line", line), v.get("col", 1), "the constant %s is not supported "
+                              "by name; write its value, %s" % (v["name"], CONSTANTS[v["name"]]))
+            if v["name"] not in defined and v["name"] not in ("true", "false"):
                 raise MlError("BAD_MATLAB", v.get("line", line), v.get("col", 1), "%s is read before it is assigned"
                               % v["name"])
         for c in _calls(e, []):
@@ -1348,12 +1378,12 @@ def _validate_function(f, funcs):
     try:
         DA.check(f, persistent)
     except DA.Undefined as e:
-        # MATLAB refuses this at compile time, at the first unguarded read (a persistent that may be unassigned
-        # on some path); decided by a definite-assignment analysis
+        # MATLAB refuses this at compile time, at the first unguarded read ("persistent variable
+        # undefined on some execution paths"); recordings: decided by a definite-assignment analysis
         if e.kind == "before_use":   # no path has assigned it yet
             raise MlError("BAD_MATLAB", e.line, e.col, "persistent %s must be assigned before it is used (only an "
                           "isempty(%s) check may come first)" % (e.name, e.name))
-        raise MlError("BAD_MATLAB", e.line, e.col, "persistent %s may be unassigned on some execution paths (initialise "
+        raise MlError("BAD_MATLAB", e.line, e.col, "persistent %s is undefined on some execution paths (initialise "
                       "it under `if isempty(%s)` on every path, or guard the read with ~isempty)" % (e.name, e.name))
     for o in f["outputs"]:
         if o not in final:

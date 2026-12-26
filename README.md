@@ -1,210 +1,163 @@
-# fxsim v0.1.0
+# fxsim: Simulink designs as data
 
-fxsim is an independent rewrite of a subset of the fixed-point DSP design workflow in MathWorks Fixed-Point Designer and Simulink. Claude and Codex did most of the development. With fxsim, an agent can write fixed-point arithmetic, build a discrete model, try word lengths and export a candidate for a final check in the original tools.
+fxsim simulates fixed-point Simulink designs without MATLAB. A design goes in as JSON; the stored integers of every output come out, step by step. It was developed mainly by AI agents, for AI agents; no human has reviewed the code. This is a preview. Work goes on; this is a progress release, not a finished one.
 
-Much of the interface of industrial design software was designed for an engineer at a workstation. We wanted an agent to be able to try a change, inspect its result and retry on its own. With familiar commands, machine-readable results and a small local process for each run, several agents can explore different designs on the same machine. The goal is to fit more design iterations into a day, shorten development cycles and let engineers finish more designs. The measurements below show how far this first version gets.
+## At a glance (this version)
 
-## At a glance
+- **2,000 random designs: 1,911 right, 89 refused, 0 wrong.** Every sample, type and bit was compared with Simulink R2026b.
+- **40 designs written by other AI agents: 36 right, 4 refused, 0 wrong.**
+- **200 exported Simulink models: 198 passed their check in Simulink, 2 refused.**
+- **68 block types**, one sample rate, real scalars and plain vectors.
+- **It says no instead of guessing.** Settings, types and connections that were not compared with Simulink are refused, with the block and the reason.
+- **Small.** About 50 MB of memory for a small design; no MATLAB, no network, no other Python package; it needs Python 3.12 or newer and a C compiler.
 
-- **Reliable where it answers.** On a fresh, sealed sample scored by native MATLAB/Simulink, fxsim answered 8,530 items with 0 wrong answers and did 92.6–94.8% of the items correctly; known differences, such as the sign of a zero result, are listed under Known limits. A configuration it has not verified is refused with a code, location and reason rather than answered, and every export ships with a checker that replays it in MATLAB/Simulink.
-- **Faster tool calls.** In a 40-task exam, on the 37 tasks both arms solved, tool execution took 198 s with fxsim against 432 s with MATLAB. On two small designs, the median time to a checked result with one worker was 0.052–0.080 s, against 0.073–0.398 s for a warm MATLAB session (v0.1-preview build; later speed-ups are listed under "Against the previous build").
-- **Light on hardware.** In the same exam, the median peak memory per task was 34 MB against 1,060 MB, and child-process CPU time was 186 s against 879 s, so several agents can explore designs on one machine at the same time.
-- **Familiar to agents.** For supported scripts, write the same `fi`, `fimath` and `numerictype` code and Simulink commands, and run the same `.m` file with `fxsim-matlab -batch`. An agent given only the documentation solved 37 of 40 new tasks with 0 wrong answers (MATLAB/Simulink: 40 of 40).
-- **Not yet faster end to end.** Refused requests cost an agent extra turns, so the paired median end-to-end time of the fxsim arm was 1.10 times the MATLAB time: model-building tasks were faster (0.74 times) and export tasks much slower. See [Measured results](#measured-results).
+How these sets were made and what they do not show stands under "How far to trust it". There may be wrong answers left: replay your design in Simulink before you rely on it.
 
-## Measured results
+v0.2.0-preview replaces v0.1.0, which must not be used: it computes 0^0.5 as 1 without a warning.
 
-**Correctness.** We measured the engine on a fresh, sealed sample of designs and tasks. The scoring ran native MATLAB/Simulink and involved no language model. The measured engine was an earlier build of this release; the release copy re-ran every engine request of the formal sample, 19,272 in all (its 9,699 designs, each on the Python and C backends where they were run), and every response was bit-identical to the scored one. An item counts as correct only if fxsim's answer matches the native result; a refusal counts as not correct. Lower bounds are one-sided 97.5% confidence bounds.
+## This version in detail
 
-| Set | Correct | Rate | Lower bound |
-|---|---:|---:|---:|
-| Basic blocks, census of configurations | 2,178 / 2,317 | 94.0% | 93.0% |
-| Basic blocks, tasks | 2,031 / 2,193 | 92.6% | 91.4% |
-| High-frequency blocks, census of configurations | 2,055 / 2,167 | 94.8% | 93.8% |
-| High-frequency blocks, tasks | 2,197 / 2,329 | 94.3% | 93.3% |
+What is checked: on the sets named below its numbers and types were compared with Simulink. What is not measured for this version: how it compares in speed, and how much it helps an AI agent on real tasks.
 
-No item in any set was answered wrongly; every item not counted as correct was refused or left unanswered, in whole or in part (for 67 basic and 2 high-frequency items the answer given matched the native result, but the promised second backend or the export refused). Our release thresholds were at least 90% for basic blocks, at least 80% for high-frequency blocks and at most 0.1% wrong answers per tier; all were met (basic blocks: 4,276 answered items, 0 wrong; high-frequency blocks: 4,254 answered items, 0 wrong; upper 97.5% bound on the wrong rate 0.086% and 0.087%). Output sample times of single-rate designs were checked separately through native replay of their exports: for all 7,657 such designs the values in the export equal the scored answer, and every passing export check compares the times.
+How complete it is: 68 block types, Inport and Outport among them; one sample rate; real scalars and plain vectors. Not in it: MATLAB scripts, buses, matrices, and enabled, triggered or resettable parts. The block types stand in [BLOCKS.md](docs/en/BLOCKS.md), the refusals met most often in [the known limits](KNOWN_LIMITS.md).
 
-**An agent new to fxsim.** Claude Sonnet 5.5 received sealed tasks with only the documentation and skill files, and up to 60 turns per task; a native MATLAB replay graded every answer. The other arm gave the same agent MATLAB/Simulink. Neither arm gave a wrong answer in either exam.
+Version v0.2.0-preview. `MANIFEST.sha256` lists every file with its digest.
 
-| Exam | fxsim solved | MATLAB/Simulink solved | Tool execution, tasks both solved | End to end, paired median |
-|---|---|---|---|---|
-| 20 tasks | 19 (17 within 40 turns) | 20 | 102 s against 197 s (19 tasks) | 1.10 times the MATLAB time |
-| 40 new tasks, written by an independent author; warm MATLAB sessions | 37 (35 within 40 turns) | 40 | 198 s against 432 s (37 tasks) | 1.10 times the MATLAB time |
+**This release answers designs with one sample rate, whose signals are real scalars or plain vectors (no complex values, no rows, columns or matrices) with integer, binary-point, Boolean, `double` or `single` types (no slope and bias), and without conditions:** no rate changers, no enabled, triggered, resettable or action parts, no block with an enable, reset, trigger or external-initial-value port, no MATLAB Function block, and no scripts. A design with any of these is refused, with the block and the parameter named.
 
-In the 40-task exam, the median peak memory per task was 34 MB with fxsim against 1,060 MB with MATLAB, and child-process CPU time was 186 s against 879 s. That exam was re-graded independently on a second host with native MATLAB/Simulink: all 40 fxsim final answers and 6 of the MATLAB answers, 46 grades in all, each identical to the first grading.
+A design goes in as JSON. Inputs are stored integers, or real numbers that a Data Type Conversion with a written type quantises at the entrance. Out come the stored integers of every output, step by step, meant to equal those of Simulink R2026b bit for bit (how often they did is counted below), and, if you ask, the Simulink model of the design with a script that replays it there and compares every bit. It runs on Linux and macOS, from the command line; on Windows it was tested in Ubuntu under WSL2; one command for each request or batch of requests, which may start helper programs of its own on the same computer; it is made for programs that work by themselves, such as AI agents.
 
-The tools ran about twice as fast with fxsim, but end to end the fxsim arm was not faster: refused requests cost the agent extra turns. Model-building tasks were faster with fxsim (0.74 times the MATLAB time); export tasks were much slower. End-to-end time depends on how often an agent runs into a refusal.
+A design is answered only when each option and each class of value at its blocks (such as 'a negative fraction'), and at blocks with several inputs the classes of the first two input types, stood in at least three designs recorded in Simulink whose results equalled fxsim's. Each pair of block types joined by a line (4,655 of them, by input port) stood in at least one design that Simulink ran with the same result. A line that runs through Mux, Demux, Selector, Signal Specification or Goto / From is also answered when its single lines and its two ends are among these pairs and the wiring blocks on it stand in one of 16 orders that were compared (one such block alone, or a Mux and then a Demux, for example); 525 such designs, drawn beforehand, all gave the same result in Simulink. The exact word lengths, and the combination of options, may never have been recorded together. Not in this count, but checked by rules of their own: sample times, port numbers, Terminator blocks and written type strings. What only changes the look of a block (position, colour, font) is not counted either. The recordings are not in this package. So a common block can be refused because of one unusual setting; the message names the block and, where one is the cause, the parameter. Every feedback loop needs one block whose output type is written.
 
-### Simulation time and memory on two small designs (v0.1-preview build)
+**What it is not:** it runs no MATLAB scripts. It is not a replacement for Simulink: no continuous blocks, no variable step, no graphical editor. It is not affiliated with The MathWorks, Inc.
 
-We ran the v0.1-preview build of fxsim (2026-11-24) and MATLAB/Simulink on one Apple M4 Mac. We tested two single-rate designs, a 128-sample Unit Delay and a 15-tap FIR filter with 4,096 samples. Each ends in a fixed-point conversion. The repeat workload ran the same 12-bit output eight times. The sweep used the same input and changed the output conversion from 9 through 16 bits, once per width.
+You need Python 3.12 or newer and a C compiler, clang or gcc. No MATLAB for the simulation, no network, no other Python package.
 
-Each table entry is **correct results per second** for one batch of eight requests, shared among the indicated number of workers. Timing ran from batch dispatch through verification of the last result. We checked the output type and every stored integer against an independent integer reference. All 288 timed outputs passed, as did six separate smoke checks. Each configuration ran once, so run-to-run variation is unknown.
+Clone the repository or unpack the archive, go into its folder, then:
 
-fxsim started a fresh `fxgraph` process for every request. Warm MATLAB kept one session per worker, loaded the model and completed a checked warm-up before timing. It used Fast Restart for repeats and `set_param` plus `sim` for the sweep. Cold MATLAB started a new session for each request, with startup and model loading inside the timed interval. All arms used normal operating-system file caches.
+```sh
+sh install.sh
+engine/fxgraph < examples/accumulator.json
+```
 
-| Design | Workload | Workers | fxsim | Warm MATLAB | Cold MATLAB |
-|---|---|---:|---:|---:|---:|
-| Unit Delay | Repeat | 1 | 18.39 | 10.56 | 0.055 |
-| Unit Delay | Repeat | 2 | 24.47 | 15.58 | 0.068 |
-| Unit Delay | Repeat | 4 | 34.74 | 18.73 | 0.093 |
-| Unit Delay | Sweep | 1 | 17.90 | 4.25 | 0.045 |
-| Unit Delay | Sweep | 2 | 23.32 | 6.01 | 0.065 |
-| Unit Delay | Sweep | 4 | 40.57 | 9.54 | 0.101 |
-| FIR | Repeat | 1 | 18.71 | 12.23 | 0.037 |
-| FIR | Repeat | 2 | 20.87 | 14.65 | 0.063 |
-| FIR | Repeat | 4 | 41.61 | 20.49 | 0.110 |
-| FIR | Sweep | 1 | 11.90 | 2.49 | 0.042 |
-| FIR | Sweep | 2 | 20.20 | 3.54 | 0.057 |
-| FIR | Sweep | 4 | 38.77 | 10.53 | 0.111 |
+The design is an eight-bit accumulator that wraps: 31 and 2 with two bits behind the point. In the reply `outputs.y.ints` is `[124, -124]`: 31 is stored as 124, and 31 + 2 wraps to -31.
 
-With one worker, the four design/workload combinations gave the following ranges of median request latency. The memory and CPU ranges cover all three worker counts.
+Your samples are decimals? Send them as they are, straight into a Data Type Conversion with a written type:
 
-| Measurement | fxsim | Warm MATLAB | Cold MATLAB |
-|---|---:|---:|---:|
-| Median time from request dispatch to checked output, one worker | 0.052–0.080 s | 0.073–0.398 s | 16.42–24.52 s |
-| Largest single child process peak RSS in each batch | 36.2–38.1 MB | 1.86–2.30 GB | 1.86–2.28 GB |
-| Total child-process CPU time per eight requests | 0.40–0.85 s | 21.92–199.73 s | 173.75–377.53 s |
+```sh
+engine/fxgraph <<'E'
+{"design": {"blocks": {"x": {"type": "Inport", "SampleTime": "1"},
+                       "q": {"type": "DataTypeConversion", "OutDataTypeStr": "fixdt(1,16,12)", "RndMeth": "Nearest", "SaturateOnIntegerOverflow": "on"},
+                       "g": {"type": "Gain", "Gain": "0.75", "OutDataTypeStr": "fixdt(1,16,12)"},
+                       "y": {"type": "Outport"}},
+            "lines": [{"src": "x", "dst": "q"}, {"src": "q", "dst": "g"}, {"src": "g", "dst": "y"}]},
+ "inputs": {"x": {"type": "double", "vals": [0.1, -0.25, 1.5, 9.0]}}}
+E
+```
 
-CPU time covers each child process from startup to exit, including the warm sessions’ setup and warm-up. With four workers, peak sampled RSS summed over the benchmark’s process groups was 6.73–7.37 GB for warm MATLAB and 7.35–8.15 GB for cold MATLAB (decimal units). The 100 ms sampler captured at most one timed fxsim sample per four-worker batch, too few to estimate its concurrent memory use.
+`outputs.y.ints` is `[307, -768, 4608, 24575]`; divide by 2^12 for the real values. 9.0 does not fit into the type and saturates.
 
-These timings cover simulation and output checking on the two designs, with the 2026-11-24 preview build. The speed work came after it: on the benchmark workloads under "Against the previous build", this release runs 3–29 times faster than the earlier build measured there (the optimizer 1.0–8.7 times).
+If a design is refused, look at three things first: give every Constant a written `OutDataTypeStr` (its default is `double`); write the output type of one block in every feedback loop; give each Data Type Conversion a decimal Inport of its own.
 
-### Against the previous build
+A model of the same design with its check:
 
-We compared this release with the earlier build of this release used for the correctness measurement above, using the same benchmark on two hosts; both builds produced byte-identical outputs. Each figure is this release's speed-up on one workload; do not multiply figures across workloads. Other work shared the hosts during parts of the runs; ratios are paired on the same host.
+```sh
+engine/fxexport < examples/accumulator_export.json
+```
 
-| Workload | x86 (Ryzen 9 7940H, WSL2) | Mac (Apple M4, 24 GB) |
+This writes `runs/accumulator/` with `accumulator.slx`, its input and output values and `check_accumulator.m`. Each export needs a new `out`; to repeat this one, change `out` in the request. On a computer with MATLAB, Simulink and Fixed-Point Designer (R2026b), inside that folder:
+
+```sh
+matlab -batch "r = check_accumulator; fprintf('FXSIM_VERDICT %s\n', r.verdict)"
+```
+
+It runs the model in Simulink, compares every value, type and time, and ends with `FXSIM_VERDICT PASS`, `FAIL` or `INCOMPLETE`. **Do this before you rely on a design.**
+
+## How far to trust it
+
+| Set | Answered by | Asked | Right | Refused | Wrong |
+|---|---|---|---|---|---|
+| Designs written by others, second set | this version [1] | 40 | 36 | 4 | 0 |
+| Random designs from a program | this version [1] | 2,000 | 1,911 | 89 | 0 |
+| Exported models, a random sample | this version [1] | 200 | 198 | 2 | 0 [2] |
+| The earlier measurement set | this version | 2,193 | — | 162 | — [3] |
+| Designs written by others, first set | an earlier version, before decimal inputs were supported | 100 | 7 | 93 | 0 |
+
+- **Designs written by others.** AI agents that did not write fxsim wrote each design twice: as a MATLAB script (fresh sessions of a model of OpenAI, from a short brief) and as a JSON request (fresh sessions of a Claude model of Anthropic, from these pages; the same maker as the sessions that wrote fxsim). They were told to read only the documentation; nothing prevented them from reading more, and the package they had also held the source. Every design was run twice in Simulink R2026b on Windows x86-64 and compared with fxsim in every sample, type and bit.
+- **The second set** was written before the repair named below, by other agents, and opened only afterwards. We had asked for at least 20 right and no wrong answer. The 4 refused all compute in floating point past the entrance, in shapes this version has not recorded.
+- **The first set failed.** We had asked for at least 50 right and no wrong answer; 7 were answered. Most of its designs fed `double` samples into a fixed-point design, which that version refused. The entrance for them ([Inputs](docs/en/GRAPH.md#inputs)) was added afterwards, and that set was then used for the repair, never again as a measure. This version, given the same 100, answers 82 (77 the same as Simulink; for 5 the MATLAB script stopped in Simulink, so there is nothing to compare) and refuses 18; since the set was used for the repair, that is no measure.
+- **The random designs** came from a program whose code and random seed were fixed before any result was known. An earlier version answered 2 of the 2,000 wrongly; this one refuses them. They were recorded twice in Simulink R2026b on Windows; the two recordings agree in every design.
+- **The earlier measurement set** of 2,193 designs: fxsim was developed against it, so it is no independent test; it shows how much of it this version answers: 2,031 of the 2,193.
+- None of these sets holds long runs of samples, complex values or slope-and-bias types; they cover the designs named, not every design the scope allows. No scored design was answered by the earlier engines kept for a short list of recorded designs (`engine/recorded_restore.json`). The earlier measurement set has no Discrete Filter and no Discrete Transfer Fcn; ASIC/FPGA hardware is set in a part of the requests only (501 of the 2,193, 551 of the 2,000).
+
+**These sets did not show everything.** Besides them, AI sessions set to break fxsim found at least twelve further kinds of wrong answer in earlier builds (sample times written in unusual ways, signal sources with a sample time of their own, outputs driven by constants, buses), most of which these sets had not shown; the last of them on 26 December 2026. Each kind is refused in this version. There may be more: replay your design in Simulink before you rely on it.
+
+[1] Counted by a session that did not write fxsim (a Claude session as well). The answers were scored on earlier builds and every one of these designs was then run again on this version: its answers are the same in every field it keeps (status, outputs, types, every refusal); where it refuses a design an earlier build answered, the design is counted refused. The exported models were made again from this version and run again in Simulink R2026b on Windows: all 198 passed.
+
+[2] Each package was built in Simulink R2026b on Windows x86-64 and checked by its own script and by an independent check of its model, types and every sample; each was also checked against a copy whose expected output has one bit flipped, which both checks must reject.
+
+[3] Not compared with Simulink here.
+
+Write option texts exactly as shown. In rare cases a different upper or lower case is answered where the exact spelling is refused; for example, a decimal input sample that is infinite, NaN or out of range can then be answered instead of refused. No wrong answer is known from this.
+
+A design can be answered although that very design was never tried. What lies outside is refused, with the block and the reason. Read [the known limits](KNOWN_LIMITS.md). Report a refusal or a wrong answer as an issue in this repository, with a small made-up design that shows it: no private design, data, path or log file.
+
+## How the support rate changed, and why
+
+fxsim is developed against one fixed set of 2,193 basic designs. How many of them a build answers:
+
+| Build | Answered | Wrong in Simulink | Rule for an answer |
+|---|---|---|---|
+| v0.1.0 | 2,031 (92.6 %) | 0, by its own measurement | the block setting was recorded in Simulink |
+| internal builds of 24 and 25 December 2026, not released | **2,190 (99.9 %)** | 0 | the same |
+| this version | 2,031 (92.6 %) | not compared with Simulink again | the stricter rules below |
+
+So by the earlier rule the set was all but complete. Then AI sessions set to break later builds of this line found at least twelve kinds of wrong answer which the set had not shown. We made the rules stricter instead of keeping the number:
+
+1. **Each option and each class of value** at a block must have stood in at least three designs recorded in Simulink with the same result; one recording is no longer enough.
+2. **Each pair of block types joined by a line** must have been compared in Simulink: 4,655 pairs were.
+3. **Whole parts were taken out**, for the rules and so that this small version could come out soon, until they pass the same rules: several sample rates, matrices, buses, enabled, triggered and resettable parts, MATLAB Function blocks, scripts.
+
+The refusals are 162 now, 3 before: the stricter rules cost 159. 21 of the 162 lie outside the scope named at the top (blocks with an enable or reset port); inside it this version answers 2,031 of 2,172. We mean to bring the parts back one at a time, under the stricter rules.
+
+## Speed and cost: earlier builds only, for reference
+
+This version has NOT been tested with an AI agent on whole tasks yet. These are measurements of earlier builds, which also ran MATLAB scripts; this version does not.
+
+| Earlier build | with fxsim | with MATLAB/Simulink |
 |---|---|---|
-| Single request | 4.5–4.6x | 3.2–5.2x |
-| README scripts | 3.2–11.9x | 3.5–6.3x |
-| Word-length sweep | 3.7–11.5x | 3.6–10.4x |
-| NCO with diagnostics | up to 26.7x | up to 29.4x |
-| Export | 3.8–11.5x | 4.2–6.0x |
-| Optimizer | 1.0–4.1x | 1.1–8.7x |
-| Throughput, 8 clients | 21.4/s against 1.78/s | 35.1/s against 2.84/s |
+| **v0.1.0, 40 tasks:** solved | 37 | 40 |
+| time in tools, the 37 tasks both solved | 198 s | 432 s |
+| median peak memory per task | 34 MB | 1,060 MB |
+| processor time of child processes | 186 s | 879 s |
+| time per task from start to end, paired median | 1.10 times MATLAB's | 1 |
+| **A build of 25 December 2026, 60 tasks, twice each:** right | 112 of 120 | 119 of 120 |
+| time per task from start to end, paired median | 0.58 times MATLAB's | 1 |
+| mean cost of the model per task | $0.19 | $0.11 |
+| mean turns per task | 10.5 | 6.3 |
 
-## Using MATLAB code
+In the test of the build of 25 December, 37 of its 60 tasks were scripts. Other work ran on the machine.
 
-**If you already write MATLAB, the workflow for supported scripts is essentially the same.** Write `fi`, `fimath` and `numerictype` expressions or use Simulink commands such as `new_system`, `add_block` and `sim`. Run the same `.m` file with `fxsim-matlab -batch`. This dedicated wrapper is still rough. It supports a subset of MATLAB and flat, discrete models. We are sharing the first version early so people can try it while we improve the interface and expand the engine.
+So v0.1.0 used far less memory and processor time, and the build of 25 December was faster end to end, but the agent spent more turns and money. Refusals went with the extra cost: tasks without a refusal cost $0.12 on average, tasks with one $0.22. This version accepts common designs that earlier ones refused, such as those with decimal inputs, so we expect fewer extra turns on designs inside its scope. That is an expectation, not a result; even without a refusal the earlier build cost about 1.45 times as much as MATLAB (paired median).
 
-The batch interface can read and write selected numeric variables in Level 5 MAT files, run scripts with interleaved local functions, and flush redirected text output as each line is printed. Supported flat models carry output sample times through export. [Batch examples and limits](skill/fxsim/MATLAB.md)
+Measured on 26 December 2026 on an Apple M4 Mac with other work running (medians of 12 runs, of 6 for the long ones; the same requests sent to both versions in turn, with identical outputs): one request to this version costs slightly more than one to v0.1.0, about 52 MB against 43 MB of memory and 0.16 s against 0.13 s of processor time for small designs, and 60 MB against 55 MB and 0.22 s against 0.19 s for 100,000 steps of the accumulator. On Windows under WSL2 this version took 38 to 44 MB for small designs, and its run time was 1.29 to 1.34 times v0.1.0's, the same direction. That is small beside the gap to MATLAB in the table above, so we expect the advantage in memory and processor time to remain; that is an expectation, not a result. For lack of time, common whole tasks have not been run with an AI agent on this version yet; the results will be added in a later update.
 
-## Try the same code with fxsim
+A test of this version, with its tasks and programs published, comes next.
 
-Clone the repository and open a shell in its root directory. fxsim runs on macOS and Linux. The build uses Python 3, its standard library and the system Clang C99 compiler. MATLAB is required only for the independent native replay; exported models and check scripts are written for MATLAB R2026b. From the repository root, run the following commands. On a Linux system without `shasum`, check the files with `sha256sum -c MANIFEST.sha256` instead.
-
-```sh
-shasum -a 256 -c MANIFEST.sha256 && sh engine/build.sh
-export PATH="$PWD/engine:$PATH"
-mkdir -p runs/entry-demo
-cd runs/entry-demo
-```
-
-### An eight-bit accumulator
-
-Save this function as `accumulate_frame.m`. It adds 31 and 2 using a signed eight-bit accumulator with two fractional bits. Under wrap arithmetic the result is −31, stored as the integer −124.
-
-```matlab
-function y = accumulate_frame(x)
-T = numerictype(1,8,2);
-F = fimath('RoundingMethod','Floor','OverflowAction','Wrap', ...
-           'SumMode','SpecifyPrecision','SumWordLength',8,'SumFractionLength',2);
-u = fi(x,T,F);
-y = fi(0,T,F);
-for k = 1:numel(u)
-    y(:) = y + u(k);
-end
-end
-```
-
-Check all eight bits. The command prints `10000100`.
+## A refusal
 
 ```sh
-fxsim-matlab -batch "y=accumulate_frame([31;2]); assert(strcmp(bin(y),'10000100')); disp(bin(y));"
+engine/fxgraph < examples/20_err_typo_param.json
 ```
 
-### Build, simulate and save a model
+ends with status 1 and names the place: `"code": "BAD_PARAM"`, `"where": "design.blocks.A.RndMet"`.
 
-Save this script as `delay_demo.m` in the same directory. It connects an input to a Unit Delay and an output, applies three samples half a second apart, and checks both the values and the times before saving the model.
+## Pages
 
-```matlab
-m='delay_demo';
-new_system(m);
-set_param(m,'SolverType','Fixed-step','Solver','FixedStepDiscrete','FixedStep','0.5','StopTime','1',...
-    'SaveOutput','on','SaveTime','on','SaveFormat','Dataset','ReturnWorkspaceOutputs','on');
-add_block('simulink/Sources/In1',[m '/x'],'OutDataTypeStr','fixdt(1,8,2)','SampleTime','0.5');
-add_block('simulink/Discrete/Unit Delay',[m '/d'],'InitialCondition','0');
-add_block('simulink/Sinks/Out1',[m '/y']);
-add_line(m,'x/1','d/1','autorouting','on');
-add_line(m,'d/1','y/1');
-ds=Simulink.SimulationData.Dataset;
-ds=ds.addElement(timeseries(fi([1;-2;3],1,8,2),(0:0.5:1)'), 'x');
-set_param(m,'LoadExternalInput','on','ExternalInput','ds');
-out=sim(m);
-sig=out.yout.getElement(1).Values;
-assert(isequal(double(sig.Data),[0;1;-2]));
-assert(isequal(sig.Time,[0;0.5;1]));
-save_system(m,[m '.slx']);
-close_system(m,0);
-```
+For an AI agent: the skill [skills/fxsim/SKILL.md](skills/fxsim/SKILL.md).
 
-```sh
-fxsim-matlab -batch "run('delay_demo.m');"
-```
+[Rules of both tools](docs/en/README.md) · [Designs and simulation](docs/en/GRAPH.md) · [Blocks, parameters, defaults](docs/en/BLOCKS.md) · [HDL blocks](docs/en/HDL_BLOCKS.md) · [The Simulink model and its check](docs/en/EXPORT.md) · [Worked examples](docs/en/WORKED_EXAMPLES.md) · [Execution and limits](docs/en/ENGINE.md)
 
-The expected output values are `[0;1;-2]` at times `[0;0.5;1]`. The command writes `delay_demo.slx`, `delay_demo_io.json`, `delay_demo_manifest.json` and `check_delay_demo.m`. To check this export, bring all four files to a host with licensed MATLAB, Simulink and Fixed-Point Designer. From their directory, run
+## Licence
 
-```sh
-matlab -batch "check_delay_demo;" > native-check.log 2>&1 && grep -Fx 'PASS delay_demo flat model output replay' native-check.log
-```
-
-The checker compares the saved model's output types, sample times and stored bits with the expected values. A successful check produces the exact line shown in the command. For the supported script forms and model settings, see the [MATLAB syntax guide](skill/fxsim/MATLAB.md) and the [Python API guide](skill/fxsim/PYTHON.md).
-
-### Explore word lengths
-
-For a three-tap FIR filter, the quickstart supplies the design, the eight expected samples and the commands to simulate, search word lengths and export the result. From the repository root, create `runs/qs/` and follow section 3. The JSON tools report outputs and diagnostics that an agent can read directly. [FIR quickstart](skill/fxsim/QUICKSTART.md#3-the-command-chain-simulate-optimise-export-check-in-simulink)
-
-After the export, run the native check from the repository root on a licensed host. Read the checker's verdict. On macOS, MATLAB can return process status 0 after a failed model check.
-
-```sh
-(cd runs/qs/fir3 && matlab -batch "check_fir3;") | python3 -I docs/en/read_verdict.py fir3 --package runs/qs/fir3
-```
-
-The reader requires one matching `PASS` record. For `FAIL`, inspect `reason` and `first_diff`. For `INCOMPLETE`, inspect `reason`. A missing record leaves the model unverified. [Export guide](docs/en/EXPORT.md)
-
-## Known limits and verification
-
-- The wrapper supports selected `fi` operations and flat fixed-step models. General MATLAB programs, interactive sessions and arbitrary third-party SLX edits are outside its current scope. For graph support, check the block, parameter and type combination you need. [Block and graph reference](docs/en/GRAPH.md)
-- The sign of a zero result can differ: fxsim shows `0` where MATLAB may show `-0` for a `fi` product of zero and a negative operand, a `fi` sum that rounds to zero from below, and a subscripted assignment that rounds with `Round` or writes into an unsigned target.
-- Most error and display messages are fxsim's own English wording; a few common MATLAB run-time messages are given in MATLAB's words so that scripts behave the same. Errors carry MATLAB's error identifiers, such as `MATLAB:badsubscript`. Match on the identifier, not on the message text. Numeric JSON spellings can differ from MATLAB. Use the numeric value for comparisons that require binary64 precision.
-- A configuration that fxsim has not verified against MATLAB/Simulink is refused with a code, location and reason rather than answered. Some refusal reasons can be inaccurate and some diagnostics can be missing. Preserve the request when reporting a refusal.
-- When the output quantisation step reaches the requested tolerance, the lookup-table optimiser places breakpoints without an error margin and can miss a feasible table. Treat a failed search in this case as inconclusive.
-- On Apple silicon, tests against Simulink found differences in floating-point NaN sign bits after 0/0, subtraction with a NaN, Unary Minus and Abs of a negative NaN. MinMax can also select a different zero sign on a +0 / −0 tie. These cases concern single and double signals. Verified export supports selected fixed-input lookup graphs with an inherited double result. Other floating-point designs are refused.
-- Exported models number input and output ports separately in declaration order; an explicit `Port` reserves that number. When reading `yout` by index or assembling an external Dataset, use the order in the package manifest. Exports use typed root Inports with `Interpolate=off`; after the final external sample a root input supplies zero. To replay a held value, extend the series through StopTime at the input period.
-- With an inherited root input rate and automatic fixed step, the stimulus spacing and the saved model's native clock can differ. Set an explicit Inport SampleTime and a compatible FixedStep. For a native replay, declare each root Inport `OutDataTypeStr`: Simulink can compile an inherited root to double even when the external Dataset contains fixed-point samples. A model is saved only after a verified replay.
-- Every export ships with its own checker, which compares the saved model's output types, sample times and stored bits with the values fxsim computed and rejects a package whose expected values were altered. Run the checker supplied with your own export to verify its inputs and outputs.
-
-The self-contained FIR is the recommended starting point. Some other manual examples use external models. [Agent guide](docs/en/AGENT_GUIDE.md) · [Worked examples](docs/en/WORKED_EXAMPLES.md)
-
-## Changes since v0.1-preview
-
-**Faster.** Speed work done after the formal measurement makes simulation requests, model scripts, word-length sweeps, exports and diagnostics several times faster than the measured build; the table under "Against the previous build" gives the factors per workload. The two builds in that comparison produced byte-identical outputs.
-
-**Fixed.** These defects were present in v0.1-preview and are fixed in this release:
-
-- MATLAB scripts under `fxsim-matlab`: a file in the current folder with a built-in's name now takes precedence as in MATLAB; functions in `private/` folders and class-folder methods resolve as in MATLAB; a local function parameter named `nargin` or `nargout`, `varargin` that was not a cell array, repeated parameter names, and an empty loop variable now behave as in MATLAB; `floor(-0)`, `min` / `max` with NaN, `if` on NaN, `printf`-style formats and integer constructors now match MATLAB.
-- In long loops, a built-in such as `double`, `sqrt` or `mod` that the script later assigns as a variable, or that a closure captured, was still called as the built-in; such scripts now give MATLAB's result or error.
-- A complex Unit Delay whose initial condition is not exact in its type ended in an internal error; it is now refused with the block and parameter named.
-- The checker written next to a saved model needed MATLAB with Java; it now also runs on MATLAB without Java.
-
-**New.** Both coverage tiers now meet the coverage and wrong-answer thresholds of the formal assessment (see "Measured results"). The refusal-reason and diagnostics checks, where the preview's high-frequency tier failed, were not repeated for this release. Refusals count as not correct. Of the formal sample's 19,272 engine requests, 2,358 were refused with a code, the same on the release build; of its 9,006 scored items, 545 were not correct. The stated refusal reasons were not checked against native MATLAB/Simulink. Exported models record each output's sample time in the package manifest. `fxsim-matlab` reads and writes selected numeric variables in Level 5 MAT files and runs scripts with interleaved local functions. fxgraph accepts a JSONL batch of independent requests and answers each on its own line.
-
-**Known difference.** The sign of a zero result can differ: fxsim shows `0` where MATLAB may show `-0` for (1) a `fi` product of zero and a negative operand, (2) a `fi` sum that rounds to zero from below, and (3) a subscripted assignment that rounds with `Round` or writes into an unsigned target.
-
-## Development and licence
-
-Claude (Anthropic) contributed implementation and coordination. Codex (OpenAI) contributed the MATLAB-style interface, independent review, evaluation tools and packaging. The team wrote fxsim from scratch and checked its behaviour against input/output observations from licensed native tools. One numeric routine, the real fractional power, adapts Sun fdlibm. [Third-party notice](NOTICE)
-
-We plan to improve compatibility, broaden the supported designs and make the wrapper easier to use. The same approach may extend to related engineering software. fxsim is distributed under the MIT License. MATLAB and Simulink are MathWorks trademarks. fxsim is an independent project. [Licence](LICENSE) · [Trademark notice](NOTICE)
+MIT, see [LICENSE](LICENSE). The code and these pages were written and reviewed by AI agents: Claude (Anthropic) wrote the implementation and coordinated the work; Codex (OpenAI) did a separate review, the evaluation tools and the packaging. **No human has reviewed the code.** The sine and cosine of the source blocks are renderings of Sun's fdlibm: [NOTICE](NOTICE). This package contains no file of The MathWorks, Inc.; MATLAB and Simulink are registered trademarks of The MathWorks, Inc.

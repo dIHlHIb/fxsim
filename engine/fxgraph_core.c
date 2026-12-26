@@ -12,8 +12,7 @@
  *   DLY nd (dslot srcslot)*nd        delay updates at the end of each step
  *   REC nr slot*nr                   slots to record
  *   END
- * Ops (the basic set; ops 10 and above, the stream commands and the side modes are described where they are
- * implemented below): 1 GAIN dst src npar C | 2 PROD dst a b C | 3 CAST dst src C | 4 SAT dst src lo hi
+ * Ops: 1 GAIN dst src npar C | 2 PROD dst a b C | 3 CAST dst src C | 4 SAT dst src lo hi
  *      5 UN dst src neg C (abs if neg=0, minus if neg=1; C has sh 0) | 6 REL dst a b sha shb op
  *      7 SUM dst n first accC(sh0) outC (src C sign)*n | 8 MINMAX dst n ismax outC (src C)*n | 9 COPY dst src
  * Output: "O slot v0 .. v(nsteps-1)" per recorded slot, then "T core_ns", then "D".
@@ -121,6 +120,16 @@ static int rdcast(Cast128 *c, FC *f, long nslots) {
 }
 
 static int slot(long v, long nslots) { return v >= 0 && v < nslots; }
+
+/* 2^e mod m, m below 2^32 */
+static uint64_t pow2_mod(long e, uint64_t m) {
+    uint64_t r = 1 % m, b = 2 % m;
+    for (; e > 0; e >>= 1) {
+        if (e & 1) r = r * b % m;
+        b = b * b % m;
+    }
+    return r;
+}
 
 static int parse_ins(Ins *ins, long ni, long ns) {
     for (long i = 0; i < ni; i++) {
@@ -281,6 +290,51 @@ static int parse_ins(Ins *ins, long ni, long ns) {
             for (size_t j = 0; j < nk; j++) if (!rd(&p->kv[j])) return fail("PROTOCOL", "LUT2 table");
             break;
         }
+        case 37: {   /* LAGR dst src n F ft rm C bp*n tab*n: 1-D Linear Lagrange (ref/fxcore.py _lut1d_lagrange);
+                        bp at the input's scale, tab at 2^-ft, weights and products at 2^-F */
+            long F, ft, rm;
+            if (!rdi(&a) || !slot(a, ns) || !rdi(&m) || m < 2 || m > 1000000 || !rdi(&F) || !rdi(&ft) || !rdi(&rm)
+                || F < 0 || F > 62 || ft < -60 || ft > 62 || rm < 0 || rm > 5) return fail("PROTOCOL", "LAGR");
+            p->a = (int)a; p->n = (int)m;
+            p->aux = malloc(sizeof(int) * 3);
+            if (!p->aux) return fail("OOM", "alloc");
+            p->aux[0] = (int)F; p->aux[1] = (int)ft; p->aux[2] = (int)rm;
+            if (!rdcast(&p->c, &p->f, ns)) return fail("PROTOCOL", "LAGR out cast");
+            p->kv = malloc(sizeof(i128) * 2 * (size_t)m);
+            if (!p->kv) return fail("OOM", "alloc");
+            for (long j = 0; j < 2 * m; j++) if (!rd(&p->kv[j])) return fail("PROTOCOL", "LAGR table");
+            break;
+        }
+        case 38: {   /* LAGA dst src n F ft fo rm sat last C Clast bp*n tab*n: 1-D Linear Lagrange on ASIC / FPGA
+                        (ref/fxlagasic.py): weights with F = ft + 65535 - (table word) fraction bits, table at 2^-ft,
+                        output at 2^-fo; C takes the value at 2^-(fo + 2), Clast a table value. Kept after the table, for
+                        every segment of length d = 2^z dd, dd odd: dd, 2^(F - z) mod dd, 1 / dd mod 2^64 */
+            static const long lo[6] = {65503, 0, 0, 0, 0, 0}, hi[6] = {65535, 32, 64, 5, 1, 1};
+            const i128 big = (i128)1 << 32;
+            long v[6];
+            if (!rdi(&a) || !slot(a, ns) || !rdi(&m) || m < 2 || m > 1000000) return fail("PROTOCOL", "LAGA");
+            for (int q = 0; q < 6; q++) if (!rdi(&v[q]) || v[q] < lo[q] || v[q] > hi[q]) return fail("PROTOCOL", "LAGA fields");
+            p->a = (int)a; p->n = (int)m;
+            p->aux = malloc(sizeof(int) * 6);
+            if (!p->aux) return fail("OOM", "alloc");
+            for (int q = 0; q < 6; q++) p->aux[q] = (int)v[q];
+            if (!rdcast(&p->c, &p->f, ns) || !rdcast(&p->c2, &p->f2, ns)) return fail("PROTOCOL", "LAGA out cast");
+            p->kv = malloc(sizeof(i128) * 5 * (size_t)m);
+            if (!p->kv) return fail("OOM", "alloc");
+            for (long j = 0; j < 2 * m; j++)
+                if (!rd(&p->kv[j]) || p->kv[j] >= big || p->kv[j] <= -big) return fail("PROTOCOL", "LAGA table");
+            for (long j = 0; j < m - 1; j++) {
+                i128 d_ = p->kv[j + 1] - p->kv[j], *g = p->kv + 2 * m + 3 * j;
+                if (d_ < 1 || d_ >= big) return fail("PROTOCOL", "LAGA breakpoints");
+                uint64_t dd = (uint64_t)d_, inv;
+                long z = 0;
+                while (!(dd & 1)) { dd >>= 1; z++; }
+                inv = dd;                                              /* right modulo 2^3, then 6, 12, 24, 48, 96 bits */
+                for (int q = 0; q < 5; q++) inv *= 2 - dd * inv;
+                g[0] = (i128)dd; g[1] = (i128)pow2_mod(v[0] - z, dd); g[2] = (i128)inv;
+            }
+            break;
+        }
         case 18: {   /* LUT dst src mode n sa sb (bp out)*n */
             long mode, sa, sb;
             if (!rdi(&a) || !slot(a, ns) || !rdi(&mode) || !rdi(&m) || !rdi(&sa) || !rdi(&sb) || m < 2 || m > 1000000
@@ -394,7 +448,7 @@ static int parse_ins(Ins *ins, long ni, long ns) {
             long v[10];
             for (int q = 0; q < 10; q++) if (!rdi(&v[q])) return fail("PROTOCOL", "LUTN header");
             if (v[0] < 0 || v[0] > 2 || v[1] < 1 || v[1] > 4 || v[2] < 0 || v[2] > 62 || v[3] < 0 || v[3] > 5
-                || v[4] < 0 || v[4] > 1 || v[5] < 0 || v[5] > 1 || v[6] < 0 || v[6] > 2 || v[7] < 0 || v[7] > 62
+                || v[4] < 0 || v[4] > 1 || v[5] < 0 || v[5] > 1 || v[6] < 0 || v[6] > 2 || v[7] < -62 || v[7] > 62
                 || v[8] < 0 || v[8] > 1 || v[9] < 1 || v[9] > 64) return fail("PROTOCOL", "LUTN fields");
             p->aux = calloc(22, sizeof(int));
             p->cs = calloc(1, sizeof(Cast128)); p->fs = calloc(1, sizeof(FC));
@@ -419,6 +473,112 @@ static int parse_ins(Ins *ins, long ni, long ns) {
             if (!p->src || !p->kv) return fail("OOM", "alloc");
             for (int d = 0; d < dims; d++) { long sv; if (!rdi(&sv) || !slot(sv, ns)) return fail("PROTOCOL", "LUTN src"); p->src[d] = (int)sv; }
             for (size_t j = 0; j < nb + nt; j++) if (!rd(&p->kv[j])) return fail("PROTOCOL", "LUTN table");
+            break;
+        }
+        case 34: {   /* LUTS dst s w f sat rm bits tf mag0 ovstep ulim last n1 n2 n3 src*3 axes*(n1+n2+n3) tab*(n1 n2 n3):
+                        3-D n-D Lookup Table, linear point-slope with the intermediate type 'Same as output'
+                        (ref/fxcore.py _blk_lutnd_same). (s, w, f) the output type, sat its overflow, rm the block's
+                        rounding; axes: the breakpoints' stored integers at the input fraction; tab: the table's
+                        stored integers (fraction tf), column-major (dimension 1 fastest); bits: the interpolation
+                        fraction; mag0: falling steps from the magnitude in every dimension; ovstep: the step is
+                        wrapped / saturated into the output type; ulim: the fraction limited below one; last:
+                        UseLastTableValue on */
+            long v[14];
+            for (int q = 0; q < 14; q++) if (!rdi(&v[q])) return fail("PROTOCOL", "LUTS header");
+            if (v[0] < 0 || v[0] > 1 || v[1] < 1 || v[1] > 64 || v[2] < -126 || v[2] > 126 || v[3] < 0 || v[3] > 1
+                || v[4] < 0 || v[4] > 5 || v[5] < 1 || v[5] > 62 || v[6] < -126 || v[6] > 126 || v[7] < 0 || v[7] > 1
+                || v[8] < 0 || v[8] > 1 || v[9] < 0 || v[9] > 1 || v[10] < 0 || v[10] > 1) return fail("PROTOCOL", "LUTS fields");
+            size_t nb = 0, nt = 1;
+            for (int d = 0; d < 3; d++) {
+                if (v[11 + d] < 2 || v[11 + d] > 100000) return fail("PROTOCOL", "LUTS dimension");
+                nb += (size_t)v[11 + d]; nt *= (size_t)v[11 + d];
+                if (nt > 4000000) return fail("PROTOCOL", "LUTS table size");
+            }
+            p->aux = calloc(14, sizeof(int));
+            p->n = 3;
+            p->src = calloc(3, sizeof(int));
+            p->kv = malloc(sizeof(i128) * (nb + nt));
+            if (!p->aux || !p->src || !p->kv) return fail("OOM", "alloc");
+            for (int q = 0; q < 14; q++) p->aux[q] = (int)v[q];
+            Raw ro = {0, (int)v[4], (int)v[0], (int)v[1], (int)v[3]};
+            make_cast128(&p->c, &ro);
+            for (int d = 0; d < 3; d++) { long sv; if (!rdi(&sv) || !slot(sv, ns)) return fail("PROTOCOL", "LUTS src"); p->src[d] = (int)sv; }
+            for (size_t j = 0; j < nb + nt; j++) if (!rd(&p->kv[j])) return fail("PROTOCOL", "LUTS table");
+            break;
+        }
+        case 35: {   /* LUTE dst dims F rm sat ult mag1 mag2 its itw itf tf stw C (n sa sb)*dims src*dims bp*(n per dim)
+                        ult: bit 0 UseLastTableValue on, bit 1 a fraction below one that rounds to one is not recorded
+                        (the step is handed back to the Python path, which stops there: E FALLBACK), bit 2 a fraction
+                        below one that rounds to one stays one LSB below one, bit 3 the difference of two intermediate
+                        values wraps in a signed word of itw bits (no event): ref/fxcore.py _blk_lutnd_same_host
+                        tab*(n1 .. nd): n-D Lookup Table, linear point-slope with an explicit / 'Same as output'
+                        intermediate type on the host (ref/fxcore.py _lutnd_dims_linear_e). F: the fraction bits;
+                        (its, itw, itf) the intermediate type, tf the table fraction, stw the signed slope-term word;
+                        mag1 / mag2: falling steps from the magnitude in dimension 1 / later dimensions; tab: the
+                        table's stored integers, column-major; C: intermediate -> output */
+            long v[12];
+            for (int q = 0; q < 12; q++) if (!rdi(&v[q])) return fail("PROTOCOL", "LUTE header");
+            if (v[0] < 1 || v[0] > 4 || v[1] < 0 || v[1] > 62 || v[2] < 0 || v[2] > 5 || v[3] < 0 || v[3] > 1
+                || v[4] < 0 || v[4] > 15 || v[5] < 0 || v[5] > 1 || v[6] < 0 || v[6] > 1 || v[7] < 0 || v[7] > 1
+                || v[8] < 1 || v[8] > 120 || v[9] < -126 || v[9] > 126 || v[10] < -126 || v[10] > 126 || v[11] < 2
+                || v[11] > 121) return fail("PROTOCOL", "LUTE fields");
+            p->aux = calloc(24, sizeof(int));
+            p->cs = calloc(2, sizeof(Cast128));
+            if (!p->aux || !p->cs) return fail("OOM", "alloc");
+            for (int q = 0; q < 12; q++) p->aux[q] = (int)v[q];
+            Raw ri = {0, (int)v[2], (int)v[7], (int)v[8], (int)v[3]}, rs = {0, (int)v[2], 1, (int)v[11], (int)v[3]};
+            make_cast128(&p->cs[0], &ri);
+            make_cast128(&p->cs[1], &rs);
+            if (!rdcast(&p->c, &p->f, ns)) return fail("PROTOCOL", "LUTE out cast");
+            int dims = (int)v[0];
+            size_t nb = 0, nt = 1;
+            for (int d = 0; d < dims; d++) {
+                long nn, sa, sb;
+                if (!rdi(&nn) || !rdi(&sa) || !rdi(&sb) || nn < 2 || nn > 100000 || sa < 0 || sa > 120 || sb < 0
+                    || sb > 120) return fail("PROTOCOL", "LUTE dimension");
+                p->aux[12 + d] = (int)nn; p->aux[16 + d] = (int)sa; p->aux[20 + d] = (int)sb;
+                nb += (size_t)nn; nt *= (size_t)nn;
+                if (nt > 4000000) return fail("PROTOCOL", "LUTE table size");
+            }
+            p->n = dims;
+            p->src = calloc((size_t)dims, sizeof(int));
+            p->kv = malloc(sizeof(i128) * (nb + nt));
+            if (!p->src || !p->kv) return fail("OOM", "alloc");
+            for (int d = 0; d < dims; d++) { long sv; if (!rdi(&sv) || !slot(sv, ns)) return fail("PROTOCOL", "LUTE src"); p->src[d] = (int)sv; }
+            for (size_t j = 0; j < nb + nt; j++) if (!rd(&p->kv[j])) return fail("PROTOCOL", "LUTE table");
+            break;
+        }
+        case 36: {   /* LUTV dst mode dims F mag os ow (n sa sb)*dims src*dims bp*(n per dim) tab*(n1 .. nd): n-D Lookup
+                        Table, the earlier rule (ref/fxcore.py _blk_lutnd_v1). tab column-major; Flat / Nearest (mode
+                        0 / 1): the table values floored into the output type, wrapped at run time (a counted event);
+                        linear (mode 2): floored and wrapped into the output type, every step floored and wrapped with
+                        a plain mask (no event), the fraction floored into F bits, mag: falling steps from the
+                        magnitude */
+            long v[6];
+            for (int q = 0; q < 6; q++) if (!rdi(&v[q])) return fail("PROTOCOL", "LUTV header");
+            if (v[0] < 0 || v[0] > 2 || v[1] < 1 || v[1] > 4 || v[2] < 0 || v[2] > 62 || v[3] < 0 || v[3] > 1
+                || v[4] < 0 || v[4] > 1 || v[5] < 1 || v[5] > 64) return fail("PROTOCOL", "LUTV fields");
+            p->aux = calloc(18, sizeof(int));
+            if (!p->aux) return fail("OOM", "alloc");
+            for (int q = 0; q < 6; q++) p->aux[q] = (int)v[q];
+            Raw ro = {0, RM_FLOOR, (int)v[4], (int)v[5], 0};
+            make_cast128(&p->c, &ro);
+            int dims = (int)v[1];
+            size_t nb = 0, nt = 1;
+            for (int d = 0; d < dims; d++) {
+                long nn, sa, sb;
+                if (!rdi(&nn) || !rdi(&sa) || !rdi(&sb) || nn < 2 || nn > 100000 || sa < 0 || sa > 120 || sb < 0
+                    || sb > 120) return fail("PROTOCOL", "LUTV dimension");
+                p->aux[6 + d] = (int)nn; p->aux[10 + d] = (int)sa; p->aux[14 + d] = (int)sb;
+                nb += (size_t)nn; nt *= (size_t)nn;
+                if (nt > 4000000) return fail("PROTOCOL", "LUTV table size");
+            }
+            p->n = dims;
+            p->src = calloc((size_t)dims, sizeof(int));
+            p->kv = malloc(sizeof(i128) * (nb + nt));
+            if (!p->src || !p->kv) return fail("OOM", "alloc");
+            for (int d = 0; d < dims; d++) { long sv; if (!rdi(&sv) || !slot(sv, ns)) return fail("PROTOCOL", "LUTV src"); p->src[d] = (int)sv; }
+            for (size_t j = 0; j < nb + nt; j++) if (!rd(&p->kv[j])) return fail("PROTOCOL", "LUTV table");
             break;
         }
         default: return fail("PROTOCOL", "unknown op");
@@ -471,15 +631,61 @@ static i128 ipl_wrap(i128 v, int s, int w) {   /* the stored integer v wrapped i
     return (s && ((q >> (w - 1)) & 1)) ? q - (((i128)1) << w) : q;
 }
 
+/* LAGA: (round(w t / 2^ft) - w t / 2^ft) 2^ft for a weight w >= 0 known modulo 2^64: a number with the sign of t and the
+   low ft + 1 bits of w t rounds the same way (remainder, parity of the floor, sign where the remainder is not 0) */
+static i128 laga_excess(uint64_t w, i128 t, int ft, int rm) {
+    i128 unit = (i128)1 << ft;
+    i128 v = (i128)((w * (uint64_t)t) & (uint64_t)(2 * unit - 1));
+    if (t < 0) v -= 2 * unit;
+    return rdiv128(v, unit, rm) * unit - v;
+}
+
+/* a right shift by sh with the rounding rm (a left shift for sh <= 0): ref/fxcore.py _shift_round */
+static i128 luts_shift(i128 n, int sh, int rm) {
+    if (sh <= 0) return (i128)((u128)n << (-sh));
+    return rdiv128(n, (i128)1 << sh, rm);
+}
+
 /* one interpolation step of LUTN (ref/fxcore.py _blk_lutnd_dims rec): y0 / y1 with sh0 more fraction bits than the
-   intermediate type ci, the fraction f with shT - sh0 bits */
+   intermediate type ci (fewer when sh0 < 0: a narrow table), the fraction f with shT - sh0 bits */
 static i128 lutn_step(i128 y0, i128 y1, i128 f, int shT, int sh0, int mag, int rm, const Cast128 *ci) {
-    i128 q0 = ovf128(sh0 ? rdiv128(y0, (i128)1 << sh0, rm) : y0, ci), dv = y1 - y0;
+    i128 q0 = ovf128(sh0 ? luts_shift(y0, sh0, rm) : y0, ci), dv = y1 - y0;
     if (mag) {
-        i128 m = ovf128(rdiv128(f * (dv < 0 ? -dv : dv), (i128)1 << shT, rm), ci);
+        i128 m = ovf128(luts_shift(f * (dv < 0 ? -dv : dv), shT, rm), ci);
         return ovf128(dv < 0 ? q0 - m : q0 + m, ci);
     }
-    return ovf128(q0 + ovf128(rdiv128(f * dv, (i128)1 << shT, rm), ci), ci);
+    return ovf128(q0 + ovf128(luts_shift(f * dv, shT, rm), ci), ci);
+}
+
+/* one blend of LUTS along dimension d (0-based): base = cast(a) into the output type, step = R(fr * (b - a)) */
+static i128 luts_blend(i128 a, i128 b, i128 fr, int d, const int *x, const Cast128 *c) {
+    int w = x[1], f = x[2], rm = x[4], bits = x[5], sf = d == 0 ? x[6] : f;
+    int mag = x[7] || (d > 0 && w == 32);
+    i128 base = ovf128(luts_shift(a, sf - f, rm), c), delta = b - a;
+    i128 step = luts_shift(fr * (mag && delta < 0 ? -delta : delta), bits + sf - f, rm);
+    if (x[8]) step = ovf128(step, c);
+    return ovf128(mag && delta < 0 ? base - step : base + step, c);
+}
+
+/* one step of LUTE (ref/fxcore.py _lutnd_dims_linear_e rec) along dimension d: y0 / y1 at the table fraction (d = 0)
+   or in the intermediate type ci; the slope term in the signed type cst (the intermediate type itself on a falling
+   step with an unsigned intermediate), from the magnitude on a falling step where mag */
+static i128 lute_step(i128 y0, i128 y1, i128 f, int d, const int *x, const Cast128 *ci, const Cast128 *cst) {
+    int F = x[1], rm = x[2], its = x[7], itf = x[9], tf = x[10], S = d == 0 ? tf : itf;
+    i128 step = y1 - y0;
+    if (d > 0 && (x[4] & 8)) {   /* the difference in a signed word of itw bits */
+        i128 half = (i128)1 << (x[8] - 1), all = (i128)1 << x[8];
+        step = (step + half) & (all - 1);
+        step -= half;
+    }
+    i128 y0q = d == 0 ? ovf128(luts_shift(y0, tf - itf, rm), ci) : y0;
+    int sh = F + S - itf;
+    if (step < 0 && (d == 0 ? x[5] : x[6])) {
+        i128 m = ovf128(luts_shift(f * -step, sh, rm), cst);
+        return ovf128(y0q - m, ci);
+    }
+    i128 t = ovf128(luts_shift(f * step, sh, rm), step < 0 && its == 0 ? ci : cst);
+    return ovf128(y0q + t, ci);
 }
 
 static i128 op_new(const Ins *p, const i128 *in) {
@@ -671,6 +877,65 @@ static i128 op_new(const Ins *p, const i128 *in) {
         }
         return do_cast128(y, &p->c);
     }
+    case 37: {   /* 1-D Linear Lagrange: f = round((u - bp[k]) 2^F / (bp[k+1] - bp[k])) <= 2^F, g = 2^F - f,
+                    y = round(g T[k] / 2^ft) + round(f T[k+1] / 2^ft) at 2^-F, then the output cast */
+        const int *x = p->aux;
+        int last = p->n - 1, F = x[0], ft = x[1], rm = x[2];
+        const i128 *bp = p->kv, *T = p->kv + p->n;
+        i128 u = in[0];
+        if (u < bp[0]) u = bp[0];
+        if (u > bp[last]) u = bp[last];
+        int k = 0;
+        while (k < last - 1 && u >= bp[k + 1]) k++;
+        i128 one = (i128)1 << F;
+        i128 fq = rdiv128((u - bp[k]) * one, bp[k + 1] - bp[k], rm);
+        if (fq > one) fq = one;
+        i128 gq = one - fq, y;
+        if (ft >= 0) y = rdiv128(gq * T[k], (i128)1 << ft, rm) + rdiv128(fq * T[k + 1], (i128)1 << ft, rm);
+        else y = (gq * T[k] + fq * T[k + 1]) * ((i128)1 << (-ft));
+        return do_cast128(y, &p->c);
+    }
+    case 38: {   /* LAGA (see parse_ins; ref/fxlagasic.py word). The weights' word has 65535 bits: q = round(num 2^F / d),
+                    g = one - q, y = round(g T[k] / 2^ft) + round(q T[k+1] / 2^ft) at 2^-F, cast into the output. Here
+                    a + rho / D is the exact interpolation at the output's scale and s, below 2^67, the exact error of y
+                    times dd 2^(ft + F): far too small to matter unless the exact value is an integer or a half, and
+                    then its sign alone decides */
+        const int *x = p->aux;   /* F ft fo rm sat last */
+        int last = p->n - 1, ft = x[1], rm = x[3], sh = x[2] - ft, cut = 0, k = 0;
+        const i128 *bp = p->kv, *T = p->kv + p->n;
+        i128 u = in[0];
+        int end = u >= bp[last];
+        if (end && x[5]) return do_cast128(T[last], &p->c2);
+        if (u < bp[0]) u = bp[0];
+        if (end) u = bp[last];
+        while (k < last - 1 && u >= bp[k + 1]) k++;
+        const i128 *g = T + p->n + 3 * (size_t)k;
+        i128 d = bp[k + 1] - bp[k], num = u - bp[k], t0 = T[k], t1 = T[k + 1], dd = g[0];
+        i128 r = num * g[1] % dd, up = rdiv128(r, dd, rm);   /* q dd = num 2^(F - z) - r + up dd */
+        if (x[0] == 65535) {   /* no integer bits in the table's type: 1 does not fit into the weights' word */
+            if (end) up = -1;                                  /* q is saturated there, whatever the block says */
+            if (x[4]) cut = 1;                                 /* one = 2^F - 1 */
+            else if (num == 0) return do_cast128(0, &p->c);    /* one wraps to 0 and so do both weights */
+        }
+        uint64_t q = (uint64_t)up - (uint64_t)r * (uint64_t)g[2], h = 0 - q - (uint64_t)cut;   /* q and g modulo 2^64 */
+        i128 s = (up * dd - r) * (t1 - t0) - cut * dd * t0 + dd * (laga_excess(h, t0, ft, rm) + laga_excess(q, t1, ft, rm));
+        i128 a = (d - num) * t0 + num * t1, D = d, rho;
+        if (sh >= 0) {   /* in two divisions: the sum shifted at once could pass 126 bits */
+            i128 a0 = rdiv128(a, d, RM_FLOOR), m = (a - a0 * d) * ((i128)1 << sh);
+            a = a0 * ((i128)1 << sh) + m / d;
+            rho = m % d;
+        } else {
+            D = d * ((i128)1 << -sh);
+            i128 a0 = rdiv128(a, D, RM_FLOOR);
+            rho = a - a0 * D;
+            a = a0;
+        }
+        int code;   /* the value lies in [a - 1/4, a + 1): quarters with the same rounding in every mode */
+        if (rho == 0) code = s > 0 ? 1 : s < 0 ? -1 : 0;
+        else if (2 * rho == D) code = s > 0 ? 3 : s < 0 ? 1 : 2;
+        else code = 2 * rho < D ? 1 : 3;
+        return do_cast128(4 * a + code, &p->c);
+    }
     case 20: {   /* 2-D table (ref/fxcore.py _blk_lut2d): index per dimension; linear interpolates along dimension 1
                     at the two neighbouring columns, then along dimension 2, each step y0 + qi(f * (y1 - y0)) in the
                     intermediate type */
@@ -692,8 +957,14 @@ static i128 op_new(const Ins *p, const i128 *in) {
                 k[d] = kk + up;
                 continue;
             }
-            if (x[14] && u >= bl) { kk = last; f[d] = 0; }
-            else f[d] = ovf128(rdiv128((u - bk) * ((i128)1 << x[7]), bk1 - bk, x[10]), &p->cs[0]);
+            if ((x[14] & 1) && u >= bl) { kk = last; f[d] = 0; }
+            else {
+                i128 fr = rdiv128((u - bk) * ((i128)1 << x[7]), bk1 - bk, x[10]);
+                /* ulast bit 3 = a fraction below 1 rounding to 1 is not recorded for this block: the run is handed
+                   back to the Python path, which stops at this step and names it (E FALLBACK) */
+                if ((x[14] & 8) && u < bk1 && fr >= ((i128)1 << x[7]) && !g_diag) { g_diag = 3; g_diag_slot = p->dst; }
+                f[d] = ovf128(fr, &p->cs[0]);
+            }
             k[d] = kk;
             nx[d] = kk + 1 < last ? kk + 1 : last;
         }
@@ -774,6 +1045,117 @@ static i128 op_new(const Ins *p, const i128 *in) {
         }
         return do_cast128(vals[0], &p->c);
     }
+    case 35: {   /* LUTE: see parse_ins */
+        const int *x = p->aux;   /* dims F rm sat ult mag1 mag2 its itw itf tf stw | n*4 | sa*4 | sb*4 */
+        int dims = x[0], F = x[1], rm = x[2], k[4], k1[4];
+        i128 f[4];
+        size_t stride[4], st = 1, off = 0;
+        for (int d = 0; d < dims; d++) { stride[d] = st; st *= (size_t)x[12 + d]; }
+        for (int d = 0; d < dims; d++) {
+            const i128 *b = p->kv + off;
+            int last = x[12 + d] - 1, sa = x[16 + d], sb = x[20 + d];
+            off += (size_t)x[12 + d];
+            i128 u = in[d] * ((i128)1 << sa), b0 = b[0] * ((i128)1 << sb), bl = b[last] * ((i128)1 << sb);
+            if (u < b0) u = b0;
+            if (u > bl) u = bl;
+            int kk = 0;
+            while (kk < last - 1 && u >= b[kk + 1] * ((i128)1 << sb)) kk++;
+            i128 bk = b[kk] * ((i128)1 << sb), bk1 = b[kk + 1] * ((i128)1 << sb);
+            i128 fr = rdiv128((u - bk) * ((i128)1 << F), bk1 - bk, rm);
+            if ((x[4] & 2) && u < bk1 && fr >= ((i128)1 << F) && !g_diag) { g_diag = 3; g_diag_slot = p->dst; }
+            if ((x[4] & 4) && fr >= ((i128)1 << F)) fr = ((i128)1 << F) - 1;
+            if ((x[4] & 1) && u >= bl) { kk = last; fr = 0; }   /* UseLastTableValue on: the last index, fraction 0 */
+            k[d] = kk; k1[d] = kk + 1 < last ? kk + 1 : last; f[d] = fr;
+        }
+        const i128 *tab = p->kv + off;
+        int nc = 1 << (dims - 1);
+        i128 vals[8];
+        for (int j = 0; j < nc; j++) {
+            size_t base = 0;
+            for (int e = 1; e < dims; e++) base += (size_t)(((j >> (e - 1)) & 1) ? k1[e] : k[e]) * stride[e];
+            vals[j] = lute_step(tab[base + (size_t)k[0]], tab[base + (size_t)k1[0]], f[0], 0, x, &p->cs[0], &p->cs[1]);
+        }
+        for (int d = 1; d < dims; d++) {
+            nc >>= 1;
+            for (int j = 0; j < nc; j++) vals[j] = lute_step(vals[2 * j], vals[2 * j + 1], f[d], d, x, &p->cs[0], &p->cs[1]);
+        }
+        return do_cast128(vals[0], &p->c);
+    }
+    case 36: {   /* LUTV: see parse_ins */
+        const int *x = p->aux;   /* mode dims F mag os ow | n*4 | sa*4 | sb*4 */
+        int mode = x[0], dims = x[1], F = x[2], mag = x[3], os = x[4], ow = x[5], k[4], k1[4];
+        i128 f[4];
+        size_t stride[4], st = 1, off = 0;
+        for (int d = 0; d < dims; d++) { stride[d] = st; st *= (size_t)x[6 + d]; }
+        for (int d = 0; d < dims; d++) {
+            const i128 *b = p->kv + off;
+            int last = x[6 + d] - 1, sa = x[10 + d], sb = x[14 + d];
+            off += (size_t)x[6 + d];
+            i128 u = in[d] * ((i128)1 << sa), b0 = b[0] * ((i128)1 << sb), bl = b[last] * ((i128)1 << sb);
+            if (u < b0) u = b0;
+            if (u > bl) u = bl;
+            int kk = 0;
+            while (kk < last - 1 && u >= b[kk + 1] * ((i128)1 << sb)) kk++;
+            i128 bk = b[kk] * ((i128)1 << sb), bk1 = b[kk + 1] * ((i128)1 << sb);
+            if (mode < 2) { k[d] = kk + (mode == 0 ? u >= bk1 : (u - bk) >= (bk1 - u)); continue; }
+            k[d] = kk; k1[d] = kk + 1 < last ? kk + 1 : last;
+            f[d] = rdiv128((u - bk) * ((i128)1 << F), bk1 - bk, RM_FLOOR);
+        }
+        const i128 *tab = p->kv + off;
+        if (mode < 2) {
+            size_t lin = 0;
+            for (int d = 0; d < dims; d++) lin += (size_t)k[d] * stride[d];
+            return ovf128(tab[lin], &p->c);
+        }
+        int nc = 1 << (dims - 1);
+        i128 vals[8];
+        for (int j = 0; j < nc; j++) {
+            size_t base = 0;
+            for (int e = 1; e < dims; e++) base += (size_t)(((j >> (e - 1)) & 1) ? k1[e] : k[e]) * stride[e];
+            i128 y0 = tab[base + (size_t)k[0]], y1 = tab[base + (size_t)k1[0]];
+            vals[j] = (mag && y1 < y0) ? ipl_wrap(y0 - ipl_wrap(rdiv128(f[0] * (y0 - y1), (i128)1 << F, RM_FLOOR), os, ow), os, ow)
+                                       : ipl_wrap(y0 + ipl_wrap(rdiv128(f[0] * (y1 - y0), (i128)1 << F, RM_FLOOR), os, ow), os, ow);
+        }
+        for (int d = 1; d < dims; d++) {
+            nc >>= 1;
+            for (int j = 0; j < nc; j++) {
+                i128 y0 = vals[2 * j], y1 = vals[2 * j + 1];
+                vals[j] = (mag && y1 < y0) ? ipl_wrap(y0 - ipl_wrap(rdiv128(f[d] * (y0 - y1), (i128)1 << F, RM_FLOOR), os, ow), os, ow)
+                                           : ipl_wrap(y0 + ipl_wrap(rdiv128(f[d] * (y1 - y0), (i128)1 << F, RM_FLOOR), os, ow), os, ow);
+            }
+        }
+        return vals[0];
+    }
+    case 34: {   /* LUTS: see parse_ins */
+        const int *x = p->aux;   /* s w f sat rm bits tf mag0 ovstep ulim last n1 n2 n3 */
+        int bits = x[5], k0[3], k1[3];
+        i128 unit = (i128)1 << bits, fr[3];
+        size_t off = 0;
+        for (int d = 0; d < 3; d++) {
+            const i128 *a = p->kv + off;
+            int nn = x[11 + d], k = 0;
+            off += (size_t)nn;
+            i128 u = in[d];
+            if (u < a[0]) u = a[0];
+            if (u > a[nn - 1]) u = a[nn - 1];
+            while (k < nn - 2 && u >= a[k + 1]) k++;
+            if (x[10] && u == a[nn - 1]) { k0[d] = k1[d] = k + 1; fr[d] = 0; continue; }
+            i128 q = rdiv128((u - a[k]) * unit, a[k + 1] - a[k], x[4]);
+            if (x[9] && q > unit - 1) q = unit - 1;
+            k0[d] = k; k1[d] = k + 1; fr[d] = q;
+        }
+        const i128 *tab = p->kv + off;
+        size_t n1 = (size_t)x[11], n2 = (size_t)x[12];
+        i128 r[4];
+        int m = 0;
+        for (int c2 = 0; c2 < 2; c2++)
+            for (int c1 = 0; c1 < 2; c1++) {
+                size_t base = n1 * ((size_t)(c1 ? k1[1] : k0[1]) + n2 * (size_t)(c2 ? k1[2] : k0[2]));
+                r[m++] = luts_blend(tab[base + (size_t)k0[0]], tab[base + (size_t)k1[0]], fr[0], 0, x, &p->c);
+            }
+        i128 lo = luts_blend(r[0], r[1], fr[1], 1, x, &p->c), hi = luts_blend(r[2], r[3], fr[1], 1, x, &p->c);
+        return luts_blend(lo, hi, fr[2], 2, x, &p->c);
+    }
     case 31: {   /* PLK: see parse_ins */
         int last = p->n - 1;
         i128 u = in[0] * ((i128)1 << p->y);
@@ -851,7 +1233,7 @@ static i128 op_new(const Ins *p, const i128 *in) {
             if (p->n == 1) return ovf128(rdiv128(acc, afl - fo > 0 ? (i128)1 << (afl - fo) : 1, rmm) *
                                          (afl - fo < 0 ? ((i128)1 << (fo - afl)) : 1), oc);
         } else {
-            /* a zero divisor gives the output type's extreme (max, or min for a negative dividend)
+            /* recordings: a zero divisor gives the output type's extreme (max, or min for a negative dividend)
                as that step's value, and the chain goes on with it (the following steps wrap or saturate as usual) */
             if (in[0] == 0) diag_div0();
             acc = in[0] == 0 ? hi : ovf128(scaled_div(1, p->aux[0] + fo, in[0], rmd), oc);
@@ -1220,7 +1602,7 @@ static int ins_srcs(const Ins *p, int *out) {
     case 2: case 6: case 20: case 21: case 40: out[0] = p->a; out[1] = p->b; return 2;
     case 22: out[0] = p->a; out[1] = p->b; out[2] = p->sg[0]; return 3;
     case 23: out[0] = p->a; out[1] = p->b; out[2] = p->aux[0]; out[3] = p->aux[1]; return 4;
-    case 7: case 8: case 12: case 13: case 14: case 15: case 16: case 30: case 33: for (int j = 0; j < p->n; j++) out[j] = p->src[j]; return p->n;
+    case 7: case 8: case 12: case 13: case 14: case 15: case 16: case 30: case 33: case 34: case 35: case 36: for (int j = 0; j < p->n; j++) out[j] = p->src[j]; return p->n;
     case 10: return 0;
     default: out[0] = p->a; return 1;
     }
@@ -1663,6 +2045,345 @@ done:
     return rc;
 }
 
+
+/* --float-plan: one single-rate floating-point graph lowered by engine/fxfloat_c.py. Every slot holds one double
+ * per step: a double, a single (its exact double), or a fixed-point stored integer of at most 53 bits. Header
+ * (int32): steps, slots, ops, inputs, outputs, states; then ops of 12 doubles each (code, dst, operands ...), the
+ * input traces (inputs x steps doubles), the output slots (int32). NaN operands follow engine/fxfloat.py; a
+ * value the plan does not cover ends the run with status 3 (the caller then refuses the C engine). Codes:
+ *   0 IN dst k | 1 CONST dst v | 2 TOFLOAT dst src kind(0 float 1 fixed 2 bool) frac single
+ *   3 TOFIXED dst src signed wl fl rnd(0 Floor 1 Ceiling 2 Zero 3 Nearest 4 Round 5 Convergent) sat
+ *   4 GAIN dst src k single | 5 SUM / 6 PROD dst n single startzero a0..a3 opmask (bit i: '-' or '/')
+ *   7 ABS dst src | 8 NEG dst src | 9 STATE dst state | 10 UPDATE state src | 11 COPY dst src
+ *   12 COMPARE dst a b rel(0 == 1 ~= 2 < 3 <= 4 > 5 >=; 1 or 0, a NaN: only ~= is true)
+ *   13 SELECT dst cond a b (a when cond is not zero, else b; the word is copied as it is)
+ *   14 FIND dst src base n: the cell 0 .. n - 2 of src among the n rising numbers in the slots from base (0 below the
+ *      first, n - 2 from the last on and for a NaN) | 15 PICK dst index base n: the word of slot base + index */
+static double fp_round(double y, int rnd) {
+    double fl = floor(y), d = y - fl;
+    if (d == 0.0) return y;
+    switch (rnd) {
+    case 0: return fl;
+    case 1: return fl + 1.0;
+    case 2: return y > 0 ? fl : fl + 1.0;
+    case 3: return d >= 0.5 ? fl + 1.0 : fl;
+    case 4: {
+        /* on |y|, where the difference is exact: y - floor(y) rounds to 0.5 for y = -(0.5 - 2^-54) */
+        double a = fabs(y), t = floor(a);
+        if (a - t >= 0.5) t += 1.0;
+        return y < 0 ? -t : t;
+    }
+    default: if (d == 0.5) return fmod(fl, 2.0) == 0.0 ? fl : fl + 1.0; return d > 0.5 ? fl + 1.0 : fl;
+    }
+}
+
+static uint64_t fp_word(double x) { uint64_t w; memcpy(&w, &x, 8); return w; }
+static double fp_dbl(uint64_t w) { double x; memcpy(&x, &w, 8); return x; }
+/* a NaN with its quiet bit set, sign and payload kept (engine/fxfloat.py quiet_nan) */
+static double fp_quiet(double x) { return fp_dbl(fp_word(x) | ((uint64_t)1 << 51)); }
+
+/* x rounded into binary32 and held as a double (engine/fxfloat.py to_single): a NaN is quietened and loses its low
+ * 29 payload bits without a hardware conversion */
+static double fp_single(double x, int single) {
+    if (!single) return x;
+    if (isnan(x)) return fp_dbl((fp_word(x) | ((uint64_t)1 << 51)) & ~(((uint64_t)1 << 29) - 1));
+    return (double)(float)x;
+}
+
+/* the exact value x * 2^fl rounded by rnd, then saturated or wrapped into (sg, wl): every finite x, also when the
+ * scaled value leaves the double range (engine/fxfloat.py float_to_fixed on the exact rational) */
+static int fp_tofixed(double x, int sg, int wl, int fl, int rnd, int sat, double *out) {
+    double lo = sg ? -ldexp(1.0, wl - 1) : 0.0, hi = sg ? ldexp(1.0, wl - 1) - 1.0 : ldexp(1.0, wl) - 1.0;
+    if (isnan(x)) { *out = 0.0; return 0; }
+    if (isinf(x)) { *out = sat ? (x > 0 ? hi : lo) : 0.0; return 0; }
+    if (x == 0.0) { *out = 0.0; return 0; }
+    int e;
+    double m = frexp(x, &e);                         /* x = m * 2^e, 0.5 <= |m| < 1 */
+    double n;
+    if ((long)e + fl > 1000) {
+        /* an integer multiple of 2^(e + fl - 53) >= 2^947, far above 2^wl (wl <= 53): saturate, or wrap to 0 */
+        *out = sat ? (x > 0 ? hi : lo) : 0.0;
+        return 0;
+    } else if ((long)e + fl < -1) {
+        /* |x| * 2^fl < 1/4: the rounding decides between 0 and +-1 by the sign alone */
+        if (rnd == 0) n = x < 0 ? -1.0 : 0.0;
+        else if (rnd == 1) n = x > 0 ? 1.0 : 0.0;
+        else n = 0.0;
+    } else {
+        n = fp_round(ldexp(m, e + fl), rnd);        /* exact: the exponent stays in range */
+    }
+    if (n >= lo && n <= hi) { *out = n == 0.0 ? 0.0 : n; return 0; }
+    if (sat) { *out = n < lo ? lo : hi; return 0; }
+    double mm = ldexp(1.0, wl), r = fmod(n, mm);
+    if (r < 0) r += mm;
+    if (sg && r >= ldexp(1.0, wl - 1)) r -= mm;
+    *out = r == 0.0 ? 0.0 : r;
+    return 0;
+}
+
+/* a + b, a - b, a * b, a / b with engine/fxfloat.py's NaN rule: the first NaN operand, quietened; an invalid
+ * operation on non-NaN operands gives the host CPU's NaN (the same operation as the Python path's) */
+/* evaluated at run time: the host CPU's NaN for an invalid operation (a constant-folded Inf - Inf would be the
+ * compiler's NaN, not the CPU's) */
+static volatile double fp_inf = INFINITY;
+
+static double fp_op(double a, double b, int op) {
+#if defined(__APPLE__) && defined(__aarch64__)
+    /* arm64 Mac host: a signalling NaN comes before a quiet one, of two the second (engine/fxfloat.py nan_in) */
+    if (isnan(b) && !((fp_word(b) >> 51) & 1)) return fp_quiet(b);
+#endif
+    if (isnan(a)) return fp_quiet(a);
+    if (isnan(b)) return fp_quiet(b);
+    switch (op) {
+    case 0: return a + b;
+    case 1: return a - b;
+    case 2: return a * b;
+    default:
+        if (b == 0.0) return a == 0.0 ? fp_inf - fp_inf : copysign(INFINITY, a) * copysign(1.0, b);
+        return a / b;
+    }
+}
+
+static int float_plan(void) {
+    int32_t h[6];
+    if (fread(h, sizeof(*h), 6, stdin) != 6) return fail("PROTOCOL", "float plan header");
+    long steps = h[0], nslot = h[1], nops = h[2], nin = h[3], nout = h[4], nst = h[5];
+    if (steps < 1 || steps > 10000000 || nslot < 1 || nslot > 100000 || nops < 1 || nops > 100000 || nin < 0 ||
+        nin > 10000 || nout < 1 || nout > 10000 || nst < 0 || nst > 10000)
+        return fail("PROTOCOL", "float plan fields");
+    double *ops = malloc(sizeof(double) * 12 * (size_t)nops), *slot = calloc((size_t)nslot, sizeof(double));
+    double *ins = malloc(sizeof(double) * ((size_t)nin * (size_t)steps + 1)), *st = calloc((size_t)nst + 1, sizeof(double));
+    int32_t *outs = malloc(sizeof(int32_t) * (size_t)nout);
+    double *trace = malloc(sizeof(double) * (size_t)nout * (size_t)steps);
+    if (!ops || !slot || !ins || !st || !outs || !trace) return fail("OOM", "float plan");
+    if (fread(ops, sizeof(double), 12 * (size_t)nops, stdin) != 12 * (size_t)nops ||
+        fread(ins, sizeof(double), (size_t)nin * (size_t)steps, stdin) != (size_t)nin * (size_t)steps ||
+        fread(outs, sizeof(int32_t), (size_t)nout, stdin) != (size_t)nout)
+        return fail("PROTOCOL", "float plan body");
+    for (long i = 0; i < nops; i++) {
+        double *o = ops + 12 * i;
+        for (int j = 2; j < 12; j++) if (!isfinite(o[j]) && !(j == 3 && (int)o[0] == 9) &&
+                                         !(j == 2 && (int)o[0] == 1 && isinf(o[j]))) return fail("PROTOCOL", "float plan operand");
+        int c = (int)o[0], d = (int)o[1];
+        if (c < 0 || c > 15 || d < 0 || d >= nslot) return fail("PROTOCOL", "float plan op");
+        if (c == 9) { if ((int)o[2] < 0 || (int)o[2] >= nst) return fail("PROTOCOL", "float plan state"); st[(int)o[2]] = o[3]; }
+    }
+    for (long k = 0; k < steps; k++) {
+        for (long i = 0; i < nops; i++) {
+            double *o = ops + 12 * i, v = 0.0;
+            int c = (int)o[0], d = (int)o[1];
+            int a = (int)o[2];
+            if ((c >= 2 && c <= 4) || c == 7 || c == 8 || c >= 10) {
+                if (a < 0 || a >= (c == 10 ? nst : nslot)) return fail("PROTOCOL", "float plan source");
+            }
+            switch (c) {
+            case 0: if (a < 0 || a >= nin) return fail("PROTOCOL", "float plan input"); v = ins[(size_t)a * (size_t)steps + (size_t)k]; break;
+            case 1: v = o[2]; break;
+            case 2: {
+                double x = slot[a];
+                int kind = (int)o[3], fl = (int)o[4], single = (int)o[5], from_single = (int)o[6];
+                if (kind == 1) x = ldexp(x, -fl);              /* exact: |stored integer| < 2^53 */
+                if (kind == 0 && isnan(x) && from_single && !single) x = fp_quiet(x);   /* single -> double */
+                v = fp_single(x, single);
+                break;
+            }
+            case 3: {
+                int r = fp_tofixed(slot[a], (int)o[3], (int)o[4], (int)o[5], (int)o[6], (int)o[7], &v);
+                if (r) return r;
+                break;
+            }
+            case 4: v = fp_single(fp_op(slot[a], o[3], 2), (int)o[4]); break;
+            case 5: case 6: {
+                int n = (int)o[2], single = (int)o[3], sz = (int)o[4], mask = (int)o[9], newfirst = (int)o[10];
+                int flipneg = c == 5 && (int)o[11];   /* set by the planner on arm64 Mac hosts only */
+                if (n < 1 || n > 4) return fail("PROTOCOL", "float plan arity");
+                if (c == 6 && (int)o[11] && n == 2 && mask == 2) {
+                    /* mixed-type two-input '*' '/': 0 / 0 and NaN / 0 give the negative default NaN on every host
+                       (engine/fxfloatsim.py _arith) */
+                    int s0 = (int)o[5], s1 = (int)o[6];
+                    if (s0 < 0 || s0 >= nslot || s1 < 0 || s1 >= nslot) return fail("PROTOCOL", "float plan operand slot");
+                    if (slot[s1] == 0.0 && (slot[s0] == 0.0 || isnan(slot[s0]))) {
+                        v = fp_dbl(0xfff8000000000000ull);
+                        break;
+                    }
+                }
+                /* NaN operands of different values: the operand order of the Python path (newfirst, flipneg) decides
+                   which one comes out; it has refused the shapes for which that order is not recorded */
+                int have = 0; double acc = 0.0;
+                for (int j = 0; j < n; j++) {
+                    int s = (int)o[5 + j];
+                    if (s < 0 || s >= nslot) return fail("PROTOCOL", "float plan operand slot");
+                }
+                if (sz) { acc = 0.0; have = 1; }
+                for (int j = 0; j < n; j++) {
+                    double x = slot[(int)o[5 + j]];
+                    int inv = (mask >> j) & 1;
+                    if (flipneg && inv && isnan(x)) x = fp_dbl(fp_word(x) ^ ((uint64_t)1 << 63));
+                    if (!have) {
+                        acc = c == 5 ? (inv ? (isnan(x) ? x : -x) : x)
+                                     : (inv ? fp_single(fp_op(1.0, x, 3), single) : x);
+                        have = 1;
+                        continue;
+                    } else if (c == 5) {
+                        acc = inv ? fp_op(acc, x, 1) : newfirst ? fp_op(x, acc, 0) : fp_op(acc, x, 0);
+                    } else {
+                        acc = inv ? fp_op(acc, x, 3) : newfirst ? fp_op(x, acc, 2) : fp_op(acc, x, 2);
+                    }
+                    acc = fp_single(acc, single);
+                }
+                v = acc;
+                break;
+            }
+            case 7: v = fabs(slot[a]); break;
+#if defined(__APPLE__) && defined(__aarch64__)
+            /* arm64 Mac host (Mac recordings): a NaN gets its sign bit flipped, payload and quiet bit kept */
+            case 8: v = isnan(slot[a]) ? fp_dbl(fp_word(slot[a]) ^ ((uint64_t)1 << 63)) : -slot[a]; break;
+#else
+            case 8: v = isnan(slot[a]) ? ((int)o[3] ? slot[a] : fp_quiet(slot[a])) : -slot[a]; break;
+#endif
+            case 9: v = st[(int)o[2]]; break;
+            case 10: st[a] = slot[(int)o[3]]; continue;
+            case 14: case 15: {
+                int b = (int)o[3], n = (int)o[4];
+                double x = slot[a];
+                if (b < 0 || n < (c == 14 ? 2 : 1) || n > nslot - b) return fail("PROTOCOL", "float plan table");
+                if (c == 14) {
+                    int lo = 0, hi = n - 1;
+                    while (hi - lo > 1) {
+                        int mid = lo + (hi - lo) / 2;
+                        if (x < slot[b + mid]) hi = mid;
+                        else lo = mid;
+                    }
+                    v = lo;
+                } else {
+                    if (!(x >= 0 && x < n)) return fail("PROTOCOL", "float plan index");
+                    v = slot[b + (int)x];
+                }
+                break;
+            }
+            case 11: v = slot[a]; break;
+            case 12: case 13: {
+                int b = (int)o[3], e = (int)o[4];
+                if (b < 0 || b >= nslot || e < 0 || e >= (c == 12 ? 6 : nslot))
+                    return fail("PROTOCOL", "float plan operand slot");
+                double x = slot[a], y = slot[b];
+                if (c == 13) v = x != 0.0 ? y : slot[e];
+                else v = e == 0 ? x == y : e == 1 ? x != y : e == 2 ? x < y : e == 3 ? x <= y : e == 4 ? x > y : x >= y;
+                break;
+            }
+            }
+            slot[d] = v;
+        }
+        for (long j = 0; j < nout; j++) {
+            if (outs[j] < 0 || outs[j] >= nslot) return fail("PROTOCOL", "float plan output");
+            trace[(size_t)j * (size_t)steps + (size_t)k] = slot[outs[j]];
+        }
+    }
+    fwrite(trace, sizeof(double), (size_t)nout * (size_t)steps, stdout);
+    return 0;
+}
+
+/* --exit-lookup: a lookup table of 1 to 4 dimensions with fixed-point inputs and a binary64 result
+   (engine/fxlookup_exit.py). Every parameter arrives as the double of its stored word. One IEEE operation at a time,
+   dimension 1 first, no fused multiply-add. Methods: 0 point-slope, 1 Lagrange, 2 Flat, 3 Nearest, 4 Above.
+   Fraction rounding (length < 0: none): 0 down, 1 up, 2 half up, 3 half to even. */
+struct exit_place { long at, next; double f; int single; };
+
+static double exit_fraction(double f, int length, int rounding) {
+    if (length < 0) return f;
+    double y = ldexp(f, length), low = floor(y), rest = y - low;   /* 0 <= f <= 1: exact */
+    int up = 0;
+    if (rounding == 1) up = rest > 0.0;
+    else if (rounding == 2) up = rest >= 0.5;
+    else if (rounding == 3) up = rest > 0.5 || (rest == 0.5 && fmod(low, 2.0) != 0.0);
+    return ldexp(up ? low + 1.0 : low, -length);
+}
+
+static double exit_value(const double *table, const struct exit_place *place, int d, int lagrange, long i) {
+    if (d < 0) return table[i];
+    const struct exit_place *p = place + d;
+    double a = exit_value(table, place, d - 1, lagrange, i + p->at);
+    if (p->single) return a;
+    double b = exit_value(table, place, d - 1, lagrange, i + p->next);
+    if (lagrange) {
+        double rest = 1.0 - p->f;
+        double left = rest * a;
+        double right = p->f * b;
+        return left + right;
+    }
+    double rise = b - a;
+    double part = rise * p->f;
+    return a + part;
+}
+
+static int exit_lookup(void) {
+    int32_t h[8], size[4], fl[4];
+    if (fread(h, sizeof(*h), 8, stdin) != 8 || fread(size, sizeof(*size), 4, stdin) != 4 ||
+        fread(fl, sizeof(*fl), 4, stdin) != 4) return fail("PROTOCOL", "exit lookup header");
+    int dims = h[0], method = h[1], last = h[2], n = h[3], rounding = h[4], length = h[5];
+    if (dims < 1 || dims > 4 || method < 0 || method > 4 || n < 1 || n > 10000000 || rounding < 0 || rounding > 3 ||
+        length < -1 || length > 31) return fail("PROTOCOL", "exit lookup fields");
+    long count = 1, points = 0;
+    for (int d = 0; d < dims; d++) {
+        if (size[d] < 2 || size[d] > 4096 || fl[d] < -64 || fl[d] > 64) return fail("PROTOCOL", "exit lookup sizes");
+        count *= size[d];
+        points += size[d];
+        if (count > 65536) return fail("PROTOCOL", "exit lookup table size");
+    }
+    size_t words = (size_t)dims * (size_t)n;
+    double *grid = malloc((size_t)points * sizeof(*grid)), *table = malloc((size_t)count * sizeof(*table));
+    double *out = malloc((size_t)n * sizeof(*out));
+    int64_t *in = malloc(words * sizeof(*in));
+    int rc = 1;
+    if (!grid || !table || !out || !in || fread(grid, sizeof(*grid), (size_t)points, stdin) != (size_t)points ||
+        fread(table, sizeof(*table), (size_t)count, stdin) != (size_t)count ||
+        fread(in, sizeof(*in), words, stdin) != words) goto done;
+    const double *g = grid;
+    for (int d = 0; d < dims; g += size[d], d++)
+        for (int i = 1; i < size[d]; i++) if (!(g[i-1] < g[i])) goto done;
+    for (int k = 0; k < n; k++) {
+        struct exit_place place[4];
+        long stride = 1;
+        g = grid;
+        for (int d = 0; d < dims; d++) {
+            int top = size[d] - 1, low = 0, high = top, at;
+            double u = ldexp((double)in[(size_t)d * (size_t)n + (size_t)k], -fl[d]), f = 0.0;
+            int end = u >= g[top], single = 1;
+            if (u < g[0]) u = g[0];
+            if (u > g[top]) u = g[top];
+            while (high - low > 1) {
+                int mid = low + (high - low) / 2;
+                if (u < g[mid]) high = mid;
+                else low = mid;
+            }
+            if (end && (last || method == 2 || method == 4)) at = top;
+            else if (method == 2) at = low;
+            else if (method == 4) at = low + (u > g[low]);
+            else {
+                double over = u - g[low], span = g[low+1] - g[low];
+                f = over / span;
+                if (method == 3) at = low + (f >= 0.5);
+                else { at = low; single = 0; f = exit_fraction(f, length, rounding); }
+            }
+            place[d].at = at * stride;
+            place[d].next = (at + 1) * stride;
+            place[d].f = f;
+            place[d].single = single;
+            stride *= size[d];
+            g += size[d];
+        }
+        out[k] = exit_value(table, place, dims - 1, method == 1, 0);
+    }
+    rc = fwrite(out, sizeof(*out), (size_t)n, stdout) == (size_t)n && fgetc(stdin) == EOF && !ferror(stdin) &&
+        fflush(stdout) == 0 ? 0 : 1;
+done:
+    free(grid);
+    free(table);
+    free(out);
+    free(in);
+    return rc;
+}
+
 static int lookup_double(void) {
     int32_t header[7];
     int64_t bp[12];
@@ -1702,7 +2423,10 @@ static int lookup_double(void) {
         }
         double y;
         if (mode == 0) y = table[k] + (table[k + 1] - table[k]) * f;
-        else if (mode == 1) y = table[k + (f == 1.0)];
+        /* The last value only from the last breakpoint on. An inner sample cannot reach a fraction of 1 here: delta and span
+           are integers with delta < span < 2^33, so delta / span <= 1 - 2^-33, far from 1 in binary64, and the shifted
+           fraction is rounded down. Asked of the integers all the same, not of the fraction. */
+        else if (mode == 1) y = table[k + (delta >= span)];
         else y = table[k + (delta >= span - delta)];
         if (sign >= 0) {
             /* The recorded conversion rounds down and wraps. The table and scale
@@ -1788,7 +2512,9 @@ static int nco_port(void) {
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--nco-port")) return nco_port();
     if (argc == 2 && !strcmp(argv[1], "--terminal-lookup")) return terminal_lookup();
+    if (argc == 2 && !strcmp(argv[1], "--exit-lookup")) return exit_lookup();
     if (argc == 2 && !strcmp(argv[1], "--lookup-double")) return lookup_double();
+    if (argc == 2 && !strcmp(argv[1], "--float-plan")) return float_plan();
     if (argc > 1 && !strcmp(argv[1], "-s")) return stream_main();
     size_t cap = 1 << 20;
     buf = malloc(cap + 1);

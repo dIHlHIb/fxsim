@@ -7,9 +7,11 @@ Unit Delay. Simulation is two-phase:
               parameters and build a per-block integer kernel; done once per design;
   run      -- for every time step evaluate the blocks in schedule order on stored integers, then
               update Unit Delay states.
-Block arithmetic reuses the rules in ref/fxcore.py. Examples that are not verified against Simulink
-carry "(not verified)" in their headings in docs/en/HIGHFREQ_EXAMPLES.md.
+Block arithmetic reuses the rules in ref/fxcore.py (validated against recordings);
+the regression check re-checks every block recordings case and both chain recordings through this
+engine.
 """
+import contextvars
 import json
 import math
 import os
@@ -34,14 +36,15 @@ _quant_param = functools.lru_cache(maxsize=1 << 16)(fc._quant_param)
 
 
 def _param_overflow(v, t, where, what, mode="error", notes=None, note_where=None):
-    """One check for every parameter quantised into a fixed-point type: what Simulink stops with
-    fxpParameterOverflow is refused, not saturated. The parameters (Gain parameter, Compare To Constant, Switch
-    threshold, FIR coefficients and initial states, Rate Transition / Downsample / Upsample initial values,
-    Saturation limits, delays, Detect vinit, integrator initial value and limits) draw one line: a value one LSB or more below the type's minimum, or
+    """One check for every parameter quantised into a fixed-point type (the error reporting contract: what
+    Simulink stops with fxpParameterOverflow is refused, no longer saturated per the old recordings convention).
+    recordings (Gain parameter, Compare To Constant, Switch threshold, FIR coefficients and initial
+    states, Rate Transition / Downsample / Upsample initial values, Saturation limits) and recordings (delays, Detect
+    vinit, integrator initial value and limits) draw one line: a value one LSB or more below the type's minimum, or
     more than one LSB above its maximum, stops Simulink under its default diagnostics; in between it saturates to the
     bound. mode is the model's ParameterOverflowMsg (hw): only 'error' (the default) stops; 'warning' / 'none'
     saturate, as the engine always did. note_where: the parameter_quantization key when it is not where (element j of a
-    list parameter; the refusal keeps naming the parameter)."""
+    list parameter, recordings; the refusal keeps naming the parameter)."""
     _param_note(v, t, note_where or where, notes)
     if mode != "error":
         return
@@ -57,7 +60,7 @@ def _param_overflow(v, t, where, what, mode="error", notes=None, note_where=None
                          % (what, _fmt_num(v), _tstr(tuple(t)), rng))
 
 
-# Simulink's default ParameterOverflowMsg. Test harnesses that replay MATLAB results made with 'none' (or random-design
+# Simulink's default ParameterOverflowMsg. Test harnesses that replay recordings made with 'none' (or random-design
 # generators that test other properties) may set it in-process; the command-line tools never change it.
 PARAM_OVERFLOW_DEFAULT = "error"
 
@@ -69,9 +72,10 @@ def saturating_params(req, tool="fxgraph"):
     return dict(req, hw=dict(req.get("hw") or {}, ParameterOverflowMsg="none"))
 
 
-def recording_hw(hw):
-    """hw for replaying a MATLAB result computed with ParameterOverflowMsg 'none' (under the default 'error'
-    Simulink stops on an overflowing parameter). The product default stays 'error'."""
+def golden_hw(hw):
+    """hw for replaying a recording that ran: the recorders set ParameterOverflowMsg 'none' (34 recorder
+    scripts write it; a recording with values for an overflowing parameter proves it for the rest -- under the
+    default 'error' Simulink stops). The product default stays 'error'."""
     return dict(hw or {}, ParameterOverflowMsg="none")
 
 
@@ -87,7 +91,7 @@ def _param_note(v, t, where, notes):
     except (TypeError, ValueError):
         return
     s_, w_, f_ = t
-    q = Fraction(fc._quant_param(float(x), s_, w_, f_)) / Fraction(2) ** f_
+    q = Fraction(fc._quant_param(x, s_, w_, f_)) / Fraction(2) ** f_
     if q == x:
         return
     lo, hi = (-(1 << (w_ - 1)), (1 << (w_ - 1)) - 1) if s_ else (0, (1 << w_) - 1)
@@ -97,8 +101,8 @@ def _param_note(v, t, where, notes):
 
 
 def _elem_where(where, j, n):
-    """The location of element j (0-based) of a list parameter of n elements: where[j + 1]; a scalar: where
-    (every coefficient of a vector once wrote the same key, so only the last quantised one was reported)."""
+    """The location of element j (0-based) of a list parameter of n elements: where[j + 1]; a scalar: where (
+    every coefficient of a vector wrote the same key, so only the last quantised one was reported)."""
     return where if n == 1 else "%s[%d]" % (where, j + 1)
 
 
@@ -115,7 +119,7 @@ MAX_BLOCKS = 100000
 MAX_STEPS = 10_000_000
 MAX_WL = 4096  # Python path; the C core takes 126 bits (vm_ok)
 
-# block types evaluated through the reference functions of ref/fxcore.py (op name in ref/fxcore.py)
+# block types evaluated through the reference functions of ref/fxcore.py (op name of recordings)
 FXCORE_OPS = {"Constant": "blk_constant", "ShiftArithmetic": "blk_shift", "LogicalOperator": "blk_logic",
               "CompareToConstant": "blk_cmpconst", "Switch": "blk_switch", "MultiportSwitch": "blk_mpswitch",
               "DiscreteFir": "blk_dfir2",
@@ -148,7 +152,7 @@ def _dti_span():
     global _DTI_SPAN
     if _DTI_SPAN is None:
         p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dti_nonbin_domain.json")
-        d = json.load(open(p)) if os.path.exists(p) else {}
+        d = json.load(open(p, encoding="utf-8")) if os.path.exists(p) else {}
         _DTI_SPAN = {}
         for k in ("nonbin", "acc_period"):
             pairs = set()
@@ -164,17 +168,18 @@ DTI_SPAN_AXES = ("method", "input type", "gain value", "sample period", "hardwar
 
 
 def _matrix_domain():
-    """engine/matrix_domain.json: the exact verified matrix-signal tuples -- (block, shape, parameter shapes,
-    collapse) with the input types, the output type and the hardware Simulink ran it with."""
+    """engine/matrix_domain.json (the regression check): the exact matrix-signal tuples recordings
+    recordings settles -- (block, shape, parameter shapes, collapse) with the input types, the output
+    type and the hardware Simulink ran it with."""
     global _MATRIX_DOMAIN
     if _MATRIX_DOMAIN is None:
         p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "matrix_domain.json")
-        _MATRIX_DOMAIN = set(json.load(open(p))) if os.path.exists(p) else set()
+        _MATRIX_DOMAIN = set(json.load(open(p, encoding="utf-8"))) if os.path.exists(p) else set()
     return _MATRIX_DOMAIN
 
 
 def matrix_key(mkey, in_types, out_type, asic):
-    """The support-domain key of a lowered matrix element."""
+    """The support-domain key of a lowered matrix element (shared with the regression check)."""
     def tn(t):
         return "boolean" if t == BOOL else list(t) if isinstance(t, (tuple, list)) else str(t)
     return json.dumps([json.loads(mkey) if isinstance(mkey, str) else mkey,
@@ -182,12 +187,12 @@ def matrix_key(mkey, in_types, out_type, asic):
 
 
 def _msh_domain():
-    """engine/msh_domain.json: the exact verified Multiport Switch 'Specify indices' and port-shift Shift
-    Arithmetic tuples, each with its verified index / shift range."""
+    """engine/msh_domain.json (the regression check): the exact Multiport Switch 'Specify indices' and port-shift
+    Shift Arithmetic tuples recordings settles, each with its recorded index / shift range."""
     global _MSH_DOMAIN
     if _MSH_DOMAIN is None:
         p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "msh_domain.json")
-        _MSH_DOMAIN = json.load(open(p)) if os.path.exists(p) else {"MS": {}, "SH": {}}
+        _MSH_DOMAIN = json.load(open(p, encoding="utf-8")) if os.path.exists(p) else {"MS": {}, "SH": {}}
     return _MSH_DOMAIN
 
 
@@ -195,12 +200,12 @@ _LUTPORT_DOMAIN = None
 
 
 def _lutport_domain():
-    """engine/lutport_domain.json: the exact verified 1-D Lookup Table settings with the table / breakpoints
-    from ports -- the support domain of that feature."""
+    """engine/lutport_domain.json (the regression check): the exact 1-D Lookup Table settings with the table /
+    breakpoints from ports that recordings show -- the support domain of that opening."""
     global _LUTPORT_DOMAIN
     if _LUTPORT_DOMAIN is None:
         p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lutport_domain.json")
-        _LUTPORT_DOMAIN = set(json.dumps(t) for t in json.load(open(p))) if os.path.exists(p) else set()
+        _LUTPORT_DOMAIN = set(json.dumps(t) for t in json.load(open(p, encoding="utf-8"))) if os.path.exists(p) else set()
     return _LUTPORT_DOMAIN
 
 
@@ -216,24 +221,24 @@ def _delay_enable_reset(p):
 
 
 def _delayen_domain():
-    """engine/delayen_domain.json: the enabled Delay's verified domain."""
+    """engine/delayen_domain.json (the regression check): the enabled Delay's recorded domain."""
     global _DELAYEN_DOMAIN
     if _DELAYEN_DOMAIN is None:
         p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "delayen_domain.json")
-        _DELAYEN_DOMAIN = json.load(open(p)) if os.path.exists(p) else {"enable_types": [], "reset_types": [],
+        _DELAYEN_DOMAIN = json.load(open(p, encoding="utf-8")) if os.path.exists(p) else {"enable_types": [], "reset_types": [],
                                                                          "modes": [], "delay_length": [0, -1],
                                                                          "asic": [], "data_wl": [0, -1]}
     return _DELAYEN_DOMAIN
 
 
 def _matgain_domain():
-    """engine/matgain_domain.json: the exact verified Gain Matrix(K*u) tuples -- the support domain of that
-    feature."""
+    """engine/matgain_domain.json (the regression check): the exact Gain Matrix(K*u) tuples recordings
+    recorded in Simulink -- the support domain of that opening."""
     global _MATGAIN_DOMAIN
     if _MATGAIN_DOMAIN is None:
         import json as _json
         p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "matgain_domain.json")
-        _MATGAIN_DOMAIN = {_json.dumps(t) for t in _json.load(open(p))} if os.path.exists(p) else set()
+        _MATGAIN_DOMAIN = {_json.dumps(t) for t in _json.load(open(p, encoding="utf-8"))} if os.path.exists(p) else set()
     return _MATGAIN_DOMAIN
 
 
@@ -241,11 +246,12 @@ _DELAYPORT_DOMAIN = None
 
 
 def _delayport_domain():
-    """engine/delayport_domain.json: the exact verified port-sourced Delay tuples."""
+    """engine/delayport_domain.json (the regression check): the exact port-sourced Delay tuples
+    recorded in Simulink."""
     global _DELAYPORT_DOMAIN
     if _DELAYPORT_DOMAIN is None:
         p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "delayport_domain.json")
-        _DELAYPORT_DOMAIN = {json.dumps(t) for t in json.load(open(p))} if os.path.exists(p) else set()
+        _DELAYPORT_DOMAIN = {json.dumps(t) for t in json.load(open(p, encoding="utf-8"))} if os.path.exists(p) else set()
     return _DELAYPORT_DOMAIN
 
 
@@ -255,12 +261,13 @@ _DELAYMODE_DOMAIN = None
 
 
 def _delaymode_domain():
-    """engine/delaymode_domain.json: the exact verified port-length Delay tuples with PreventDirectFeedthrough
-    'on' or an external reset."""
+    """engine/delaymode_domain.json (the regression check): the exact port-length Delay tuples with
+    PreventDirectFeedthrough 'on' or an external reset that recordings show Simulink
+    running."""
     global _DELAYMODE_DOMAIN
     if _DELAYMODE_DOMAIN is None:
         p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "delaymode_domain.json")
-        _DELAYMODE_DOMAIN = {json.dumps(t) for t in json.load(open(p))} if os.path.exists(p) else set()
+        _DELAYMODE_DOMAIN = {json.dumps(t) for t in json.load(open(p, encoding="utf-8"))} if os.path.exists(p) else set()
     return _DELAYMODE_DOMAIN
 
 
@@ -269,13 +276,13 @@ _LU_DOMAIN = None
 
 def _lu_recorded(p, ts, dims, it, tt, asic):
     """A falling segment on an unsigned intermediate type inside the recorded span (engine/lu_domain.json,
-    engine/make_lu_domain.py): the explicit fraction type fixdt(0,16,15), inputs of 8..16 bits, Clip, and a
-    verified [dimensions, table-to-intermediate relation, intermediate word, ASIC, saturation] (cells verified by
-    one design only: with its rounding)."""
+    engine/make_lu_domain.py; recordings): the explicit fraction type fixdt(0,16,15), inputs of
+    8..16 bits, Clip, and a recorded [dimensions, table-to-intermediate relation, intermediate word, ASIC, saturation]
+    (the cells recorded by one design: with its rounding)."""
     global _LU_DOMAIN
     if _LU_DOMAIN is None:
         pth = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lu_domain.json")
-        _LU_DOMAIN = json.load(open(pth)) if os.path.exists(pth) else []
+        _LU_DOMAIN = json.load(open(pth, encoding="utf-8")) if os.path.exists(pth) else []
     if dims == 2 and fc.lut2d_speed_asic_wide_types(p, it, tt, asic):
         # ref/fxcore.py LUT2D_SPEED_ASIC_WIDE (2-D inherited fraction type, Speed, ASIC/FPGA; the full tuple is checked
         # by lut2d_inherited_fraction)
@@ -294,7 +301,7 @@ def _lu_recorded(p, ts, dims, it, tt, asic):
 
 @functools.lru_cache(maxsize=1)
 def _sumbool_multi_domain():
-    with open(os.path.join(os.path.dirname(__file__), "sumbool_multi_domain.json")) as stream:
+    with open(os.path.join(os.path.dirname(__file__), "sumbool_multi_domain.json"), encoding="utf-8") as stream:
         return {(asic, tuple(types), *opts) for asic, types, *opts in json.load(stream)}
 
 
@@ -306,9 +313,53 @@ def _sumbool_multi_verified(ts, p, asic):
     return (bool(asic), types, *(p[k] for k in keys)) in _sumbool_multi_domain()
 
 
+def _mps_dead_indices(ct, ix):
+    """The Multiport Switch indices outside the range of a fixed-point control type ct = (signed, word, fraction).
+    Only the range counts (recorded): an odd index under a control of fraction -1 (even values only) is no error."""
+    s_, w_, f_ = ct
+    lo, hi = (-(1 << (w_ - 1)), (1 << (w_ - 1)) - 1) if s_ else (0, (1 << w_) - 1)
+    sc = Fraction(2) ** -f_
+    return [x for x in ix if not lo * sc <= x <= hi * sc]
+
+
+def _sumbool3_grid(ts, p):
+    """The span of the native grids SUMB_1..3 (one or two booleans) and SBA_1..2 with the recordings (all three
+    operands boolean, host and ASIC / FPGA): three operands, one to three booleans, the other operands fixed point of
+    2-32 bits (fraction -3 .. word + 3, built-in integers included), any '+' / '-' sign string, output and accumulator
+    internal rule, explicit fixdt (2-32 bits) / int16 / uint8 output, explicit fixdt accumulator, 'Inherit: Same as
+    first input' only after a fixed-point first operand (after a boolean first operand Simulink rejects the model), any
+    RndMeth, saturation on / off, host or ASIC / FPGA."""
+    if len(ts) != 3:
+        return False
+    nb = sum(t == BOOL for t in ts)
+    if not 1 <= nb <= 3:
+        return False
+    if not all(t == BOOL or (isinstance(t, tuple) and len(t) == 3 and 2 <= t[1] <= 32 and -3 <= t[2] <= t[1] + 3)
+               for t in ts):
+        return False
+    if not re.fullmatch(r"\|?[+-]{3}", str(p.get("Inputs", "")).strip()):
+        return False
+    first_bool = ts[0] == BOOL
+
+    def ok_type(text, accum):
+        text = str(text).strip()
+        if text == fc._INHERIT_RULE:
+            return True
+        if text == fc._SAME_FIRST:
+            return not first_bool
+        if not accum and text in ("int16", "uint8"):
+            return True
+        m = re.fullmatch(r"fixdt\(\s*([01])\s*,\s*(\d+)\s*,\s*(-?\d+)\s*\)", text)
+        return bool(m) and 2 <= int(m.group(2)) <= 32 and -3 <= int(m.group(3)) <= int(m.group(2)) + 3
+    if not ok_type(p.get("OutDataTypeStr", fc._INHERIT_RULE), False) or \
+            not ok_type(p.get("AccumDataTypeStr", fc._INHERIT_RULE), True):
+        return False
+    return str(p.get("RndMeth", "Floor")) in ("Floor", "Ceiling", "Convergent", "Nearest", "Round", "Simplest", "Zero")
+
+
 def _sumbool3_in_range(ts, p, asic):
-    """The three-operand Sum with one boolean operand inside the ranges the recorded tuples span
-    (generalised over the recorded ranges, not tuples):
+    """The three-operand Sum with one boolean operand inside the ranges the recorded tuples span (recorded item d:
+    generalised over recorded ranges, not tuples; recordings):
     on the host, one boolean at a recorded position; a recorded Inputs sign string; a signed fixed-point operand of a
     word length within the recorded span with a fraction 0 .. wl-1; an unsigned operand only of a recorded type (that
     axis was not varied); the internal-rule output, an explicit signed fixdt within the recorded word-length span
@@ -323,8 +374,8 @@ def _sumbool3_in_range(ts, p, asic):
     ot = str(p.get("OutDataTypeStr", fc._INHERIT_RULE)).strip()
     sat = str(p.get("SaturateOnIntegerOverflow", "off")).strip()
     inp = str(p.get("Inputs", "")).strip()
-    # RndMeth and AccumDataTypeStr are checked against the verified values -- Floor and Nearest rounding with an
-    # internal-rule accumulator
+    # recordings (recordings side note): RndMeth and AccumDataTypeStr are checked against the recorded values
+    # -- Floor and Nearest rounding with an internal-rule accumulator
     # (RndMeth Zero / Convergent / Ceiling, accumulators fixdt(1,32,16) and fixdt(1,12,4); all equal with the existing
     # rule). 'Inherit: Same as first input' with a boolean first operand is Simulink's PropForwardDataTypeError
     rnd_, acc_ = str(p.get("RndMeth", "Floor")).strip(), str(p.get("AccumDataTypeStr", fc._INHERIT_RULE)).strip()
@@ -332,7 +383,8 @@ def _sumbool3_in_range(ts, p, asic):
             acc_ not in (fc._INHERIT_RULE, "fixdt(1,32,16)", "fixdt(1,12,4)"):
         return False
     if acc_ != fc._INHERIT_RULE and rnd_ != "Floor":
-        # the explicit accumulators are verified with Floor only; another rounding with them is not verified
+        # native tests: the explicit accumulators were
+        # recorded with Floor only; another rounding with them is a combination not recorded
         return False
     if asic:
         return json.dumps([sig, inp, ot, sat, True]) in dom
@@ -375,7 +427,7 @@ _SB_OUTS = {(None, "off"): "int", ((1, 16, 8), "on"): "q16_8", ((1, 32, 0), "on"
 
 def sumbool_axes(ts, p, asic):
     """A Sum of three to five operands with one boolean operand in the coordinates of the declared axis list
-    : (axes, None) with axes a dict N (operands 3 / 4 / 5),
+    (recordings): (axes, None) with axes a dict N (operands 3 / 4 / 5),
     T (one shared fixed-point type: i16, e<k> = sfix16 with fraction k 1..14, i32, u8, uf8e8 = ufix8_En8; mix = int16
     on the first fixed-point port, fixdt(1,16,8) on the rest), S (P0 every sign '+'; the boolean '-' with M0 every
     fixed-point sign '+', M1 only the last fixed-point sign '-', M2 every fixed-point sign '-'), O (int = internal rule
@@ -439,7 +491,8 @@ def sumbool_axes(ts, p, asic):
 
 
 def _sumbool_cross_domain():
-    """engine/sumbool_cross_domain.json, from every verified Sum-with-one-boolean design: "recorded" (each design in
+    """engine/sumbool_cross_domain.json from every Sum-with-one-boolean
+    design the recordings show Simulink running: "recorded" (each design in
     axis coordinates), "corners" ([axis X, value, axis Y, value], X before Y in SUMBOOL_AXES, of every 2 x 2 cross:
     two recorded designs differing in exactly X and Y with the other two corners recorded too) and "together" (every
     pair of axis values recorded in one design). Returned as (recorded, together, crossed axis pairs, crossed
@@ -447,7 +500,7 @@ def _sumbool_cross_domain():
     global _SUMBOOL_CROSS_DOMAIN
     if _SUMBOOL_CROSS_DOMAIN is None:
         p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sumbool_cross_domain.json")
-        d = json.load(open(p)) if os.path.exists(p) else {"recorded": [], "corners": [], "together": []}
+        d = json.load(open(p, encoding="utf-8")) if os.path.exists(p) else {"recorded": [], "corners": [], "together": []}
         _SUMBOOL_CROSS_DOMAIN = ({json.dumps(x) for x in d["recorded"]}, {json.dumps(x) for x in d["together"]},
                                  {(x[0], x[2]) for x in d["corners"]},
                                  {(x[0], x[1]) for x in d["corners"]} | {(x[2], x[3]) for x in d["corners"]})
@@ -464,7 +517,8 @@ def sumbool_rest_why(ts, p, asic):
     the declared axis list (sumbool_axes) where every axis value was crossed (a corner of a recorded 2 x 2 cross),
     every pair of axes was crossed, and every pair of its axis values was recorded together in one design. A sfix16
     fraction 1 .. 13 stands for the span between its two crossed ends: it counts as crossed, and as recorded with a
-    value, when int16 and sfix16_En14 both are. Otherwise the reason it is refused."""
+    value, when int16 and sfix16_En14 both are (recordings). Otherwise the reason it is
+    refused."""
     try:
         if _sumbool_multi_verified(ts, p, asic):
             return None
@@ -481,7 +535,7 @@ def sumbool_rest_why(ts, p, asic):
         return [[v]] + ([["i16", "e14"]] if a == "T" and v[0] == "e" and v not in ("i16", "e14") else [])
     for a in SUMBOOL_AXES:
         if not any(all((a, w) in xvals for w in alt) for alt in _alts(a, ax[a])):
-            return "%s %s is not verified crossed with another axis" % (_SB_NAMES[a], ax[a])
+            return "%s %s was never crossed with another axis in the recordings" % (_SB_NAMES[a], ax[a])
     for i, x in enumerate(SUMBOOL_AXES):
         for y in SUMBOOL_AXES[i + 1:]:
             if (x, y) not in xpairs:
@@ -497,19 +551,20 @@ _SUMBOOL_F_DOMAIN = None
 
 
 def _sumbool_f_domain():
-    """engine/sumbool_f_domain.json: the verified regions."""
+    """engine/sumbool_f_domain.json (engine/make_sumbool_f_domain.py, --check): the request-F regions."""
     global _SUMBOOL_F_DOMAIN
     if _SUMBOOL_F_DOMAIN is None:
         p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sumbool_f_domain.json")
-        _SUMBOOL_F_DOMAIN = json.load(open(p))["regions"] if os.path.exists(p) else []
+        _SUMBOOL_F_DOMAIN = json.load(open(p, encoding="utf-8"))["regions"] if os.path.exists(p) else []
     return _SUMBOOL_F_DOMAIN
 
 
 def sumbool_f_why(ts, p, asic):
-    """None when a Sum with one boolean operand lies in a verified region (three operands over operand-type pairs,
-    sign strings, boolean port 1 .. 3, internal-rule / fixdt(1,24,8) / fixdt(1,32,16) output and host / ASIC, with
-    every pair of axis values verified together; two operands '--'; three operands '-++' / '---'): the boolean counts
-    as uint8 0 / 1 in the Sum's own rule. Else the reason, naming the fields of the nearest region outside it."""
+    """None when a Sum with one boolean operand lies in a request-F region (a recording groups B /
+    C: B three operands, 26 operand-type pairs x 4 sign strings x boolean port 1 .. 3 x internal-rule / fixdt(1,24,8) /
+    fixdt(1,32,16) output x host / ASIC, a cover recording every pair of axis values together; C2 two operands '--';
+    C3 three operands '-++' / '---'; full crosses): the boolean counts as uint8 0 / 1 in the Sum's own rule (216 / 216
+    designs equal). Else the reason, naming the fields of the nearest region outside it."""
     if sum(t_ == BOOL for t_ in ts) != 1 or any(t_ != BOOL and not (isinstance(t_, (tuple, list)) and len(t_) == 3)
                                                 for t_ in ts):
         return "one boolean and fixed-point operands (recorded)"
@@ -538,7 +593,7 @@ def sumbool_f_why(ts, p, asic):
         if not bad:
             return None
         why.append("region %s: %s" % (r["name"], "; ".join(bad)))
-    return " | ".join(why) if why else "%d operands (verified regions: two or three)" % len(ts)
+    return " | ".join(why) if why else "%d operands (request-F regions: two or three)" % len(ts)
 
 
 def _sumbool_f_in(ts, p, asic):
@@ -552,11 +607,12 @@ def _sumbool_rest_in_range(ts, p, asic):
 
 
 def _sumbool3_domain():
-    """engine/sumbool3_domain.json: the exact verified three-operand Sum-with-a-boolean tuples."""
+    """engine/sumbool3_domain.json (the regression check): the exact three-operand Sum-with-a-boolean tuples
+    recordings show in Simulink."""
     global _SUMBOOL3_DOMAIN
     if _SUMBOOL3_DOMAIN is None:
         p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sumbool3_domain.json")
-        _SUMBOOL3_DOMAIN = {json.dumps(t) for t in json.load(open(p))} if os.path.exists(p) else set()
+        _SUMBOOL3_DOMAIN = {json.dumps(t) for t in json.load(open(p, encoding="utf-8"))} if os.path.exists(p) else set()
     return _SUMBOOL3_DOMAIN
 
 
@@ -569,6 +625,44 @@ def user_block_of(name, names):
     if m and m.group(1) not in names:
         o = m.group(1)
     return o
+
+
+def user_name(name, user_blocks, names=(), carrier_of=None):
+    """The user's own block a compiled block stands for, or None: the block itself, its lowering helpers
+    ('<name>\x1d...', a leading '\x1d' / '\x1e' before '<name>/...' or '<name>_...'), the carrier of a multirate
+    lowering (carrier_of: internal name -> user block) and the element copies of a vector block. Internal names never
+    reach the user's output."""
+    if name in user_blocks:
+        return name
+    if carrier_of and name in carrier_of and carrier_of[name] in user_blocks:
+        return carrier_of[name]
+    o = user_block_of(name, names)
+    if o in user_blocks:
+        return o
+    bare = name.lstrip("\x1d\x1e\x1f")
+    seg = re.split("[/\x1d\x1e\x1f]", bare)[0]
+    if seg in user_blocks:
+        return seg
+    seg = user_block_of(seg, names)
+    if seg in user_blocks:
+        return seg
+    best = None
+    for u in user_blocks:
+        if bare.startswith(u) and (len(bare) == len(u) or bare[len(u)] in "/_[\x1d\x1e\x1f") and \
+                (best is None or len(u) > len(best)):
+            best = u
+    return best
+
+
+def user_schedule(order, user_blocks, names=(), carrier_of=None):
+    """The execution order by the user's blocks: each user block once, where its first compiled block runs."""
+    out, seen = [], set()
+    for n in order:
+        u = user_name(n, user_blocks, names, carrier_of)
+        if u is not None and u not in seen:
+            seen.add(u)
+            out.append(u)
+    return out
 
 
 def _param_text(v, where):
@@ -600,6 +694,57 @@ def _guard_block(method):
     return run
 
 
+def _constant_best_precision(user, where):
+    """Constant with OutDataTypeStr fixdt(s, w) (best-precision scaling): the fraction length is the largest that
+    holds the value rounded to nearest (native recordings: 80 Constants, 16-bit, 8-bit and 32-bit, signed and
+    unsigned, values 0.001 .. 127); a negative value must fit before it is rounded, as a Gain parameter does
+    (fxcore.gain_param_fl; native recordings: -1.001 and -1.004 in fixdt(1,8) are sfix8_En6, not sfix8_En7). The value
+    is the binary64 double MATLAB reads the literal as, never its decimal text (native: 0.99609374999999999 is the
+    double 0.99609375, sfix8_En6 word 64; -1e-400 is -0, not a negative value). A plain decimal value only; zero
+    (native picks fraction length 1000), a literal outside the double range, a fraction length outside 1 .. 64
+    (integer-class or unrecorded types) and ties are refused; a negative value into an unsigned type is the native
+    parameter overflow. Returns the fixdt(s, w, f) text or None when the type is not fixdt(s, w)."""
+    m = re.match(r"^\s*fixdt\(\s*([01])\s*,\s*(\d+)\s*\)\s*$", str(user.get("OutDataTypeStr", "")))
+    if not m:
+        return None
+    s, w = int(m.group(1)), int(m.group(2))
+    loc = where + ".OutDataTypeStr"
+    v_txt = str(user.get("Value", "")).strip()
+    if not re.fullmatch(r"-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", v_txt) or w not in (8, 16, 32):
+        raise GraphError("UNSUPPORTED", loc, "%r (best-precision scaling) is recorded for a Constant with a plain "
+                         "decimal Value and an 8-, 16- or 32-bit word; give fixdt(s, w, f)" % user["OutDataTypeStr"])
+    fv = float(v_txt)   # MATLAB reads the literal as the nearest double (underflow to -0 / +0, overflow to Inf)
+    if fv in (float("inf"), float("-inf")):
+        raise GraphError("UNSUPPORTED", loc, "best-precision scaling of %s, which MATLAB reads as %s, is not "
+                         "supported; give a finite value" % (v_txt, "Inf" if fv > 0 else "-Inf"))
+    v = Fraction(fv)
+    if v == 0:
+        raise GraphError("UNSUPPORTED", loc, "best-precision scaling of the value 0%s is not supported (Simulink "
+                         "picks an extreme fraction length); give fixdt(s, w, f)"
+                         % ("" if Fraction(v_txt) == 0 else " (MATLAB reads %s as %s0)" % (v_txt, "-" if
+                                                                                          v_txt.startswith("-") else "")))
+    if v < 0 and not s:
+        # native: a negative value into an unsigned type overflows where its magnitude has a best-precision scaling
+        # in the recorded fraction lengths (-0.25 .. -128); -4.9e-324 (the smallest double) is the stored zero at
+        # fraction length 1000, not an overflow -- that end is refused as not supported
+        if int(-v * (1 << 64) + Fraction(1, 2)) < (1 << (w - 1)):   # its best precision is finer than 64 bits
+            raise GraphError("UNSUPPORTED", loc, "best-precision scaling of the negative value %s, too small for the "
+                             "recorded fraction lengths up to 64, in the unsigned type %s is not supported (Simulink "
+                             "may store it as zero); give fixdt(s, w, f)" % (v_txt, user["OutDataTypeStr"]))
+        raise GraphError("PORT_TYPE_INVALID", where + ".Value", "Value %s does not fit the unsigned type %s "
+                         "(SimulinkFixedPoint:util:fxpParameterOverflow)" % (v_txt, user["OutDataTypeStr"]))
+    lo, hi = (-(1 << (w - 1)), (1 << (w - 1)) - 1) if s else (0, (1 << w) - 1)
+    for f in range(64, 0, -1):
+        x = v * (1 << f)
+        q = int(x + Fraction(1, 2)) if x >= 0 else -int(-x + Fraction(1, 2))
+        if lo <= q <= hi and x >= lo:   # a negative value fits before rounding (above)
+            if x.denominator == 2 or f == 64:
+                break   # a tie at this scaling (rounding direction unrecorded), or a finer scaling than recorded
+            return "fixdt(%d,%d,%d)" % (s, w, f)
+    raise GraphError("UNSUPPORTED", loc, "best-precision scaling of %s in %s is outside the recorded fraction "
+                     "lengths 1 .. 64 or ties; give fixdt(s, w, f)" % (v_txt, user["OutDataTypeStr"]))
+
+
 def _check_params(bt, p_user, where):
     """Unknown parameters and unsupported values are errors. Returns the accepted parameters that the
     engine does not use (reported back as ignored)."""
@@ -608,15 +753,16 @@ def _check_params(bt, p_user, where):
     for k, v in p_user.items():
         if isinstance(v, str) and k not in COSMETIC_COMMON and not k.startswith("_") and \
                 any(ord(ch) > 126 or (ord(ch) < 32 and ch not in "\t\n\r") for ch in v):
-            # at the one reading point of every block parameter (a value such as BitMask '3' + U+00A0, which
-            # Simulink's set_param rejects, must not reach a reader that skips fxnum.canonical). Cosmetic text (Description, Tag ...) may hold any character; '_' keys are the engine's own
+            # at the one reading point of every block parameter (recordings in the recorded configuration: BitMask
+            # '3' + U+00A0 was answered -- its reader does not go through fxnum.canonical; Simulink's set_param
+            # rejects it). Cosmetic text (Description, Tag ...) may hold any character; '_' keys are the engine's own
             # lowering parameters (hidden slot names hold control characters)
             raise GraphError("BAD_PARAM", "%s.%s" % (where, k), "%s %r has a character outside printable ASCII "
                              "(a no-break space, a control character ...): Simulink rejects the value" % (k, v[:60]))
         if bt in ("Lookup1D", "Lookup2D", "LookupND", "Prelookup", "InterpolationUsingPrelookup") and \
                 (k == "Table" or k == "BreakpointsData" or re.match(r"^BreakpointsForDimension\d+$", k)) and \
                 isinstance(v, str) and re.search(r"(?i)(?<![A-Za-z_])(nan|inf)(?![A-Za-z_0-9])", v):
-            # (the same class: 1-D Lookup table / breakpoints, Prelookup breakpoints): NaN / Inf
+            # recordings (and the same class swept: 1-D Lookup table / breakpoints, Prelookup breakpoints): NaN / Inf
             # in a table or breakpoint stored in fixed point ended INTERNAL; Simulink stops (AttemptconvertNaN2Fix /
             # fxpParameterOverflow)
             raise GraphError("PORT_TYPE_INVALID", "%s.%s" % (where, k), "%s %s %r: NaN / Inf cannot be stored in a "
@@ -624,17 +770,17 @@ def _check_params(bt, p_user, where):
                              % (bt, k, v[:60]))
         if bt in ("Lookup1D", "Lookup2D", "LookupND", "Prelookup", "InterpolationUsingPrelookup") and \
                 k == "BreakpointsSpecification" and " ".join(str(v).split()).lower() == "breakpoint object":
-            # a breakpoint object is not verified, and its BreakpointObject cannot be given here: the dialog's
+            # no recording uses a breakpoint object, and its BreakpointObject cannot be given here: the dialog's
             # explicit breakpoints are inactive in that mode, so nothing would determine the answer
             raise GraphError("UNSUPPORTED", "%s.%s" % (where, k), "%s BreakpointsSpecification 'Breakpoint object' is "
-                             "not supported yet (the breakpoint object cannot be given, and the explicit breakpoints are "
+                             "not recorded (the breakpoint object cannot be given, and the explicit breakpoints are "
                              "inactive in that mode); use 'Explicit values' or 'Even spacing'" % bt)
         if DESIGN_RANGE_RE.match(k) and str(v).strip() == "":
             # an empty design range is not "unset" -- Simulink rejects it (InvParamSetting)
             raise GraphError("BAD_PARAM", "%s.%s" % (where, k), "%s is empty; Simulink rejects an empty value "
                              "(write '[]' for no range)" % k)
         if k in STOPPING_VALUES and str(v).strip() in STOPPING_VALUES[k][0]:
-            # "ignored" parameters whose value stops Simulink
+            # recordings: "ignored" parameters whose value stops Simulink in these designs
             raise GraphError(STOPPING_VALUES[k][1], "%s.%s" % (where, k), "%s %s=%r: %s" % (bt, k, str(v).strip(),
                                                                                          STOPPING_VALUES[k][2]))
         if k in COSMETIC_COMMON:
@@ -646,24 +792,39 @@ def _check_params(bt, p_user, where):
             ignored.append(k)
             continue
         if DESIGN_RANGE_RE.match(k) and str(v).strip() not in ("[]", ""):
-            # a design range is not "ignored" by Simulink -- ParamMax widens
+            # recordings (silent wrong, both trees): a design range is not "ignored" by Simulink -- ParamMax widens
             # a Gain's best-precision parameter type (Gain 1.3, ParamMax 100: sfix12_En4, 1.3125), and an
             # inconsistent range stops the model (PrmDesignMaxIsOutOfDTRange, PrmQuantizedValueLessThanDesignMin ...)
             raise GraphError("UNSUPPORTED", "%s.%s" % (where, k), "design range %s = %r is not supported: Simulink "
                              "uses design minimum / maximum values to choose types and to check parameters, which "
                              "this engine does not model; leave it '[]'" % (k, str(v).strip()))
         if bt == "LookupND" and k == "IndexSearchMethod" and str(v).strip() not in ("Binary search", ""):
-            # 'Evenly spaced points' needs evenly spaced breakpoints (LookupEvenSpacingMsg); the search method is
-            # not verified for n-D tables
+            # recordings: 'Evenly spaced points' needs evenly spaced breakpoints (LookupEvenSpacingMsg); the
+            # search method is not recorded for n-D tables
             raise GraphError("UNSUPPORTED", "%s.%s" % (where, k), "LookupND IndexSearchMethod %r is not recorded "
                              "(only 'Binary search')" % str(v).strip())
         if bt == "MultiportSwitch" and k == "Inputs" and str(v).strip().startswith("{") and \
                 str(v).strip().endswith("}"):
-            # a cell of data-port indices as Inputs ('{1,2}'): Simulink runs it; not recorded here, so refused as
-            # not supported rather than as a malformed number
-            raise GraphError("UNSUPPORTED", "%s.%s" % (where, k), "MultiportSwitch Inputs %r (a cell of data-port "
-                             "indices) is valid in Simulink but not supported here; give the number of data ports, "
-                             "or DataPortOrder 'Specify indices' with DataPortIndices" % str(v).strip())
+            # recordings: a cell as Inputs is rejected
+            # (Simulink:Parameters:InvParamSetting, 196 / 196) unless DataPortOrder is 'Specify indices'; there the
+            # block keeps the text and takes its data ports from DataPortIndices (a model saved with indices holds
+            # the same cell in both). Answered when the two cells are the same text
+            order_ = str(p_user.get("DataPortOrder", DEFAULTS["MultiportSwitch"]["DataPortOrder"])).strip()
+            if order_ != "Specify indices":
+                raise GraphError("BAD_PARAM", "%s.%s" % (where, k), "MultiportSwitch Inputs %r (a cell) with "
+                                 "DataPortOrder %r: Simulink rejects a cell here (Simulink:Parameters:InvParamSetting); "
+                                 "give the number of data ports, or DataPortOrder 'Specify indices' with "
+                                 "DataPortIndices" % (str(v).strip(), order_))
+            if "DataPortIndices" not in p_user:
+                # (the same verdict as below; its text had named the indices 'None')
+                raise GraphError("UNSUPPORTED", "%s.%s" % (where, k), "MultiportSwitch Inputs %r with DataPortOrder "
+                                 "'Specify indices': not recorded" % str(v).strip())
+            if "".join(str(v).split()) != "".join(str(p_user.get("DataPortIndices", "")).split()):
+                raise GraphError("UNSUPPORTED", "%s.%s" % (where, k), "MultiportSwitch Inputs %r with DataPortOrder "
+                                 "'Specify indices' and DataPortIndices %r: Simulink takes the data ports from "
+                                 "DataPortIndices (the library {1,2,3} when left out); recorded with the same cell in "
+                                 "both only -- write DataPortIndices as the same cell, or Inputs as the number of "
+                                 "indices" % (str(v).strip(), p_user.get("DataPortIndices")))
         if k == "Inputs" and bt in ("Sum", "Product", "MinMax", "MultiportSwitch") and isinstance(v, str) and \
                 not re.match(r"^\s*(\d+(\.0*)?|[|+\-*/]+)\s*$", v) and v.strip() and \
                 not v.strip().startswith("[") and not re.match(r"^\s*[+\-*/|]+\d", v) and \
@@ -686,7 +847,7 @@ def _check_params(bt, p_user, where):
             r_mask = fc.matlab_int_expr(vb_)
             if vb_.lower() in ("true",) or vb_.lower().startswith("logical(") or (r_mask is not None and r_mask[1] == "logical"):
                 # (by the parsed class, not the text -- '(true)', '((true))' were still mask 1)
-                # a logical mask is 0 in Simulink (AND gives 0), not 1 -- not modelled
+                # recordings (silent wrong) / Q7c: a logical mask is 0 in Simulink (AND gives 0), not 1 -- not modelled
                 raise GraphError("UNSUPPORTED", "%s.%s" % (where, k), "a logical BitMask %r is not supported (Simulink "
                                  "does not read a logical mask as its number); write the number" % v)
             vb1_ = vb_[1:-1].strip() if vb_.startswith("[") and vb_.endswith("]") and \
@@ -717,21 +878,21 @@ def _check_params(bt, p_user, where):
                              "how Simulink rounds it is not recorded" % str(v).strip())
         if bt == "ShiftArithmetic" and k == "DiagnosticForOORShift" and str(v).strip().lower() == "error":
             # 'Error' stops Simulink on an out-of-range dialog shift (40 / 100 on a 16-bit input);
-            # a shift of 10 on int8 runs. The limit lies between and is not verified: accepted for |shift| <= 10
-            # only
+            # the recorded diagnostic cases used a shift of 10 on int8. The
+            # limit lies between and is not recorded: accepted for |shift| <= 10 only
             c_ = fxnum.canonical(p_user.get("BitShiftNumber", "8"), "int")
             if isinstance(c_, fxnum.NumError) or abs(int(c_)) > 10:
                 raise GraphError("UNSUPPORTED", "%s.%s" % (where, k), "Shift Arithmetic DiagnosticForOORShift 'Error' "
                                  "with shift %s is not supported (Simulink stops on an out-of-range shift; recorded "
                                  "to run up to 10); use 'None' or 'Warning'" % p_user.get("BitShiftNumber"))
         if bt in ("Lookup1D", "Lookup2D") and k == "DiagnosticForOutOfRangeInput" and str(v).strip() == "Error":
-            # (the same Simulink block, Lookup_n-D): 'Error' stops Simulink at the first input outside
+            # recordings (the same Simulink block, Lookup_n-D): 'Error' stops Simulink at the first input outside
             # the breakpoints; the engine answered it
             raise GraphError("UNSUPPORTED", "%s.%s" % (where, k), "%s DiagnosticForOutOfRangeInput 'Error' is not "
                              "supported: Simulink stops the run at the first input outside the breakpoints, which this "
                              "engine does not model; use 'None' or 'Warning'" % bt)
         if bt == "LookupND" and k == "DiagnosticForOutOfRangeInput" and str(v).strip() not in ("None", ""):
-            # 'Error' stops Simulink at the first input outside the breakpoints (and 'Warning' warns);
+            # recordings: 'Error' stops Simulink at the first input outside the breakpoints (and 'Warning' warns);
             # not modelled for n-D tables
             raise GraphError("UNSUPPORTED", "%s.%s" % (where, k), "LookupND DiagnosticForOutOfRangeInput %r is not "
                              "supported (only 'None')" % str(v).strip())
@@ -743,18 +904,18 @@ def _check_params(bt, p_user, where):
                 bt == "Lookup2D" and k in ("TableSource", "BreakpointsForDimension1Source",
                                            "BreakpointsForDimension2Source")) and str(v).strip() == "Input port":
             continue   # lowered by fxvector (_LutPorts); refused there if not vectors
-        if k in ("_GateSteps", "_GateSlot", "_Tie", "_GainVec", "_DtiT", "_RlT", "_VecReduce", "_SFGain", "_SFGainOut", "_MatGain", "_MatGainOut", "_FracDefault", "_MatGainKey", "_ShiftRange", "_ShiftGeneral", "_MatKey", "_LutPorts", "_NDRule", "_ColGain", "_FirCol", "_DlyWarn") or (k == "_HalfGridIC" and bt == "UnitDelay") \
-                or (k == "_SelIdx" and bt == "MultiportSwitch") \
+        if k in ("_MatGainBack", "_GateSteps", "_GateSlot", "_Tie", "_GainVec", "_DtiT", "_DtiGain", "_DtiSlope", "_DtiOpen", "_RlT", "_VecReduce", "_SFGain", "_SFGainOut", "_MatGain", "_MatGainOut", "_FracDefault", "_MatGainKey", "_ShiftRange", "_ShiftGeneral", "_MatKey", "_LutPorts", "_NDRule", "_ND2", "_ColGain", "_FirCol", "_DlyWarn") or (k == "_HalfGridIC" and bt == "UnitDelay") \
+                or (k in ("_SelIdx", "_MpsCell", "_MpsRule") and bt == "MultiportSwitch") \
                 or (k == "_ComplexOutport" and bt == "Outport") \
                 or (k == "_Clamp" and bt == "Saturation"):
             continue  # set by the multirate lowering / the vector pass only (engine/fxlower.py, fxvector.py)
         if k == "SampleTime" and bt == "CompareToConstant":
-            # Simulink set_param stops (ParamUnknown: the mask has no SampleTime); other masks are not verified
-            # either way
+            # recordings (recorded): Simulink set_param stops (ParamUnknown: the mask has no
+            # SampleTime); other masks are not recorded either way
             raise GraphError("BAD_PARAM", "%s.%s" % (where, k), "%s has no parameter SampleTime (Simulink rejects "
                              "it); it inherits its rate" % bt)
         if k == "SampleTime" and bt in ("CounterLimited", "CounterFreeRunning"):
-            # the counter masks have no SampleTime either (ParamUnknown); their sample time
+            # recordings (R2026b): the counter masks have no SampleTime either (ParamUnknown); their sample time
             # parameter is tsamp
             raise GraphError("BAD_PARAM", "%s.%s" % (where, k), "unknown parameter SampleTime for %s (Simulink "
                              "rejects it); its sample time parameter is tsamp" % bt)
@@ -773,7 +934,7 @@ def _check_params(bt, p_user, where):
             continue
         if (bt == "Lookup1D" and _UNUSED_DIM.match(k)) or (bt == "Lookup2D" and _UNUSED_DIM2.match(k)):
             if k.endswith("DataTypeStr") and str(v).strip() in ("boolean", "half"):
-                # (BreakpointsForDimension21DataTypeStr 'boolean' is rejected at set_param,
+                # recordings (native: BreakpointsForDimension21DataTypeStr 'boolean' rejected at set_param,
                 # UdtInvBuiltin, even for a dimension the table does not use)
                 raise GraphError("PORT_TYPE_INVALID", "%s.%s" % (where, k), "%s %s: Simulink rejects it even for an "
                                  "unused dimension (UdtInvBuiltin)" % (k, v))
@@ -792,6 +953,14 @@ def _check_params(bt, p_user, where):
                 str(p_user.get("ShowEnablePort", "off")).strip() != "on" and \
                 str(p_user.get("DelayLengthSource", "Dialog")) == "Input port":
             continue   # the port-length Delay: checked against engine/delaymode_domain.json (Design._refuse_unrecorded)
+        if (k == "InputProcessing" and bt in ("Downsample", "Upsample") and str(v).strip() == "Columns as channels (frame based)"
+                and str(p_user.get("RateOptions", "")).strip() == "Allow multirate processing"):
+            # native recordings ds_frame (4 designs: factor 2, Inport periods 1 / 2, SingleTasking and Auto) and
+            # a recording (Downsample / Upsample factor 2, periods 1 / 0.5): a frame-based multirate Downsample or
+            # Upsample of a scalar signal gives the sample-based answer (the vector path
+            # refuses frame-based input on its own)
+            ignored.append(k)
+            continue
         if k in META_VALUES:
             allowed = META_VALUES_BY_TYPE.get(bt, {}).get(k, META_VALUES[k])
             if str(v) not in allowed:
@@ -824,7 +993,7 @@ def _check_params(bt, p_user, where):
     for k, v in p_user.items():
         loc = "%s.%s" % (where, k)
         if bt == "DiscreteFir" and k == "Coefficients" and (";" in str(v) or str(v).strip().endswith("'")):
-            # ([0.5;0.25] on a scalar input is two 1-tap channels in Simulink; the engine ran one 2-tap
+            # recordings (native: [0.5;0.25] on a scalar input is two 1-tap channels; the engine ran one 2-tap
             # filter -- silently wrong): a column / matrix of coefficients (also a transposed row, [..]') is not supported
             raise GraphError("UNSUPPORTED", loc, "Discrete FIR Filter Coefficients %r: a column or matrix gives one "
                              "filter per row in Simulink (several channels), which is not supported; write the "
@@ -855,23 +1024,24 @@ def _check_params(bt, p_user, where):
         if bt in ("RelationalOperator", "LogicalOperator") and k in p_user and \
                 str(p_user[k]).replace(" ", "") not in allowed:
             if str(p_user[k]).strip() == "Inherit: Logical":
-                # SimulinkBlock:Foundation:UdtInvalidValue
+                # recordings (14 designs): SimulinkBlock:Foundation:UdtInvalidValue
                 raise GraphError("PORT_TYPE_INVALID", "%s.%s" % (where, k), "%s output type 'Inherit: Logical' is "
                                  "not a valid value in Simulink (UdtInvalidValue); use boolean or a recorded integer "
                                  "type" % bt)
             raise GraphError("UNSUPPORTED", "%s.%s" % (where, k), "%s output type %r: recorded are boolean and %s"
                              % (bt, p_user[k], ", ".join(sorted(LOGIC_OUT_TYPES))))
-    # an Outport's own data type is a constraint, not a conversion (an exported design needs it
+    # an Outport's own data type is a constraint, not a conversion (recorded, recordings: an exported design needs it
     # on a DUT's Outport): it must be the compiled type of the signal that drives it -- checked after compile
     return ignored
 
 
-# Relational / Logical Operator output types (host and ASIC) Simulink runs with the result 0 / 1 in them; 'fixdt(1,16)' (no fraction length) compiles to int16
+# recordings (34 designs host and ASIC): Relational / Logical Operator
+# output types Simulink runs with the result 0 / 1 in them; 'fixdt(1,16)' (no fraction length) compiles to int16
 LOGIC_OUT_TYPES = {"fixdt(1,16,0)": (1, 16, 0), "fixdt(1,16)": (1, 16, 0), "fixdt(0,8,0)": (0, 8, 0),
                    "fixdt(0,1,0)": (0, 1, 0), "fixdt(1,32,0)": (1, 32, 0)}
 
 
-# Production hardware settings that are verified: Intel x86-64 (Windows64)
+# Production hardware settings that recordings has recorded (parameter sweep after recordings): Intel x86-64 (Windows64)
 # with int / long 32 bits, long long off, and ASIC/FPGA. Any other value of a setting the engine reads (native word
 # sizes) is refused; settings the engine does not read are accepted only with their recorded values.
 HW_RECORDED = {"ProdHWDeviceType": None, "ProdBitPerInt": ("32",), "ProdBitPerLong": ("32",),
@@ -882,7 +1052,8 @@ HW_RECORDED = {"ProdHWDeviceType": None, "ProdBitPerInt": ("32",), "ProdBitPerLo
                # multirate designs in fxmultirate.rates
                "SolverMode": ("SingleTasking", "Auto", "MultiTasking"),
                # Simulink's Diagnostics > Data Validity > Parameters > "Detect overflow" (default error: the model stops
-               # with fxpParameterOverflow; warning / none: the parameter saturates)
+               # with fxpParameterOverflow; warning / none: the parameter saturates -- recordings,
+               # and most recordings recorders set none)
                "ParameterOverflowMsg": ("error", "warning", "none")}
 
 
@@ -891,7 +1062,7 @@ def _check_hw(hw):
         return
     if not isinstance(hw, dict):
         raise GraphError("BAD_PARAM", "hw", "hardware settings object required")
-    # (int and long 16 bits on a custom processor): Simulink stops when none of char / short /
+    # recordings (int and long 16 bits on a custom processor): Simulink stops when none of char / short /
     # int / long is 32 bits (Simulink:ConfigSet:Hardware_Prod_No32BitType)
     sizes_ = [str(hw.get(k_, d_)).strip() for k_, d_ in (("ProdBitPerChar", "8"), ("ProdBitPerShort", "16"),
                                                        ("ProdBitPerInt", "32"), ("ProdBitPerLong", "32"))]
@@ -915,7 +1086,7 @@ def _check_hw(hw):
 # refusal it is and what the caller can do next (added to every fxgraph error result)
 _NOT_VERIFIED = ("refused, not answered: this configuration has not been verified bit-exact against Simulink. Change "
                  "the parameter or block named in where / message to a supported form (docs/en/GRAPH.md, "
-                 "docs/en/BLOCKS.md); if the design needs it, report where + message so support can be added")
+                 "docs/en/BLOCKS.md); if the design needs it, report where + message so it can be recorded")
 NEXT_STEP = {
     "SIM_DIAGNOSTIC": ("simulink_rejects", "Simulink stops this run with an error at the step named in the message "
                        "(a block diagnostic set to Error): change the input, or the block's diagnostic setting"),
@@ -934,14 +1105,15 @@ NEXT_STEP = {
                         "a block in the loop an explicit output type"),
     "ALGEBRAIC_LOOP": ("request", "a feedback path without delay: put a Unit Delay (or Delay) in the loop"),
     "LIMIT_EXCEEDED": ("request", "the run is larger than the limits: fewer steps or a smaller design"),
-    "INTERNAL": ("defect", "an engine defect, not a property of the design: report input_sha256 and the request"),
+    "INTERNAL": ("defect", "an engine defect, not a property of the design: report input_sha256 and a "
+                 "small made-up design that shows the fault, no private design or data"),
     "CORE_FAILED": ("defect", "the C core failed: retry with engine python and report input_sha256"),
     "TIMEOUT": ("request", "the run took longer than FXGRAPH_TIMEOUT_S: fewer steps, a smaller design, or a larger "
                 "limit"),
     "OOM": ("request", "the run needed more memory than allowed: fewer steps or a smaller design"),
 }
-# an Assertion block with StopWhenAssertionFail on stopped the run, as Simulink stops it
-# an internal signal of the HDL lowering (Design.compile lowers the design again and never lets it out)
+# recorded: an Assertion block with StopWhenAssertionFail on stopped the run, as Simulink stops it
+# an internal signal of the recorded lowering (Design.compile lowers the design again and never lets it out)
 NEXT_STEP["RELOWER"] = ("defect", "an internal step of the engine reached the caller: report it with the input_sha256")
 NEXT_STEP["ASSERTION_FAILED"] = ("simulink_rejects", "Simulink stops the simulation at the same step: the assertion's "
                                  "input was zero there (the message names the block and the step); change the inputs "
@@ -971,7 +1143,8 @@ NEXT_STEP.update({
     "CORE_UNAVAILABLE": ("defect", "the C core is missing or does not start: run sh engine/build.sh once, or use "
                          "engine python"),
     "VERIFY_FAILED": ("defect", "an independent re-computation disagreed with the result: a defect, do not use the "
-                      "result; report input_sha256 and the request"),
+                      "result; report input_sha256 and a small made-up design that shows the fault, no private "
+                      "design or data"),
     "UNRELATED_FAILURE": ("defect", "an evaluation failed for a reason unrelated to the plan: report input_sha256"),
     "UNSUPPORTED_EXPORT": ("not_supported", _NOT_VERIFIED),
     # a double start type where the optimiser needs a fixed one (upstream of a multirate filter); the
@@ -987,9 +1160,9 @@ _SPEC_REF = re.compile(r"\s*\((?:see\s+)?(?:docs/SPEC/[^()]*|SPEC\s*§[^()]*)\)|
 # parameter values Simulink runs that the numeric parser refuses
 SIMULINK_ACCEPTS_NUMERIC = {("CounterLimited", "uplimit"), ("DiscreteIntegrator", "gainval"), ("CompareToConstant", "const")}
 
-# left-out settings the engine reads with an in-code fallback equal to the library dialog value, listed in
-# assumed_defaults like the DEFAULTS entries
-REPORTED_LIBRARY_DEFAULTS = {"RelationalOperator": {"OutDataTypeStr": "boolean", "RndMeth": "Simplest"},
+# left-out settings the engine reads with an in-code fallback equal to the library dialog value
+#, listed in assumed_defaults like the DEFAULTS entries
+REPORTED_LIBRARY_DEFAULTS = {"RelationalOperator": {"OutDataTypeStr": "boolean", "RndMeth": "Simplest"},   # recordings;
                              # Simplest acts as Floor in the lossy comparison cast (fc.relop_cast_fm)
                              "Abs": {"OutDataTypeStr": "Inherit: Same as input", "RndMeth": "Floor"},
                              "Saturation": {"OutDataTypeStr": "Inherit: Same as input"},
@@ -1009,12 +1182,12 @@ NEXT_STEP_BY_PREFIX = (
 
 
 def abs_internal_type(t, where):
-    """Simulink's Abs keeps the binary slope and returns the unsigned magnitude, including the signed minimum."""
+    """Native Abs keeps the binary slope and returns the unsigned magnitude, including the signed minimum."""
     if not isinstance(t, tuple) or len(t) != 3:
         raise GraphError("UNSUPPORTED", where, "Abs internal rule requires a binary-point fixed-point input here")
     signed, width, fraction = t
     if not (1 + signed <= width <= 128 and -128 <= fraction <= 256):
-        raise GraphError("UNSUPPORTED", where, "Abs internal rule is verified up to 128 bits with fraction "
+        raise GraphError("UNSUPPORTED", where, "Abs internal rule is recorded up to 128 bits with fraction "
                          "length -128..256; got %s" % _tstr(t))
     return (0, width, fraction)
 
@@ -1082,6 +1255,8 @@ def catalogue():
         sem |= set(restricted)
         if t in ("CounterLimited", "CounterFreeRunning"):
             sem.add("tsamp")   # the counter masks' sample time; SampleTime is refused (BAD_PARAM)
+        elif t in NO_SAMPLE_TIME:
+            sem.discard("SampleTime")   # refused (BAD_PARAM)
         elif t != "Outport":
             sem.add("SampleTime")
         out[t] = {"parameters": sorted(k for k in sem if not k.startswith("_")),
@@ -1091,6 +1266,9 @@ def catalogue():
                   # parameters accepted with these values only
                   "values": restricted}
     return out
+
+
+REQUEST_FIELDS = ("design", "inputs", "hw", "nsteps", "engine", "outputs", "stop_time", "diagnostics", "cost", "detail")
 
 
 def check_request_fields(req, allowed, where=""):
@@ -1117,7 +1295,7 @@ def _block_rates_differ(btype, blocks, names):
         v = str(blocks[n].get("SampleTime", "-1")).strip()
         if btype[n] in ("CounterLimited", "CounterFreeRunning"):
             # a counter's sample time is its tsamp (it has no SampleTime): Simulink runs a counter at tsamp 2 next
-            # to an Inport at 1 as two rates (the same samples as the multirate engine)
+            # to an Inport at 1 as two rates (recordings R2026b, the same samples as the multirate engine)
             v = str(blocks[n].get("tsamp", "-1")).strip()
         if v in ("-1", "inf", "Inf", ""):
             continue
@@ -1171,8 +1349,8 @@ def fixed_step(hw):
         import fxmultirate
         v = fxmultirate._frac(text.replace(" ", "").replace("\t", ""), "hw.FixedStep")
     if v is None or v <= 0:
-        raise GraphError("UNSUPPORTED", "hw.FixedStep", "FixedStep %r is not read: give a positive decimal number, a "
-                         "ratio a/b, or auto" % (raw,))
+        raise GraphError("UNSUPPORTED", "hw.FixedStep", "FixedStep %r is not read: give a positive decimal number or a "
+                         "ratio a/b" % (raw,))
     return v
 
 
@@ -1190,12 +1368,13 @@ FIXED_STEP_KEYS = ("SampleTime", "tsamp", "OutPortSampleTime")
 
 def fixed_step_check(hw, blocks, periods=None, rate_blocks="skip", lines=None):
     """The model's fixed step (hw.FixedStep) against the sample periods of the design, before anything is computed.
-      * a period that is not a whole multiple of the step stops Simulink (Simulink:SampleTime:FixedStepNEFundStep,
-        e.g. period 1 with step 2) -> BAD_PARAM;
+    A review (R2026b Update 1 recordings in engine/check_sample_period_review.json.gz):
+      * a period that is not a whole multiple of the step stops Simulink (Simulink:SampleTime:FixedStepNEFundStep --
+        period 1 with step 2: clash_2) -> BAD_PARAM;
       * with no period anywhere every block inherits the step itself (a Discrete-Time Integrator after a Constant with
-        step 0.5 integrates with T = 0.5 and gives a sample every 0.5). The engine's step is 1 there, and only step 1
-        is verified -> UNSUPPORTED for any other step;
-      * a step finer than the design's base period (the gcd of its periods) is not verified -> UNSUPPORTED.
+        step 0.5 integrates with T = 0.5 and gives a sample every 0.5: half, fixed_1). The engine's step is 1 there,
+        and only step 1 is recorded -> UNSUPPORTED for any other step;
+      * a step finer than the design's base period (the gcd of its periods) is not recorded -> UNSUPPORTED.
     An Inport without SampleTime counts as period 1 when no block names a period (its samples are one per second:
     docs/en/GRAPH.md). periods: the compiled periods of a multirate design ({block: Fraction or None}), which then
     replace the written ones. A design with rate-changing blocks makes periods the written ones do not show:
@@ -1203,7 +1382,7 @@ def fixed_step_check(hw, blocks, periods=None, rate_blocks="skip", lines=None):
     step = fixed_step(hw)
     if step is None or not isinstance(blocks, dict):
         return
-    found, default_inport, changers = {}, None, False
+    found, default_inport, changers, offsets = {}, None, False, {}
     for n, b in blocks.items():
         if not isinstance(b, dict) or any(ch in str(n) for ch in RESERVED_CHARS):
             continue
@@ -1218,6 +1397,13 @@ def fixed_step_check(hw, blocks, periods=None, rate_blocks="skip", lines=None):
             if pv is not None and pv > 0:
                 found["design.blocks.%s.%s" % (n, k)] = pv
                 own = True
+                if len(parts) == 2:
+                    try:
+                        shift = abs(Fraction(period_value(parts[1], "design.blocks.%s.%s" % (n, k)) or 0))
+                    except (GraphError, TypeError, ValueError):
+                        shift = 0   # (an offset that is not read is judged where the clocks are)
+                    if shift:
+                        offsets["design.blocks.%s.%s" % (n, k)] = shift
         if b.get("type") == "Inport" and not own and default_inport is None:
             default_inport = "design.blocks.%s" % n
     if periods is not None:
@@ -1228,12 +1414,12 @@ def fixed_step_check(hw, blocks, periods=None, rate_blocks="skip", lines=None):
     if off:
         where, period = off[0]
         nearest = round(period / step)
-        # Simulink's solver can accept clocks a rounding unit away from a
+        # The native solver can accept clocks a rounding unit away from a
         # multiple. Only an exact binary64 grid is scheduled by this path.
         if nearest > 0 and abs(period - nearest * step) <= Fraction(math.ulp(float(period))):
             raise GraphError("UNSUPPORTED_RATE", "hw.FixedStep",
                              "The binary64 period of %s is close to, but not exactly, %d solver steps; "
-                             "this grid is not verified against MATLAB" % (_step_block(where), nearest))
+                             "this grid is outside the recorded domain" % (_step_block(where), nearest))
         raise GraphError("BAD_PARAM", "hw.FixedStep", "FixedStep %s: every sample time of the model must be a whole "
                          "multiple of the fixed step, and block %s runs at period %s%s -- Simulink stops "
                          "(Simulink:SampleTime:FixedStepNEFundStep); give a step that divides every period, or leave "
@@ -1241,23 +1427,29 @@ def fixed_step_check(hw, blocks, periods=None, rate_blocks="skip", lines=None):
                                             _period_text(off[0][1]),
                                             " (an Inport without SampleTime)" if off[0][0] == default_inport and
                                             periods is None else ""))
+    for where, shift in sorted(offsets.items()):   # native, the recordings: [2 1] with step 2, [3 1] with step 3
+        if (shift / step).denominator != 1:
+            raise GraphError("BAD_PARAM", "hw.FixedStep", "FixedStep %s: every offset of the model must be a whole multiple of "
+                             "the fixed step, and block %s has the offset %s -- Simulink stops "
+                             "(Simulink:SampleTime:FixedStepNEFundStep); give a step that divides every period and offset, "
+                             "or leave FixedStep out" % (_period_text(step), _step_block(where), _period_text(shift)))
     if changers and periods is None and rate_blocks == "skip":
         return
     if not found:
         if step != 1:
             raise GraphError("UNSUPPORTED", "hw.FixedStep", "FixedStep %s in a design where no block names a sample "
                              "period: every block then runs at the fixed step itself (in Simulink a Discrete-Time "
-                             "Integrator integrates with T = %s and the outputs come every %s), which is supported "
+                             "Integrator integrates with T = %s and the outputs come every %s), which is recorded "
                              "with FixedStep 1 only; write the period on the blocks (SampleTime), or use FixedStep 1"
                              % ((_period_text(step),) * 3))
         return
     base = None
-    for v in found.values():
+    for v in [*found.values(), *offsets.values()]:
         base = v if base is None else Fraction(math.gcd(base.numerator * v.denominator, v.numerator * base.denominator),
                                                base.denominator * v.denominator)
     if step != base:
         raise GraphError("UNSUPPORTED", "hw.FixedStep", "FixedStep %s is not the design's base sample period %s: a "
-                         "model stepped at another rate than its blocks run is not supported yet; leave FixedStep out or "
+                         "model stepped at another rate than its blocks run is not recorded; leave FixedStep out or "
                          "give %s"
                          % (_period_text(step), _period_text(base), _period_text(base)))
 
@@ -1277,11 +1469,14 @@ def _check_rates(btype, params):
                     raise GraphError("UNSUPPORTED", where, "infinite sample time on %s" % btype[n])
                 continue
             m = re.match(r"^\[?\s*([^\s,\]]+)\s*(?:[ ,]\s*([^\s\]]+))?\s*\]?$", v)
-            if not m or not _NUMLIT.match(m.group(1)) or (m.group(2) is not None and not _NUMLIT.match(m.group(2))):
+            q_ = re.fullmatch(r"\s*([^/\s]+)\s*/\s*([^/\s]+)\s*", m.group(1)) if m else None
+            quotient_ = bool(q_ and _NUMLIT.match(q_.group(1)) and _NUMLIT.match(q_.group(2)) and float(q_.group(2)) != 0)
+            if not m or not (_NUMLIT.match(m.group(1)) or quotient_) or (m.group(2) is not None and not _NUMLIT.match(m.group(2))):
                 raise GraphError("UNSUPPORTED", where, "sample time %r is not a numeric literal" % v)
             if m.group(2) is not None and float(m.group(2)) != 0:
                 raise GraphError("UNSUPPORTED", where, "sample time offset %s (only 0)" % m.group(2))
-            t = float(m.group(1))
+            # a quotient of two numeric literals (1/48000) is the binary64 division, as MATLAB evaluates it
+            t = float(q_.group(1)) / float(q_.group(2)) if quotient_ else float(m.group(1))
             if t == -1:
                 continue
             if t <= 0:
@@ -1301,7 +1496,7 @@ DTI_PERIOD_MSG = ("Discrete-Time Integrator at sample period %s: only period 1 i
 # integrator: increment and next state; signum: two compares)
 DSTATEFUL = ("CounterLimited", "CounterFreeRunning", "DetectChange", "DetectIncrease", "DetectDecrease",
              "DiscreteIntegrator")
-HIDDEN_PARTS = {"Hold": ("hd",), "Gate": ("zero",),
+HIDDEN_P4B2 = {"Hold": ("hd",), "Gate": ("zero",),
                "CounterLimited": ("one", "lim", "zero", "eq", "inc", "nxt"),
                "CounterFreeRunning": ("one", "lim", "zero", "eq", "inc", "nxt"),
                "DetectChange": ("prev",), "DetectIncrease": ("prev",), "DetectDecrease": ("prev",),
@@ -1321,10 +1516,20 @@ NL_PARAMS_ALL = {"DeadZone": ("LowerValue", "UpperValue"), "WrapToZero": ("Thres
                  "RateLimiter": ("RisingSlewLimit", "FallingSlewLimit", "InitialCondition")}
 NL_PARAMS = {"DeadZone": ("LowerValue", "UpperValue"), "WrapToZero": ("Threshold",),
              "RateLimiter": ("RisingSlewLimit", "InitialCondition")}   # the falling limit: see _check_validated
+# whether the rules added after candidate 5A are asked; fxexport turns them off for a moment to see which designs only
+# they answer
+NEW_RULES = [True]
+# rules opened one by one, each after its fixed set has come back right:
+# "class 4": one-dimensional tables with an unsigned input of any width (a recording, 40 of 40);
+# "exit default": the exit left at 'Inherit: Same as first input' (a recording, 150 of 150)
+OPEN_SLOTS = ("class 4", "exit default")
 DELAYS = ("UnitDelay", "Delay")  # output depends on past inputs only (breaks algebraic loops)
-# multirate filters fed by an inherited sfix8_En1 loop that do not start it -- the loop keeps its own type. Only these
-# configurations are verified; every other one fed by a loop is refused (_mrfilter_recorded). Keys: the parameters
-# that set the output.
+# recordings (recordings a .. d): multirate filters fed
+# by an inherited sfix8_En1 loop that do not start it -- the loop keeps its own type. Only these configurations are
+# recorded; every other one fed by a loop is refused (_mrfilter_recorded). Keys: the parameters that set the output.
+# recordings (recordings a .. e) adds five more: FIR Decimation fixdt(1,4,0) /
+# fixdt(1,16,4), FIR Interpolation fixdt(1,8,0), CIC Decimation binary point scaling (sections 16 / 1, output 16 / 4)
+# and minimum section word lengths with a 6-bit output.
 MRFILTER_ON_LOOP = {
     "FIRDecimation": [{"h": "[0.5 0.5]", "D": "2", "outputMode": "Binary point scaling", "outputDataTypeStr": t}
                       for t in ("fixdt(1,32,0)", "fixdt(1,8,0)", "fixdt(1,4,0)", "fixdt(1,16,4)")],
@@ -1340,15 +1545,19 @@ MRFILTER_LOOP_TYPE = (1, 8, 1)
 
 
 # the default of InputSameDT ("Require all inputs to have the same data type") when a design leaves it
-# out, per block type. 2-D Lookup Table 'on' (differing inputs are rejected with InputPortDataTypeMismatch); Sum,
-# Product, MinMax and Relational Operator 'off' (differing inputs compile); Switch and Multiport Switch 'off'. None
-# would mark a block that takes the parameter with an unverified default (refused when left out and the data inputs differ); none is left.
+# out, per block type. Recorded: 2-D Lookup Table 'on' (recordings a .. d: inputs
+# ufix14_En3 / sfix32_En25 rejected with InputPortDataTypeMismatch); Sum, Product, MinMax and Relational Operator
+# 'off' (recordings show-isdt-*: inputs ufix8_En1 / sfix12_En3 compile); Switch and Multiport Switch
+# 'off' (the same requests compile, read back 'off'). None would mark a block that
+# takes the parameter with an unrecorded default (refused when left out and the data inputs differ); none is left.
 # Block types without the parameter are not listed.
 INPUT_SAME_DT_DEFAULT = {"Lookup2D": "on", "LookupND": "on", "Sum": "off", "Product": "off", "MinMax": "off",
                          "RelationalOperator": "off", "Switch": "off", "MultiportSwitch": "off"}
-# the same-type parameter of each multi-input block type and its library default: Logical Operator's is
-# AllPortsSameDT ('off'; 'on' rejects differing inputs). Bitwise Operator has none and always requires one type
-# (handled in _kernel_core); any other multi-input type is refused when its inputs differ (its rule is not verified).
+# the same-type parameter of each multi-input block type and its default (recordings
+# dialog values; recordings for InputSameDT): Logical Operator's is AllPortsSameDT ('off';
+# 'on' with differing inputs: the native 29 recordings rejections, recordings). Bitwise Operator has
+# none and always requires one type (handled in _kernel_core); any other multi-input type is refused when its inputs
+# differ (its rule is not recorded).
 SAME_DT_PARAM = dict({bt: ("InputSameDT", v) for bt, v in INPUT_SAME_DT_DEFAULT.items()},
                      LogicalOperator=("AllPortsSameDT", "off"))
 
@@ -1369,7 +1578,7 @@ TYPE_CALL_RE = re.compile(r"^\s*(fixdt|float|numerictype)\s*\(\s*'[A-Za-z0-9]+'\
 TYPE_SLOPE_RE = re.compile(r"^\s*fixdt\(\s*[01]\s*,\s*\d+\s*(,\s*[^,()]+\s*){2,3}\)\s*$")
 
 
-# type strings Simulink runs that the engine does not parse -- named types
+# type strings Simulink runs (recordings-checked) that the engine does not parse -- named types
 # it does not take on this block, other type constructors, fixdt with numeric expressions / decimals, a trailing ';'
 TYPE_NAME_UNSUP = ("int64", "uint64", "half", "double", "single")
 # built-in names in another letter case ('UINT8', 'BOOLEAN') -- Simulink normalises them; not here
@@ -1379,17 +1588,17 @@ TYPE_CTOR_RE = re.compile(r"^\s*(numerictype|sfrac|ufrac|sint|uint|sfix|ufix)\s*
 TYPE_FIXDT_EXPR_RE = re.compile(r"^\s*fixdt\s*\(\s*([0-9.eE+\-*/^ ]+),([0-9.eE+\-*/^ ]+),([0-9.eE+\-*/^ ]+)\)\s*(;?)\s*$")
 
 
-# enumerated parameters were once compared with one exact string, and any other
+# recordings (silent wrong): enumerated parameters were compared with one exact string, and any other
 # text ran as some default ('u2 >= threshold' as '>', 'stored integer (si)' as real-world value, 'left' as a right
 # shift). Simulink reads an option case-insensitively, an exact match first, else a unique prefix ('u2 >=' is
 # 'u2 >= Threshold', but 'Stored' is rejected -- abbreviations are refused here as not supported), and rejects anything
 # else (BadSetParamValue).
 ENUM_OPTIONS = {
-    # (Simulink takes other letter cases: 'newest', 'Held', 'Reset' are valid)
+    # recordings (recorded blocks; Simulink takes other letter cases: 'newest', 'Held', 'Reset' recorded valid)
     ("TappedDelay", "DelayOrder"): ("Oldest", "Newest"), ("TappedDelayEnabledSynchronous", "DelayOrder"): ("Oldest", "Newest"),
     ("EnablePort", "StatesWhenEnabling"): ("held", "reset"), ("EnabledOutport", "OutputWhenDisabled"): ("held", "reset"),
     ("ComplexToRealImag", "Output"): ("Real and imag", "Real", "Imag"),
-    # a port-indexed Selector reads any IndexMode but 'Zero-based' as one-based
+    # recorded popup sweep: a port-indexed Selector reads any IndexMode but 'Zero-based' as one-based
     ("Selector", "IndexMode"): ("One-based", "Zero-based"),
     ("Selector", "IndexOptions"): ("Select all", "Index vector (dialog)", "Index vector (port)", "Starting index (dialog)",
                                    "Starting index (port)"),
@@ -1399,7 +1608,7 @@ ENUM_OPTIONS = {
     ("LogicalOperator", "Operator"): ("AND", "OR", "NAND", "NOR", "XOR", "NXOR", "NOT"),
     (None, "RndMeth"): ("Ceiling", "Convergent", "Floor", "Nearest", "Round", "Simplest", "Zero"),
 
-    # the same class: enumerated values
+    # the same class, probed after recordings (case variants were refused as request errors; IconShape 'bogus' was answered)
     ("MinMax", "Function"): ("min", "max"),
     ("RelationalOperator", "Operator"): ("==", "~=", "<", "<=", ">=", ">", "isInf", "isNaN", "isFinite"),
     ("CompareToConstant", "relop"): ("==", "~=", "<", "<=", ">=", ">"),
@@ -1418,7 +1627,8 @@ ENUM_OPTIONS = {
     ("Product", "Multiplication"): ("Element-wise(.*)", "Matrix(*)"),
     ("BitwiseOperator", "logicop"): ("AND", "OR", "NAND", "NOR", "XOR", "NOT"),
     ("Sum", "IconShape"): ("rectangular", "round"),
-    # (Bitwise mask mode, 1-D Lookup breakpoint specification and other option texts): every enumerated parameter the engine reads goes through the same resolver
+    # recordings (silent wrong on Bitwise mask mode and 1-D Lookup breakpoint specification; option text
+    # answered on 20+ parameters): every enumerated parameter the engine reads goes through the same resolver
     ("BitwiseOperator", "BitMaskRealWorld"): ("Real World Value", "Stored Integer"),
     ("LogicalOperator", "IconShape"): ("rectangular", "distinctive"),
     ("Lookup1D", "BreakpointsSpecification"): ("Explicit values", "Even spacing", "Breakpoint object"),
@@ -1465,7 +1675,7 @@ ENUM_OPTIONS = {
     ("ShiftArithmetic", "BitShiftNumberSource"): ("Dialog", "Input port"),
     ("ExtractBits", "outScalingMode"): ("Preserve fixed-point scaling", "Treat bit field as an integer"),
     # (ExtractBits bitsToExtract keeps its own exact check: a masked popup falls back to 'Upper half' for other
-    #  text, which the engine refuses rather than model)
+    #  text -- recordings -- which the engine refuses rather than model)
     ("Downsample", "RateOptions"): ("Allow multirate processing", "Enforce single-rate processing"),
     ("Upsample", "RateOptions"): ("Allow multirate processing", "Enforce single-rate processing"),
     ("MultiportSwitch", "DataPortOrder"): ("Zero-based contiguous", "One-based contiguous", "Specify indices"),
@@ -1480,7 +1690,7 @@ ENUM_OPTIONS = {
 # option lists not known to be complete in Simulink: other text is refused as not supported (it may be valid)
 INCOMPLETE_ENUMS = {("Downsample", "RateOptions"), ("Upsample", "RateOptions"), ("Mux", "DisplayOption"),
                     ("Selector", "IndexOptions"),
-                    # Simulink also accepts InterpMethod 'Above' (and computes it); the list is not complete
+                    # native R2026b also accepts InterpMethod 'Above' (and computes it); the list is not complete
                     ("Lookup1D", "InterpMethod"), ("Lookup2D", "InterpMethod"), ("LookupND", "InterpMethod"),
                     ("InterpolationUsingPrelookup", "InterpMethod")}
 # on / off flags among the "no effect" parameters -- any other value stops Simulink at set_param
@@ -1522,7 +1732,8 @@ def lookup_hits_fd():
 
 
 # 1-D on ASIC/FPGA with an explicit unsigned intermediate type, SaturateOnIntegerOverflow on and a table step outside
-# that type: the verified type tuples (input, table, intermediate, output, RndMeth, UseLastTableValue)
+# that type: the recorded type tuples (input, table, intermediate, output, RndMeth, UseLastTableValue) -- recorded
+# asic_fpga/blocks_asic_lut1d_dev, 32 rows each, every row equal
 def _asic_usat_key(p, ts, tt, it, out_t):
     """The LUT1D_ASIC_USAT_STEP_RECORDED key of a 1-D lookup."""
     return (tuple(ts[0]) if isinstance(ts[0], (tuple, list)) else ts[0], tuple(tt), tuple(it),
@@ -1532,8 +1743,8 @@ def _asic_usat_key(p, ts, tt, it, out_t):
 
 
 def _asic_usat_scope_why(p, ts, tt, it, out_t):
-    """For LUT1D_ASIC_USAT_STEP_RECORDED tuples verified with one table only: a reason when the priority, table or
-    breakpoints differ from the verified ones (that check does not tell the rule apart for others), else None."""
+    """For LUT1D_ASIC_USAT_STEP_RECORDED tuples whose recording holds one table only: a reason when the priority, table or
+    breakpoints differ from the recorded ones (the recording does not tell the rule apart for others), else None."""
     key_ = (tuple(ts[0]) if isinstance(ts[0], (tuple, list)) else ts[0], tuple(tt), tuple(it),
             tuple(out_t) if isinstance(out_t, (tuple, list)) else out_t, str(p.get("RndMeth", "Floor")),
             str(p.get("UseLastTableValue", "off")))
@@ -1563,10 +1774,11 @@ LUT1D_ASIC_USAT_STEP_RECORDED = frozenset([
     ((1, 27, 21), (1, 27, 21), (0, 40, 11), (1, 27, 21), "Floor", "off", _RULE_FR, _RULE_BP),
     ((0, 9, 2), (1, 35, 34), (0, 18, 8), (1, 35, 34), "Convergent", "off", (0, 8, 8), _RULE_BP),
     ((1, 6, 3), (1, 6, 3), (0, 31, 11), (1, 6, 3), "Simplest", "off", _RULE_FR, (1, 11, 4)),
-    # a lookup grid design (input ufix17, table sfix14_En7, intermediate ufix32_En31, ULT on)
+    # a native 71-step recording of a lookup grid design (input ufix17, table sfix14_En7, intermediate ufix32_En31, ULT on)
     ((0, 17, 0), (1, 14, 7), (0, 32, 31), (1, 16, 0), "Floor", "on", _RULE_FR, _RULE_BP),
 ])
-# that lookup grid design does not tell the rule apart for other tables: Speed, its table and breakpoints only
+# the lookup grid recording (all 71 words equal to 1) does not tell the rule apart for other tables: Speed, its table and
+# breakpoints only
 LUT1D_ASIC_USAT_SCOPE = {
     ((0, 17, 0), (1, 14, 7), (0, 32, 31), (1, 16, 0), "Floor", "on"):
         ("Speed", (55.515625, 63.859375, 55.0546875), (3.0, 50501.0, 62994.0)),
@@ -1627,15 +1839,16 @@ _ROW_RUN = re.compile(r"[ \t,;\x00]*\x00[ \t,;\x00]*")
 
 
 def param_text_rules(bt, k, v, where):
-    """The one reading of a block parameter's text, before any reader strips or
+    """recordings (S1 / N1 / F1 / U2), the one reading of a block parameter's text, before any reader strips or
     parses it (canonicalize_design for the lowerings that read the raw block, and Design):
-      * a character outside printable ASCII (other than tab / CR / LF / VT / FF) -> BAD_PARAM (Simulink rejects it);
+      * a character outside printable ASCII (other than tab / CR / LF / VT / FF) -> BAD_PARAM (Simulink rejects it,
+        recordings);
       * a '%' comment or a double-quoted string -> UNSUPPORTED (MATLAB evaluates them; not read here -- they were
-        refused as a malformed request);
-      * CR / LF at either end are trimmed, VT / FF at the end too (Simulink runs '\n3', '3\r\n', '3\x0b');
+        refused as a malformed request, U2);
+      * CR / LF at either end are trimmed, VT / FF at the end too (Simulink runs '\n3', '3\r\n', '3\x0b': N1 / H2);
       * a CR / LF inside the text: outside brackets it ends the MATLAB statement -> BAD_PARAM (Simulink
-        BlkParamEvalErr: '2\n+1', '(\n3)'); directly inside [...] it separates rows, so it is written as ';'
-        ('[1\n2\n3]' is the column [1;2;3]; a Discrete FIR once read it as a row); elsewhere -> UNSUPPORTED.
+        BlkParamEvalErr: '2\n+1', '(\n3)', N1); directly inside [...] it separates rows, so it is written as ';'
+        ('[1\n2\n3]' is the column [1;2;3], S1: a Discrete FIR read it as a row); elsewhere -> UNSUPPORTED.
       * a '...' line continuation outside a quoted text joins the next line (the rest of its line is a comment),
         read as one blank where that cannot change the tokens (after a blank, ',', ';' or an opening bracket);
     Enumerated options keep their own rules (resolve_enums); cosmetic text (Description ...) and the engine's own
@@ -1644,7 +1857,7 @@ def param_text_rules(bt, k, v, where):
         return v
     import option_validation
     if k in option_validation.TEXT_PARAMS:
-        # program text, not a parameter value (a MATLAB Function's Script: lines, '%' comments, quotes are its
+        # recorded: program text, not a parameter value (a MATLAB Function's Script: lines, '%' comments, quotes are its
         # own syntax, read by engine/fxmlfn.py; callbacks)
         return v
     loc = "%s.%s" % (where, k)
@@ -1721,8 +1934,8 @@ def param_text_rules(bt, k, v, where):
     t = "".join(out)
     # ends: CR / LF trimmed (with the blanks next to them), VT / FF trimmed at the end
     if t.lstrip(" \t\r\n")[:1] in ("\x0b", "\x0c") and t.strip(" \t\r\n"):
-        # a leading VT / FF: Simulink runs '\x0b3' / '\x0c3' on Delay / Gain / Saturation / Constant, but stops
-        # with an error for BitMask '\x0bint8(3)' -- not one rule, so not taken (a trailing one runs)
+        # a leading VT / FF: recordings runs '\x0b3' / '\x0c3' on Delay / Gain / Saturation / Constant,
+        # show an error for BitMask '\x0bint8(3)' -- not one rule, so not taken (a trailing one runs)
         raise GraphError("UNSUPPORTED", loc, "%s %r: a leading vertical tab / form feed is not supported here (Simulink "
                          "runs some such values and rejects others); remove it" % (k, v[:60]))
     lead_ = t.lstrip(" \t")
@@ -1771,7 +1984,7 @@ def param_text_rules(bt, k, v, where):
                 raise GraphError("UNSUPPORTED", loc, "%s %r: a line continuation ('...') is not supported here; write "
                                  "the value on one line" % (k, v[:60]))
             if "[" not in stack and "{" not in stack:
-                # outside brackets (also inside parentheses: '(\n3)', 'int8(\n3)' -- a set_param error)
+                # outside brackets (also inside parentheses: '(\n3)', 'int8(\n3)' -- recordings error)
                 raise GraphError("BAD_PARAM", loc, "%s %r: a line break inside the expression ends the MATLAB "
                                  "statement; Simulink cannot evaluate it (BlkParamEvalErr)" % (k, v[:60]))
             if stack[-1] != "[":
@@ -1790,7 +2003,7 @@ def param_text_rules(bt, k, v, where):
     def row(mo):
         a, b = mo.start(), mo.end()
         if "," in mo.group(0) and mo.group(0).index(",") > mo.group(0).index("\x00"):
-            # a comma after the line break ('[1\n,2]'): not verified. Before it ('[1,\n2,\n3]') Simulink
+            # a comma after the line break ('[1\n,2]'): not recorded. Before it ('[1,\n2,\n3]') recordings
             # reads a column, the same as '[1\n2\n3]' (Discrete FIR, Gain, 1-D Lookup table / breakpoints)
             raise GraphError("UNSUPPORTED", loc, "%s %r: a comma after a line break inside [...] is not supported"
                              % (k, v[:60]))
@@ -1803,23 +2016,86 @@ def param_text_rules(bt, k, v, where):
 
 def _prelookup_out_of_range(b, where):
     """A Prelookup with ProcessOutOfRangeInput 'Clip to range' and ExtrapMethod left out is read back by Simulink with
-    ExtrapMethod 'Clip' and computes as that -- it is spelled as ExtrapMethod 'Clip' here. Another value, or the two
-    parameters together, is not verified: refused. Mutates b."""
+    ExtrapMethod 'Clip' (recorded: a recording ptie_prelookup_bp_* / ptie_interp_prelookup_tab_*,
+    16 models run, the recorded block parameters show ExtrapMethod 'Clip') and computes as that -- it is spelled as
+    ExtrapMethod 'Clip' here. Another value, or the two parameters together, is not recorded: refused. Mutates b."""
     if not (isinstance(b, dict) and b.get("type") == "Prelookup" and "ProcessOutOfRangeInput" in b):
         return
     v_ = str(b["ProcessOutOfRangeInput"]).strip()
     if "ExtrapMethod" in b:
         raise GraphError("UNSUPPORTED", where + ".ProcessOutOfRangeInput", "Prelookup ProcessOutOfRangeInput %r "
-                         "together with ExtrapMethod %r is not supported yet; remove ProcessOutOfRangeInput and set ExtrapMethod "
+                         "together with ExtrapMethod %r is not recorded; remove ProcessOutOfRangeInput and set ExtrapMethod "
                          "'Clip' (ProcessOutOfRangeInput 'Clip to range' alone is ExtrapMethod 'Clip'; a fixed-point "
                          "Prelookup refuses 'Linear', PreLookupExtrapMethodError)" % (v_[:40], str(b["ExtrapMethod"])[:40]))
     if v_ != "Clip to range":
         raise GraphError("UNSUPPORTED", where + ".ProcessOutOfRangeInput", "Prelookup ProcessOutOfRangeInput %r is "
-                         "not supported yet (supported: 'Clip to range', which Simulink reads back as ExtrapMethod 'Clip'); "
+                         "not recorded (recorded: 'Clip to range', which Simulink reads back as ExtrapMethod 'Clip'); "
                          "use ExtrapMethod 'Clip' instead (a fixed-point Prelookup refuses 'Linear' in Simulink, "
                          "PreLookupExtrapMethodError)" % v_[:40])
     b.pop("ProcessOutOfRangeInput")
     b["ExtrapMethod"] = "Clip"
+
+
+def rule_forms(spec, mps=True, gain=True):
+    """ Two spellings written as the form the engine answers, before any lowering reads the design: a
+    Multiport Switch whose index cell gives one port several indices ({[1 2],3}: the port is wired once per index), whose
+    output is 'Same as first data input' or back-propagated; a Gain Matrix(K*u) with a back-propagated output. The type of a
+    back-propagated output is taken from the one Outport the block feeds, when that is written. What stays as it is meets
+    the older refusals."""
+    if not isinstance(spec, dict) or not isinstance(spec.get("blocks"), dict) or not isinstance(spec.get("lines"), list):
+        return spec
+    blocks, lines = spec["blocks"], spec["lines"]
+    if not all(isinstance(ln, dict) for ln in lines):
+        return spec
+    back, first = "Inherit: Inherit via back propagation", "Inherit: Same as first data input"
+    fixed = re.compile(r"fixdt\(\s*[01]\s*,\s*\d+\s*,\s*-?\d+\s*\)")
+
+    def sink(n):
+        to = [ln.get("dst") for ln in lines if ln.get("src") == n]
+        b_ = blocks.get(to[0]) if len(to) == 1 and isinstance(to[0], str) else None
+        t_ = str(b_.get("OutDataTypeStr", "")).strip() if isinstance(b_, dict) and b_.get("type") == "Outport" else ""
+        return t_ if fixed.fullmatch(t_) else None
+    new, drop, add = {}, set(), []
+    for n, b in blocks.items():
+        if not isinstance(b, dict):
+            continue
+        ot = str(b.get("OutDataTypeStr", "")).strip()
+        if gain and b.get("type") == "Gain" and ot == back and str(b.get("Multiplication", "")).strip() == "Matrix(K*u)":
+            if sink(n):
+                new[n] = dict(b, OutDataTypeStr=sink(n), _MatGainBack="1")
+            continue
+        if not mps or b.get("type") != "MultiportSwitch" or str(b.get("DataPortOrder", "")).strip() != "Specify indices":
+            continue
+        cell = str(b.get("DataPortIndices", "")).strip()
+        if not re.fullmatch(r"\{\s*(?:-?\d+|\[\s*-?\d+(?:[\s,]+-?\d+)*\s*\])(?:(?:\s*[,;]\s*|\s+)(?:-?\d+|\[\s*-?\d+"
+                            r"(?:[\s,]+-?\d+)*\s*\]))*\s*\}", cell) or "".join(str(b.get("Inputs", "")).split()) != "".join(cell.split()):
+            continue
+        flat_text = re.sub(r"\[[^\]]*\]", "0", cell[1:-1].strip())
+        if ";" in flat_text and re.search(r"[,\s]", re.sub(r"\s*;\s*", ";", flat_text)):
+            continue   # rows and columns
+        ports = [[int(v) for v in re.findall(r"-?\d+", e)] for e in re.findall(r"\[[^\]]*\]|-?\d+", cell[1:-1])]
+        flat = [v for e in ports for v in e]
+        if len(flat) == len(ports) and ot not in (back, first):
+            continue
+        t_ = sink(n) if ot == back else "Inherit: Same as first input" if ot == first else b.get("OutDataTypeStr")
+        extra = str(b.get("DataPortForDefault", "Last data port")).strip() == "Additional data port"
+        ins = {ln.get("dport", 1): ln for ln in lines if ln.get("dst") == n}
+        if not 2 <= len(ports) <= 5 or len(set(flat)) != len(flat) or not all(-3 <= v <= 11 for v in flat) or \
+                ot == back and not t_ or b.get("DiagnosticForDefault") not in ("None", "Warning") or \
+                sorted(map(str, ins)) != sorted(str(k) for k in range(1, len(ports) + extra + 2)) or \
+                sum(1 for ln in lines if ln.get("dst") == n) != len(ins):
+            continue
+        text = "{%s}" % ",".join(map(str, flat))
+        new[n] = dict(b, Inputs=text, DataPortIndices=text, _MpsRule="first" if ot == first else "ports")
+        if t_ is not None:
+            new[n]["OutDataTypeStr"] = t_
+        ins = {int(k): ln for k, ln in ins.items()}
+        order = [ins[1]] + [ins[2 + k] for k, e in enumerate(ports) for _ in e] + ([ins[len(ports) + 2]] if extra else [])
+        drop.add(n)
+        add += [dict(ln, dport=k) for k, ln in enumerate(order, 1)]
+    if not new:
+        return spec
+    return dict(spec, blocks={n: new.get(n, b) for n, b in blocks.items()}, lines=[ln for ln in lines if ln.get("dst") not in drop] + add)
 
 
 def canonicalize_design(design):
@@ -1873,7 +2149,7 @@ def resolve_enums(bt, user, where):
             if v.lower() in ("on", "off"):
                 out[k] = v.lower()
             elif v.strip().lower() in ("on", "off", "yes", "no") or v.strip().lower() == "of":
-                # ('of' -- Simulink takes the unique prefix as off)
+                # ('of' -- recordings: Simulink takes the unique prefix as off)
                 # surrounding spaces, or 'yes' / 'no' (Simulink reads 'yes' as on) -- not modelled
                 raise GraphError("UNSUPPORTED", "%s.%s" % (where, k), "%s %s=%r is not supported here; write 'on' "
                                  "or 'off'" % (bt, k, v))
@@ -1891,7 +2167,7 @@ CODEGEN_STATE = frozenset(("RTWStateStorageTypeQualifier", "CodeGenStateStorageT
                            "StateStorageClass", "StateSignalObject"))
 STATEFUL = ("UnitDelay", "Delay", "DiscreteIntegrator", "DiscreteFir", "DiscreteTransferFcn", "DiscreteFilter",
             "Memory", "TappedDelay")
-# values of "no effect" parameters that stop the model
+# recordings (Simulink R2026b, designs): values of "no effect" parameters that stop the model
 STOPPING_VALUES = {
     "VarSizeSig": (("Yes",), "UNSUPPORTED", "variable-size signals are not supported (Simulink cannot propagate a "
                    "variable size from a fixed-size source)"),
@@ -1907,13 +2183,13 @@ DESIGN_RANGE_RE = re.compile(r"^(OutMin|OutMax|ParamMin|ParamMax|CoefMin|CoefMax
                              r"BreakpointsForDimension\d+(Min|Max))$")
 
 
-# 'Inherit: Keep LSB' on a Sum is run by Simulink; rules a block does not offer stay BAD_TYPE
+# recordings: 'Inherit: Keep LSB' on a Sum is run by Simulink; rules a block does not offer stay BAD_TYPE
 # ('Inherit: Same as first input' on a Gain), so only the Sum / Product word-length rules are listed
 TYPE_INHERIT_RULES = ("Inherit: Keep MSB", "Inherit: Keep LSB", "Inherit: Match scaling")
 
 
 def _type_text_error(loc, v):
-    """A data type written as a MATLAB type expression Simulink evaluates (fixdt('double'),
+    """recordings: a data type written as a MATLAB type expression Simulink evaluates (fixdt('double'),
     float('single'), numerictype('double'), fixdt('int8') ...) is a valid design the engine does not take
     (UNSUPPORTED, not_supported); other strings stay BAD_TYPE (a malformed request)."""
     if isinstance(v, str) and TYPE_SLOPE_RE.match(v):
@@ -1961,8 +2237,8 @@ def word_class(w):
     return next((c for c in (8, 16, 32, 64) if w <= c), w)
 
 
-SUM_RULE_FL_MAX = 300   # ASIC/FPGA internal-rule Sums: fraction lengths beyond this are not verified
-DIV_NET_EXP = (-128, 426)   # net scaling exponents of the verified divisions
+SUM_RULE_FL_MAX = 300   # ASIC/FPGA internal-rule Sums: fraction lengths beyond this are not recorded
+DIV_NET_EXP = (-128, 426)   # net scaling exponents of the recorded divisions (recordings etc.)
 BACKPROP = "Inherit: Inherit via back propagation"
 SAME_ACC = "Inherit: Same as accumulator"
 SEED_TRIALS = 64  # choice sequences tried when several blocks could start an inherited-type cycle
@@ -1997,15 +2273,16 @@ def _lower_prelookup(blocks, lines):
 
 
 def state_port_refusal(src):
-    """Integrator state port fed back through a Gain: the evaluation ignored the integrator's
+    """recordings (refuse this shape first): the evaluation ignored the integrator's
     SaturateOnIntegerOverflow, the Gain's saturation, rounding mode and sample time. Also raised before the vector
     lowering reads the line (a Mux elsewhere in the design gave INTERNAL on sport 'state')."""
     return GraphError("UNSUPPORTED", "design.blocks.%s.ShowStatePort" % src, "the integrator state port is not "
                       "supported (the state-port feedback through a Gain was not reproduced for every "
-                      "parameter of the integrator and the Gain); take the integrator output instead")
+                      "parameter of the integrator and the Gain); take the integrator output instead, or record the "
+                      "shape with each of those parameters to open it")
 
 
-# the verified state-port designs (each also with the Gain's output on a root Outport):
+# the state-port recordings (24 designs, each also with the Gain's output on a root Outport): the recorded
 # (integrator input type, gainval, IntegratorMethod, ExternalReset, Gain value, ASIC/FPGA) tuples
 STATEPORT_TUPLES = frozenset([
     ((1, 16, 8), "0.5", "Accumulation: Forward Euler", "rising", "1/2", False),
@@ -2096,10 +2373,10 @@ def _lower_dti_statefb(blocks, lines):
             why_ = _stateport_param_gate(bd, bg, [x for x in into if x.get("dst") != d], blocks)
             if why_:
                 raise GraphError("UNSUPPORTED", where + ".ShowStatePort", "integrator state-port feedback: %s is not "
-                                 "supported yet (supported are the defaults of both blocks: integrator "
+                                 "recorded (the recordings keep the defaults of both blocks: integrator "
                                  "saturation off, rounding Floor, inherited sample time; Gain rounding Floor, "
                                  "saturation off, inherited sample time and parameter type, element-wise; other Gain "
-                                 "destinations only root Outports)" % why_)
+                                 "destinations only root Outports); record a design of this shape to open it" % why_)
         if not ok:
             raise GraphError("UNSUPPORTED", where + ".ShowStatePort", "the integrator state port is supported only "
                              "as recorded: Forward Euler with a reset (rising / falling / either / level) and an external "
@@ -2124,6 +2401,44 @@ class GraphError(Exception):
         self.code, self.where, self.message = code, where, message
 
 
+def no_duplicate_keys(pairs):
+    """json object_pairs_hook for requests: a key given twice in one object is a request error (the strict request
+    contract), not silently resolved to its last value"""
+    seen = {}
+    for key, value in pairs:
+        if key in seen:
+            raise GraphError("BAD_JSON", "stdin", "duplicate key %r in a JSON object of the request" % key)
+        seen[key] = value
+    return seen
+
+
+def exact_value(v):
+    """a value made of stored integers, never rounded on the way out: a double where it holds the value, else a whole number, else its decimal digits
+    as text (9007199254740993 was shown as ...992)"""
+    try:
+        if float(v) == v:
+            return float(v)
+    except OverflowError:
+        pass
+    if v.denominator == 1:
+        return int(v)
+    k = 0
+    while v.denominator % 2 ** (k + 1) == 0:
+        k += 1
+    if v.denominator != 2 ** k:
+        return "%d/%d" % (v.numerator, v.denominator)
+    digits = str(abs(v.numerator) * 5 ** k).rjust(k + 1, "0")
+    return "%s%s.%s" % ("-" if v < 0 else "", digits[:-k], digits[-k:])
+
+
+CURRENT = None   # the block whose value a run with diagnostics computes now
+
+
+def no_constant(word):
+    """json parse_constant for requests: NaN and Infinity are no JSON"""
+    raise GraphError("BAD_JSON", "stdin", "%s is not a JSON number" % word)
+
+
 def _ninputs(btype, p, where):
     for k in REQUIRED.get(btype, ()):
         if k == "h" and btype in ("FIRDecimation", "FIRInterpolation") and p.get("FilterSource") == "Auto":
@@ -2143,23 +2458,23 @@ def _ninputs(btype, p, where):
             raise GraphError("MISSING_FIELD", "%s.%s" % (where, k), "parameter %s is required for %s" % (k, btype))
     if btype in MR_BLOCKS:
         return 1
-    if btype in ("BitSlice", "BitConcat", "BitShift", "BitRotate", "BitSet", "BitClear"):   # engine/fxhdl.py
+    if btype in ("BitSlice", "BitConcat", "BitShift", "BitRotate", "BitSet", "BitClear"):   # recordings (fxhdl.py)
         import fxhdl
         return fxhdl.bit_ninputs(btype, p, where)
     if btype in ("Hold", "Gate"):
         return 2
-    if btype in ("PLCore", "PLInterp"):   # engine/fxprelookup.py: x; index, fraction
+    if btype in ("PLCore", "PLInterp"):   # recordings (engine/fxprelookup.py): x; index, fraction
         return 1 if btype == "PLCore" else (4 if '"dims": 2' in str(p.get("Params", "")) else 2)
-    if btype == "HDLFIRCore":   # engine/fxhdlfir.py: data, valid [, reset]
+    if btype == "HDLFIRCore":   # recordings (engine/fxhdlfir.py): data, valid [, reset]
         return 3 if '"ResetInputPort": "on"' in str(p.get("Params", "")) else 2
-    if btype == "RAMCore":   # engine/fxhdl.py _ram_deep: din, write address, write enable, port address
+    if btype == "RAMCore":   # recordings (engine/fxhdl.py _ram_deep): din, write address, write enable, port address
         return 4
-    if btype == "CordicCore":   # engine/fxcordic.py: re, im -- or magnitude, angle
+    if btype == "CordicCore":   # recordings (engine/fxcordic.py): re, im -- or magnitude, angle
         return 2
-    if btype == "NCOCore":   # engine/fxhdlnco.py: [increment,] valid
+    if btype == "NCOCore":   # recordings (engine/fxhdlnco.py): [increment,] valid
         import fxhdl
         return fxhdl.nco_ninputs(p)
-    if btype == "MLFn":   # (engine/fxhdl.py lowers a MATLAB Function block into one MLFn per output)
+    if btype == "MLFn":   # recordings (engine/fxhdl.py lowers a MATLAB Function block into one MLFn per output)
         import fxhdl
         return len(fxhdl.ml_inputs(p, where))
     if btype == "Trigonometry":
@@ -2211,8 +2526,8 @@ def _ninputs(btype, p, where):
         except ValueError:
             raise GraphError("BAD_PARAM", where + ".NumInputPorts", "number of inputs required")
         if not (1 <= n <= 1024):
-            # NumInputPorts 0 with the mask on -- Simulink refuses it
-            # at set_param (the engine once used one port and answered)
+            # recordings (one native run): NumInputPorts 0 with the mask on -- Simulink refused it
+            # at set_param, the engine used one port and answered
             raise GraphError("BAD_PARAM", where + ".NumInputPorts", "1..1024 inputs (NumInputPorts %d)" % n)
         if p.get("UseBitMask") == "on":
             n = 1
@@ -2256,15 +2571,36 @@ def _ninputs(btype, p, where):
                     raise GraphError("UNSUPPORTED", where + ".DataPortIndices", "DataPortIndices %r: only a cell of "
                                      "single integers, one per data port ({0,3,5}), is supported" % txt_)
                 raise GraphError("BAD_PARAM", where + ".DataPortIndices", "a list of integer indices, e.g. {0,3,5}")
+            dpi_ = str(p.get("DataPortIndices", "")).strip()
+            if dpi_.startswith("{") and dpi_.endswith("}"):
+                body_ = dpi_[1:-1].strip()
+                if "{" in body_ or "}" in body_ or re.search(r"(^\s*[,;])|([,;]\s*[,;])|([,;]\s*$)", body_):
+                    # independent review (native): a nested cell or an empty element (doubled comma) makes Simulink
+                    # stop (InvParamSetting / InvCaseConditions)
+                    raise GraphError("PORT_TYPE_INVALID", where + ".DataPortIndices", "DataPortIndices %r: Simulink "
+                                     "rejects a nested cell or an empty element here; write one integer per data "
+                                     "port, e.g. {0,3,5}" % dpi_)
+                rows_ = [r_ for r_ in re.split(r"[;\n]", body_) if r_.strip()]
+                if len(rows_) > 1 and any(len([x for x in re.split(r"[,\s]+", r_.strip()) if x]) > 1 for r_ in rows_):
+                    # independent review (native): a 2-D cell ({0,1;2,3}) is read in column order (0,2,1,3), not
+                    # in the written order - not supported
+                    raise GraphError("UNSUPPORTED", where + ".DataPortIndices", "DataPortIndices %r: a cell with "
+                                     "several rows and columns is not supported (Simulink reads it column by "
+                                     "column); write one row, e.g. {0,2,1,3}" % dpi_)
+            if p.get("DataPortIndices") is None:
+                # (refused as not recorded -- it had been reported as Simulink rejecting the numeric vector 'None')
+                raise GraphError("UNSUPPORTED", where + ".DataPortIndices", "MultiportSwitch with DataPortOrder "
+                                 "'Specify indices' and these DataPortIndices: not recorded")
             if not str(p.get("DataPortIndices", "")).strip().startswith("{"):
-                # a numeric vector ([7 9]) is rejected (InvCaseConditions); the
+                # recordings (18 / 18): a numeric vector ([7 9]) is rejected (InvCaseConditions); the
                 # cell form {7,9} runs
                 raise GraphError("PORT_TYPE_INVALID", where + ".DataPortIndices", "DataPortIndices %r: Simulink "
                                  "rejects a numeric vector here (Simulink:blocks:InvCaseConditions); write the "
                                  "indices as a cell, e.g. {%s}" % (p.get("DataPortIndices"), ",".join(map(str, ix))))
             if not ix or len(set(ix)) != len(ix):
                 raise GraphError("UNSUPPORTED", where + ".DataPortIndices", "distinct indices are recorded")
-            if str(p.get("Inputs", len(ix))).strip() != str(len(ix)):
+            if str(p.get("Inputs", len(ix))).strip() != str(len(ix)) and \
+                    "".join(str(p.get("Inputs", "")).split()) != "".join(str(p.get("DataPortIndices", "")).split()):
                 raise GraphError("UNSUPPORTED", where + ".Inputs", "Inputs %s with %d DataPortIndices is not recorded "
                                  "(set Inputs to the number of indices)" % (p.get("Inputs"), len(ix)))
             return 1 + len(ix) + (1 if p.get("DataPortForDefault") == "Additional data port" else 0)
@@ -2284,19 +2620,19 @@ def _ninputs(btype, p, where):
         txt = str(p["Inputs"]).strip()
         if txt and not txt.isdigit() and not set(txt) - set("*/"):
             if "/" in txt[:2] and txt[:2] == "//":
-                raise GraphError("UNSUPPORTED", where + ".Inputs", "'//' is not supported yet")
+                raise GraphError("UNSUPPORTED", where + ".Inputs", "'//' has no recordings coverage")
             if txt[0] == "/" and len(txt) > 2:
                 # with a leading division Simulink starts from u2 / u1 and rounds to
-                # the output type at every step; the engine computes 1 / u1 first -- refused
+                # the output type at every step; the engine computes 1 / u1 first (575 vs 154) -- refused
                 raise GraphError("UNSUPPORTED", where + ".Inputs", "Product %r: a leading division with more than "
                                  "two operands is evaluated differently; not supported" % txt)
             return len(txt)
     if btype == "RelationalOperator":
         op = str(p.get("Operator", "")).strip()
         if op == "isInf":
-            # this one-input operator was once refused as a malformed request ("input port
-            # 2 is not connected"); Simulink runs it -- isInf on fixed-point input is not verified (isNaN / isFinite
-            # are: rewritten to a Constant in Design.__init__)
+            # recordings (rox3): this one-input operator was refused as a malformed request ("input port
+            # 2 is not connected"); Simulink runs it -- isInf on fixed-point input is not recorded (isNaN / isFinite
+            # are, recordings: rewritten to a Constant in Design.__init__)
             raise GraphError("UNSUPPORTED", where + ".Operator", "Relational Operator %r (one input) is not supported: "
                              "Simulink's output for it has not been recorded; a fixed-point or boolean signal is never "
                              "Inf, so use a boolean Constant 0 instead" % op)
@@ -2343,7 +2679,7 @@ def _fixdt(text, where):
     if t is not None:
         s, w, f = t
         if s and w == 1:
-            # Simulink rejects a signed one-bit type (IllegalFixedPointDataType_signed_one_bit)
+            # recordings (F6): Simulink rejects a signed one-bit type (IllegalFixedPointDataType_signed_one_bit)
             raise GraphError("BAD_TYPE", where, "%s is a signed type of one bit, which Simulink does not allow; use "
                              "fixdt(1,2,...) or more bits, or an unsigned fixdt(0,1,...)" % text)
         if s not in (0, 1) or not (1 <= w <= MAX_WL) or (s and w < 2) or abs(f) > 4096:
@@ -2397,45 +2733,53 @@ def _ctok(fl_from, t, fm, wl_from):
     return "%d %d %d %d %d" % (sh, RMCODE[fm["rm"]], s, w, 1 if fm["om"] == "Saturate" else 0), ok, f62
 
 
-# the verified span of the accumulator Sum with typed exits, field by field (the values each field was verified with)
-SF_IN = {1: ({8, 12, 16}, {2, 4, 8}), 0: ({16}, {8})}          # sfix8_En4, sfix8_En2, sfix12_En4, sfix16_En8, ufix16_En8
-SF_EXIT1 = {1: (set(range(7, 18)) | {24, 32}, {2, 4, 8, 13, 16}), 0: ({16}, {8})}   # 7 .. 17, 24 and 32 bits
-SF_EXIT2 = {1: ({8, 12, 16, 24, 32}, {2, 4, 8, 16}), 0: ({16}, {8})}                # shape 2 / the conversion
+# recorded item c: the recorded span of the accumulator Sum with typed exits, field by field (the values each
+# field was recorded with; recordings)
+SF_IN = {1: ({8, 12, 16}, {2, 4, 8}), 0: ({16}, {8})}          # sfix8_En4; SF sfix8_En2 sfix12_En4 sfix16_En8 ufix16_En8
+SF_EXIT1 = {1: (set(range(7, 18)) | {24, 32}, {2, 4, 8, 13, 16}), 0: ({16}, {8})}   # bits; SF 8 .. 32
+SF_EXIT2 = {1: ({8, 12, 16, 24, 32}, {2, 4, 8, 16}), 0: ({16}, {8})}                # SF shape 2 / the conversion
 SF_CONFLICT_FL = {1, 2}                                         # sfix10_En1 against sfix10_En2
-# the span widened where two axis values are verified crossed; every value below was verified in a 2x2 with another
-# axis value, the rest stays locked.
-#   external inputs int16 (= fixdt(1,16,0)), fixdt(0,16,0), fixdt(1,16,14) x exits fixdt(1,32,16) / fixdt(1,32,0)
-#     (host; int16 and fixdt(1,16,14) also on ASIC/FPGA); builtin 'int32' exits (= fixdt(1,32,0)) x int16 /
-#     fixdt(1,16,8); these inputs with D's initial value 0.75 / -1.5 and Inputs '+-'
+# recordings (34 designs): the span widened where the recording crosses two axis
+# values (OPENINGS v2); every value below was recorded in a 2x2 with another axis value, the rest stays locked.
+#   A1-A8 / H1-H2: external inputs int16 (= fixdt(1,16,0)), fixdt(0,16,0), fixdt(1,16,14) x exits fixdt(1,32,16) /
+#     fixdt(1,32,0) (host; int16 and fixdt(1,16,14) also on ASIC/FPGA); A9-A10: builtin 'int32' exits (= fixdt(1,32,0))
+#     x int16 / fixdt(1,16,8); E1-E2: these inputs with D's initial value 0.75 / -1.5 and Inputs '+-'
 SF_IN_X = frozenset([(1, 16, 0), (0, 16, 0), (1, 16, 14)])
 SF_EXIT1_X = frozenset([(1, 32, 0)])
-#   RndMeth Nearest / Zero x the (input, exit) pairs below (the input finer than the exit), saturation off / on;
+#   B1-B6: RndMeth Nearest / Zero x the (input, exit) pairs below (the input finer than the exit), saturation off / on;
 #     two typed exits, no branch, '++', host -- locked to that
-#   two typed exits fixdt(1,32,16) with an internal-rule Gain branch, inputs int16 / fixdt(1,16,8), host
+#   D1-D2: two typed exits fixdt(1,32,16) with an internal-rule Gain branch, inputs int16 / fixdt(1,16,8), host
 SF_GAIN2_EXITS = frozenset([(1, 32, 16)])
 SF_GAIN2_IN = frozenset([(1, 16, 0), (1, 16, 8)])
 SF_RND_PAIRS = frozenset([((1, 16, 8), (1, 16, 4)), ((1, 16, 14), (1, 32, 10))])
 SF_RND_X = ("Nearest", "Zero")
-#   two typed exits of different types, input fixdt(1,16,8), host: Simulink rejects the model
+#   C1-C5: two typed exits of different types, input fixdt(1,16,8), host: Simulink rejects the model
 #     (OutputPortDataTypeMismatch + InputPortDataTypeMismatch) for both line orders and both name orders
 SF_CONFLICT_PAIRS = frozenset([frozenset([(1, 32, 16), (1, 16, 8)]), frozenset([(1, 32, 16), (1, 32, 12)])])
 SF_CONFLICT_IN = (1, 16, 8)
-# the builtin integer exit verified as a typed exit; other builtin names are not verified on this shape
+# the builtin integer exit recorded as a typed exit (A9-A10); other builtin names are not recorded on this shape
 SF_BUILTIN_EXITS = {"int32": (1, 32, 0)}
-# shape 1 (back propagation), the rule: B and D compile to the typed exit's type T at every verified point, then the
-# Sum is the fixed-point Sum with the explicit output T. Its verified axis crosses: external input x exit (full cross: sfix8_En2, sfix12_En4, sfix16_En8, ufix16_En8 x
+# shape 1 (back propagation), the rule: B and D compile to the typed exit's type T at every recorded point (110 runs,
+# no exception), then the Sum is the fixed-point Sum with the explicit output T. Its axes are crossed in the
+# recordings (OPENINGS v2): external input x exit (4 x 5 full cross: sfix8_En2, sfix12_En4, sfix16_En8, ufix16_En8 x
 # sfix12_En4, sfix16_En4, sfix24_En8, sfix32_En16, the input's own type), input signedness x fraction (int16,
 # sfix16_En8, uint16, ufix16_En8), exit word length x fraction (sfix12_En2, sfix12_En4, sfix16_En2, sfix16_En4),
-# input / exit x hardware (host, ASIC/FPGA). Interpolated inside the verified ranges only:
+# input / exit x hardware (host, ASIC/FPGA). Interpolated inside the recorded ranges only:
 #   signed input: word length 8 .. 16, fraction 0 .. 14 (sfix8_En2 .. sfix16_En14, int16); on the host 8 .. 24 bits
 #     (the same rule with one typed and one untyped Outport, host only: sfix18, sfix24 x exits sfix16_En12 / sfix20_En8,
 #     the accumulator capped at 32 bits on both sides of the cap); unsigned input: 16 bits, fraction 0 .. 8 (uint16,
 #     ufix16_En8; the unsigned word length was not varied);
 #   signed exit: word length 7 .. 32, fraction 0 .. 16 (sfix7_En2 .. sfix32_En16, int32); the unsigned exit only
-#     ufix16_En8.
+#     ufix16_En8 (one unsigned exit recorded).
 SF1_IN_RANGE = {1: (8, 16, 0, 14), 0: (16, 16, 0, 8)}
 SF1_IN_RANGE_HOST = {1: (8, 24, 0, 14), 0: (16, 16, 0, 8)}
 SF1_EXIT_RANGE = {1: (7, 32, 0, 16)}
+# the single-typed-exit accumulator (shape 1:
+# one typed Outport, no branch, '++', Floor, host): its Sum and Unit Delay compile to the exit type T and the words are
+# k * cast_Floor(x, T) mod 2^wl, for every input / exit type of the grid (77 / 77 equal, nonzero inputs with wraps) --
+# the ranges below are the grid's; types equal to a built-in integer (fraction 0, 8 / 16 / 32 / 64 bits) excluded
+SF1_GRID_IN = {1: (2, 64, 0, 63), 0: (1, 64, 0, 63)}
+SF1_GRID_EXIT = {1: (2, 64, 0, 63), 0: (1, 64, 0, 63)}
 
 
 def _sf1_range(t, rng):
@@ -2445,27 +2789,28 @@ def _sf1_range(t, rng):
     a, b, c, d = rng[t[0]]
     return a <= t[1] <= b and c <= t[2] <= min(d, t[1] - 1)
 
-# the accumulator with an untyped and a typed Outport (host): verified typed exits and
+# recordings, the accumulator with an untyped and a typed Outport (host): recorded typed exits and
 # external inputs (each input with both exits)
-BF_B_TYPED_EXITS = frozenset([(1, 16, 12), (1, 20, 8)])
-BF_B_TYPED_INPUTS = frozenset([(1, 18, 0), (1, 12, 4), (1, 8, 7), (1, 24, 0), (1, 14, 13), (0, 16, 8)])
+ACC_MIXED_OUT_EXITS = frozenset([(1, 16, 12), (1, 20, 8)])
+ACC_MIXED_OUT_INPUTS = frozenset([(1, 18, 0), (1, 12, 4), (1, 8, 7), (1, 24, 0), (1, 14, 13), (0, 16, 8)])
 
 
-# the shape-1 accumulator x -> Sum('++', back propagation) <-> Unit Delay (initial condition 0), one typed Outport T and no other
+# recordings: the shape-1
+# accumulator x -> Sum('++', back propagation) <-> Unit Delay (initial condition 0), one typed Outport T and no other
 # branch, Floor, wrap, internal-rule accumulator. A full cross of 17 external inputs (unsigned 8 / 10 / 12 / 16 / 20 /
 # 24 / 32 bits with fractions 0 .. wl, among them fl = 0 and fl = wl; signed 14 .. 32 bits with fractions 0 .. 31) x
-# 6 exits x host / ASIC/FPGA: the Sum and the delay compile to T at every point (the same rule as above), and the
-# values are the fixed-point Sum with the explicit output T. The input axis is crossed with the exits below at every
-# verified input on both hardware kinds; inside the verified input span (signed and unsigned 8 .. 32 bits) the rule
-# does not change -- the host accumulator's 32-bit cap was verified on both sides. Only these exits are crossed with
-# these inputs; the other context axes ('+-', a non-zero initial condition, saturation, RndMeth, more typed exits, a
-# branch) only with the inputs of SF_IN / SF1_IN_RANGE
+# 6 exits x host / ASIC/FPGA: the Sum and the delay compile to T at every point (the rule of the older recordings,
+# 110 runs), and the values are the fixed-point Sum with the explicit output T. The input axis is crossed with the
+# exits below at every recorded input on both hardware kinds; inside the recorded input span (signed and unsigned
+# 8 .. 32 bits, with the older recordings' signed 8 .. 16 bits) the rule does not change -- the host accumulator's
+# 32-bit cap was recorded on both sides. Only these exits are crossed with the new inputs; the other context axes
+# ('+-', a non-zero initial condition, saturation, RndMeth, more typed exits, a branch) only with the older inputs
 SF_F_EXITS = frozenset([(1, 16, 4), (1, 32, 16), (1, 24, 20), (0, 16, 0), (0, 32, 16), (1, 40, 20)])
 SF_F_IN_RANGE = {1: (8, 32, 0, 31), 0: (8, 32, 0, 32)}
 
 
 def _sf_f_why(te, typed, extra, p, ic, words):
-    """None inside the verified span of the shape-1 accumulator (SF_F_EXITS, SF_F_IN_RANGE), else the first field
+    """None inside the request-F span of the shape-1 accumulator (SF_F_EXITS, SF_F_IN_RANGE), else the first field
     outside, as text."""
     if not isinstance(te, tuple) or te[0] not in SF_F_IN_RANGE or \
             not (SF_F_IN_RANGE[te[0]][0] <= te[1] <= SF_F_IN_RANGE[te[0]][1] and
@@ -2490,15 +2835,220 @@ def _sf_f_why(te, typed, extra, p, ic, words):
     return None
 
 
-def _sf_span(shape, te, typed, extra, p, words):
-    """None inside the verified span of the accumulator Sum with typed exits, else the first field outside, as text."""
+# recordings ( ACCBP grid, R2026b: 1,870 designs on the Mac, the same grid on Windows for the
+# compiled types -- 1,840 / 1,840 equal): x -> Sum B ('Inherit via back propagation') <-> Unit Delay D with the exit
+# taken from B (one typed Outport, or two of one type) or from D (one typed Outport). B and D compile to the exit's
+# type T at every recorded point (no exception); the values are the fixed-point Sum with the explicit output T. Axes:
+# external input signed 8 .. 64 bits (fractions 0, wl/2, wl-1), unsigned 8 .. 48 bits (0, wl/2); exits signed 7 .. 64
+# bits with fraction 2 .. wl/2, unsigned 16 .. 33 bits with fraction 0 .. wl/2; host and ASIC/FPGA; each of '+-', an
+# initial condition 0.75 or -1, saturation, Nearest, Zero recorded on its own (not combined). An initial condition
+# outside the exit type stops Simulink (fxpParameterOverflow), as the engine's own check does.
+SF_GRID_IN = {1: (8, 64), 0: (8, 48)}
+SF_GRID_EXIT = {1: (7, 64, 2), 0: (16, 33, 0)}
+
+
+def _sf_grid_why(shape, te, typed, extra, p, ic, words):
+    """None inside the ACCBP grid span of the back-propagated accumulator, else the first field outside, as text."""
+    if not isinstance(te, tuple) or te[0] not in SF_GRID_IN or not (
+            SF_GRID_IN[te[0]][0] <= te[1] <= SF_GRID_IN[te[0]][1] and
+            0 <= te[2] <= (te[1] - 1 if te[0] else te[1] // 2)):
+        return "external input %s (grid: signed 8 .. 64 bits, fraction 0 .. wl-1; unsigned 8 .. 48 bits, fraction " \
+            "0 .. wl/2)" % (_tstr(te) if isinstance(te, tuple) else te)
+    if extra or not typed or len(set(typed)) != 1 or len(typed) > (1 if shape == "S1d" else 2):
+        return "exits (grid: one typed Outport, or two of one type from the Sum, and no other branch)"
+    t = tuple(typed[0])
+    lo, hi, flo = SF_GRID_EXIT.get(t[0], (0, -1, 0))
+    if not (lo <= t[1] <= hi and flo <= t[2] <= t[1] // 2):
+        return "typed exit %s (grid: signed 7 .. 64 bits with fraction 2 .. wl/2, unsigned 16 .. 33 bits with " \
+            "fraction 0 .. wl/2)" % _tstr(t)
+    if str(p.get("AccumDataTypeStr", fc._INHERIT_RULE)).strip() != fc._INHERIT_RULE:
+        return "accumulator type (grid: the internal rule)"
+    ctx = []
+    signs = str(p.get("Inputs", "++")).replace("|", "").strip()
+    if signs not in ("++", "+-"):
+        return "Inputs %r (grid: '++', '+-')" % signs
+    if signs == "+-":
+        ctx.append("'+-'")
+    icv = str(ic).strip()
+    if icv not in ("0", "0.0", "0.75", "-1"):
+        return "Unit Delay InitialCondition %r (grid: 0, 0.75, -1)" % icv
+    if icv not in ("0", "0.0"):
+        ctx.append("initial condition")
+    if str(p.get("SaturateOnIntegerOverflow", "off")).strip() == "on":
+        ctx.append("saturation")
+    rnd = str(p.get("RndMeth", "Floor")).strip()
+    if rnd not in ("Floor", "Nearest", "Zero"):
+        return "RndMeth %s (grid: Floor, Nearest, Zero)" % rnd
+    if rnd != "Floor":
+        ctx.append("RndMeth %s" % rnd)
+    if len(ctx) > (0 if shape != "S1" else 1):
+        if shape != "S1":
+            return "%s with %s (grid: this shape recorded with '++', initial condition 0, Floor, wrap only)" % (
+                " and ".join(ctx), "the exit taken from the delay" if shape == "S1d" else "two typed exits")
+        return "%s together (grid: each recorded on its own)" % " and ".join(ctx)
+    if words not in ([], [8, 16, 32]):
+        return "hardware with native words %s (grid: 32-bit host, ASIC/FPGA)" % words
+    return None
+
+
+#
+# the same accumulator x -> Sum ('++' or '+-', back propagation) <-> Unit Delay (IC 0) -> one typed Outport T, any
+# RndMeth, saturation on or off, host or ASIC/FPGA: whenever the internal-rule accumulator holds the exact sum -- its
+# ideal type (sign if either side is signed, one carry bit over the larger integer part, the larger fraction) has at
+# most 32 bits -- the words are y_k = conv_T(x_k (+|-) y_{k-1}) with T's RndMeth and overflow mode: 190 / 190 such
+# designs bit-equal (fraction 0 .. wl on both sides, FL = WL on either or both, word lengths 1 .. 31). Wider ideal
+# sums trim the accumulator (23 of 322 differ from that form) and stay outside; so do fractions outside 0 .. wl.
+ACC_EXACT_BITS = 32
+# the ASIC / FPGA 3-D lookups of Design._lutnd_internal_grid(asic_wide=True): off
+# unless engine/fxgraph's command line switches them on for one request. handle() alone (exporting, certifying) and
+# every run an fxsim facade starts (saving, replays) keep the earlier refusal.
+ASIC_SAME_WIDE = contextvars.ContextVar("fxsim_asic_same_wide", default=False)
+
+
+_LUTND_SAME_ASIC_DOMAIN = None
+
+
+def _lutnd_same_asic_domain():
+    """engine/lutnd_same_asic_domain.json: (input type, output type, table type, RndMeth, SaturateOnIntegerOverflow,
+    UseLastTableValue), types resolved, of the ASIC / FPGA 3-D lookups with Same as output recorded in Simulink outside
+    the earlier rule, outputs under 32 bits -- the support domain of that opening. Values, breakpoints and stimulus are
+    not part of it."""
+    global _LUTND_SAME_ASIC_DOMAIN
+    if _LUTND_SAME_ASIC_DOMAIN is None:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "lutnd_same_asic_domain.json"), encoding="utf-8") as f:
+            _LUTND_SAME_ASIC_DOMAIN = {json.dumps(t) for t in json.load(f)}
+    return _LUTND_SAME_ASIC_DOMAIN
+
+
+_LUTND_SAME_ASIC32_DOMAIN = None
+
+
+def _lutnd_same_asic32_domain():
+    """engine/lutnd_same_asic32_domain.json: the same tuples for the recorded outputs of 32 bits, answered
+    by the C instruction LUTE."""
+    global _LUTND_SAME_ASIC32_DOMAIN
+    if _LUTND_SAME_ASIC32_DOMAIN is None:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "lutnd_same_asic32_domain.json"), encoding="utf-8") as f:
+            _LUTND_SAME_ASIC32_DOMAIN = {json.dumps(t) for t in json.load(f)}
+    return _LUTND_SAME_ASIC32_DOMAIN
+
+
+def asic_same_wide_admission(req, env):
+    """Whether this command-line request may use them: it names ASIC / FPGA itself, for any engine. The environment can
+    only take it away."""
+    hw = req.get("hw") if isinstance(req, dict) else None
+    return isinstance(hw, dict) and hw.get("ProdHWDeviceType") in ("ASIC/FPGA", "ASIC/FPGA->ASIC/FPGA") and \
+        env.get(LOOKUP_HITS_ENV) is None and env.get("FXSIM_TRUSTED_CALLER") is None
+
+
+ACC_EXACT_BITS_ASIC = 72
+
+
+def _minmax_auto_exit(p, inputs, sources, exit_type, nleft, words):
+    """ The type of a MinMax that takes its type by back
+    propagation from ONE automatic Outport and drives nothing else, or None outside the recorded form: two different
+    root Inports of one sample time, fixed-point, 4 to 32 bits, fraction 0 to the word length. Native BPEXIT_1 (85) and
+    AUTOEXIT_1 (32), 117 designs, and the review set: the type of the input with the larger native container
+    (8 / 16 / 32 bits by word length), on a tie the first port. The value follows the existing MinMax steps."""
+    if nleft != 1 or exit_type != "Inherit: auto" or words not in ([], [8, 16, 32]) or len(inputs) != 2 or \
+            any(q is None for q in sources) or \
+            str(sources[0].get("SampleTime", "-1")).strip() != str(sources[1].get("SampleTime", "-1")).strip():
+        return None
+    if str(p.get("InputSameDT", "off")).strip() != "off" or str(p.get("Function", "min")).strip() not in ("min", "max") or \
+            str(p.get("SaturateOnIntegerOverflow", "off")).strip() not in ("off", "on") or \
+            str(p.get("RndMeth", "Floor")).strip() not in ("Floor", "Ceiling", "Zero", "Nearest", "Round", "Convergent",
+                                                           "Simplest"):
+        return None
+    if not all(isinstance(t, tuple) and len(t) == 3 and 4 <= t[1] <= 32 and 0 <= t[2] <= t[1] for t in inputs):
+        return None
+    size = [8 if t[1] <= 8 else 16 if t[1] <= 16 else 32 for t in inputs]
+    return tuple(inputs[1] if size[1] > size[0] else inputs[0])
+
+
+def _acc_exact_why(te, typed, extra, p, words, ic0):
+    """None when the single-typed-exit accumulator is inside the exact-accumulator domain above, else the reason."""
+    if not ic0:
+        return "Unit Delay InitialCondition (recorded: 0)"
+    if extra or len(typed) != 1:
+        return "exits (recorded: one typed Outport, no other branch)"
+    t = typed[0]
+    if not (isinstance(te, tuple) and isinstance(t, tuple) and len(te) == 3 and len(t) == 3):
+        return "non-fixdt types"
+    if any(not (0 <= u[2] <= u[1]) for u in (te, t)):
+        return "a fraction length outside 0 .. word length"
+    if str(p.get("Inputs", "++")).replace("|", "").strip() not in ("++", "+-"):
+        return "Inputs (recorded: '++', '+-')"
+    if str(p.get("AccumDataTypeStr", fc._INHERIT_RULE)).strip() != fc._INHERIT_RULE:
+        return "accumulator type (recorded: the internal rule)"
+    if str(p.get("RndMeth", "Floor")).strip() not in ("Floor", "Ceiling", "Zero", "Nearest", "Round", "Convergent",
+                                                       "Simplest"):
+        return "RndMeth"
+    if str(p.get("SaturateOnIntegerOverflow", "off")).strip() not in ("on", "off"):
+        return "SaturateOnIntegerOverflow"
+    if words not in ([], [8, 16, 32]):
+        return "hardware with native words %s (recorded: 32-bit host, ASIC/FPGA)" % words
+    sgn = 1 if (te[0] or t[0]) else 0
+    ideal = sgn + max(te[1] - te[2] - te[0], t[1] - t[2] - t[0]) + 1 + max(te[2], t[2])
+    # (173, native ACC168_GRID_1 / _CHECK_1 + ACCWIDE_1: on ASIC/FPGA the sum stays exact beyond 32
+    # bits, 121 / 121 designs up to an ideal 127 bits, 111 of them at 33..72; on the host it does not -- capped / convert-
+    # first behaviour not identified -- so the host keeps 32)
+    if ideal > (ACC_EXACT_BITS_ASIC if words == [] else ACC_EXACT_BITS):
+        return "the exact accumulator needs %d bits (recorded exact up to %d)" % (
+            ideal, ACC_EXACT_BITS_ASIC if words == [] else ACC_EXACT_BITS)
+    return None
+
+
+def _acc_host_wide(te, typed, extra, p, words, ic0, ext_first):
+    """ Whether the single-typed-exit accumulator whose exact sum
+    needs more than 32 bits is inside the recorded host domain. The Sum step is the existing one; this only admits designs
+    where its internal-rule accumulator (fxcore._sum_acc_rule) gives the native words. External input on port 1, words of
+    1 to 64 bits. First recorded for (now every sign, rounding, saturation setting and both devices):
+      wrapping, any signs;
+      saturating with an unsigned input and '++';
+      saturating into 32 bits or more, one type signed, 34 needed bits or more, the accumulator being the exit type
+     ."""
+    if words not in ([8, 16, 32], []) or not ext_first:
+        return False
+    why = str(_acc_exact_why(te, typed, extra, p, words, ic0))
+    if why.startswith("a fraction length outside") and all(-8 <= u[2] <= u[1] + 8 for u in (te, typed[0])):
+        # up to 8 bits outside 0 .. word length: every other setting is still asked
+        def inner(u):
+            return (u[0], u[1], min(max(u[2], 0), u[1]))
+        why = str(_acc_exact_why(inner(te), [inner(typed[0])], extra, p, words, ic0))
+        why = "the exact accumulator needs" if why == "None" else why
+    if not why.startswith("the exact accumulator needs"):
+        return False
+    t = typed[0]
+    if not (1 <= te[1] <= 64 and 1 <= t[1] <= 64):
+        return False
+    sat = str(p.get("SaturateOnIntegerOverflow", "off")).strip() == "on"
+    signs = str(p.get("Inputs", "++")).replace("|", "").strip()
+    acc = tuple(fc._sum_acc_rule([te, t], signs, t, sat, words))
+    if max(u[1] + max(0, acc[2] - u[2]) for u in (te, t)) > VM_BITS or acc[1] + max(0, t[2] - acc[2]) > VM_BITS:
+        return False   # an aligned operand beyond the C core
+    # the whole class: fxcore._sum_acc_rule, which was not made from them, gives the native words of all 78
+    # public designs that stayed refused here (49 host, 29 ASIC / FPGA above 72 bits); an exact accumulator misses 5
+    return True
+
+
+def _sf_span(shape, te, typed, extra, p, words, ic0=False):
+    """None inside the recorded span of the item-c accumulator, else the first field outside, as text."""
     def fits(t, span):
         return isinstance(t, tuple) and t[0] in span and t[1] in span[t[0]][0] and t[2] in span[t[0]][1] and \
             0 <= t[2] < t[1]
     te = tuple(te) if isinstance(te, tuple) else te
     rnd_ = str(p.get("RndMeth", "Floor")).strip()
-    # the SF_RND_PAIRS pairs: two typed exits of one type, no branch
+    # the B1-B6 pairs: two typed exits of one type, no branch
     pair_ = (te, typed[0]) if len(typed) == 2 and len(set(typed)) == 1 and not extra else None
+    grid_ = (ic0 and shape == 1 and len(typed) == 1 and not extra and words == [8, 16, 32] and rnd_ == "Floor" and
+             str(p.get("Inputs", "++")).replace("|", "").strip() == "++" and
+             str(p.get("AccumDataTypeStr", fc._INHERIT_RULE)).strip() == fc._INHERIT_RULE and
+             _sf1_range(te, SF1_GRID_IN) and _sf1_range(typed[0], SF1_GRID_EXIT) and
+             not any(t_[2] == 0 and t_[1] in (8, 16, 32, 64) for t_ in (te, typed[0])))
+    # (the grid's integer-equivalent exits fixdt(0,16|32|64,0) log as a built-in integer class natively and are not
+    #  in it; such types keep the narrower recorded span below)
+    if grid_:
+        return None
     if not (fits(te, SF_IN) or (shape == 1 and (te in SF_IN_X or _sf1_range(
             te, SF1_IN_RANGE_HOST if words == [8, 16, 32] else SF1_IN_RANGE))) or (shape == 1 and pair_ in SF_RND_PAIRS)):
         return "external input %s (recorded: %s)" % (
@@ -2520,11 +3070,11 @@ def _sf_span(shape, te, typed, extra, p, words):
     if not typed:
         return None   # only the conversion (recorded with shape 1): the Sum takes the external input's type
     if len(set(typed)) > 1:
-        f03_ = len({t[1] for t in typed}) == 1 and \
+        same_wl_ = len({t[1] for t in typed}) == 1 and \
             all(t[0] == 1 and t[1] in SF_EXIT1[1][0] and t[2] in SF_CONFLICT_FL for t in typed)
         c_ = te == SF_CONFLICT_IN and frozenset(typed) in SF_CONFLICT_PAIRS and words == [8, 16, 32] and \
             rnd_ == "Floor"
-        if shape != 1 or len(typed) != 2 or extra or not (f03_ or c_):
+        if shape != 1 or len(typed) != 2 or extra or not (same_wl_ or c_):
             return "typed Outports %s (recorded with different types: two, without a branch -- one word length " \
                    "with fractions 1 and 2; with the input fixdt(1,16,8) on the host %s)" % (
                        ", ".join(_tstr(t) for t in typed), " or ".join(
@@ -2555,7 +3105,7 @@ def _tstr(t):
 
 def lut_ports(p):
     """{'T': n, 'B': m} for a 1-D Lookup Table whose table / breakpoints come from ports (the vector lowering's
-    _LutPorts, e.g. 'T5 B5'), in port order (u, then the table, then the breakpoints); {} otherwise."""
+    _LutPorts, e.g. 'recordings'), in port order (u, then the table, then the breakpoints); {} otherwise."""
     out = {}
     for tok in str(p.get("_LutPorts", "")).split():
         if tok[0] in "TBC":   # 'M' / 'N': a 2-D table's dimension sizes (lut_dims)
@@ -2603,7 +3153,7 @@ def _lut_port_values(p, ts, recs, nu=1):
 
 
 def _rec(t, n):
-    """Stored integer -> value record ({"bool": ..} or the integer with its type)."""
+    """Stored integer -> recordings-style value record."""
     if t == BOOL:
         return {"bool": int(n)}
     s, w, f = t
@@ -2644,13 +3194,14 @@ def _named_param_type(p, g, hw=None):
         raise GraphError("UNSUPPORTED", "ParamDataTypeStr", str(e))
 
 
-# blocks with no bit-exact model yet: refused explicitly (the
+# blocks with recordings data but no bit-exact model yet: refused explicitly (the
 # Trigonometric Function is answered for CORDIC atan2 only, _trig_check)
 PENDING_TYPES = {
-    "NCO": "NCO is not supported yet",
+    "MATLABFunction": "MATLAB Function blocks are not supported by this engine: build the function from blocks",
+    "NCO": "NCO is not supported yet ",
     # real Simulink blocks were answered as UNKNOWN_BLOCK_TYPE (a request error); they are blocks
-    # this engine does not support yet (Ground, Bias, Math, Tapped Delay and Signal Specification are lowered by
-    # engine/block_lowering.py)
+    # this engine does not support yet (recorded supports Ground, Bias, Math, Tapped Delay, Signal Specification:
+    # engine/block_lowering.py -- removed here at the merge of a previous version)
     "Terminator": "Terminator is not supported yet on this engine: leave the signal unconnected or end it in an "
                   "Outport",
     # further real Simulink blocks that were answered as UNKNOWN_BLOCK_TYPE (a request error)
@@ -2664,7 +3215,9 @@ PENDING_TYPES = {
     "Integrator": "Integrator is a continuous-time block (not supported): use a Discrete-Time Integrator",
     "Lookup_n-D": "Lookup_n-D is the .slx block type: in a JSON design write Lookup1D or Lookup2D",
     "Fcn": "Fcn (an expression block) is not supported yet on this engine: build the expression from blocks",
-    "SineCosineLookup": "Lookup Tables Sine / Cosine is not supported yet",
+    "SineCosineLookup": "Lookup Tables Sine / Cosine is not supported yet ",
+    # recorded next partitions, refused until recorded (recordings; Discrete Filter / Discrete
+    # Transfer Fcn: engine/fxiir.py)
     "SignalFromWorkspace": "Signal From Workspace is not supported in a JSON design: give the data as an Inport's "
                            "input (a saved .slx with it is read as an Inport)"}
 def sqrt_internal_rule_type(t, asic, words, rnd):
@@ -2695,9 +3248,10 @@ DTI_NEW_TYPES = ((1, 16, 8), (1, 12, 4), (1, 8, 2), (0, 12, 6), (1, 20, 12))   #
 # recorded (input type, gainval, method, reset, Gain value, hardware class) tuples (STATEPORT_TUPLES)
 STATEPORT_FEEDBACK = True
 PORT_PARAM_TYPES = ((1, 16, 8), (1, 12, 4), (0, 12, 6), (1, 8, 2), (1, 20, 12), (1, 16, 0))   # port-sourced
-# parameters (the first two host only, the rest host and ASIC)
+# parameters: recordings (the first two, host) and recordings (host and ASIC)
 DTI_WIDEN_TYPES = ((1, 32, 16), (0, 8, 4), (1, 24, 0), (1, 8, 0))   # inputs
-# Discrete-Time Integrator Integration: Forward Euler, a boolean external reset on port 2, internal initial condition 0, a full cross
+# recordings: Discrete-Time
+# Integrator Integration: Forward Euler, a boolean external reset on port 2, internal initial condition 0, a full cross
 # of ExternalReset x input type x explicit output (the input's own type, or widened to fixdt(s,32,16)) x gainval;
 # sample time 1, Floor, wrap, no limits. Only these cells: the input types are scattered points (no 2 x 2 of word
 # length and fraction) and the other fields were not varied
@@ -2706,8 +3260,75 @@ DTI_F_TYPES = ((0, 20, 16), (1, 12, 3), (1, 16, 0), (1, 20, 18))
 DTI_F_GAINS = (1.0, 0.5)
 
 
+# (native: 512 public Discrete-Time Integrator designs with an
+# external reset and / or an external initial condition, Mac R2026b) the engine's integrator kernel equals native on
+# 251 of the 252 designs it computes there; the one difference is Accumulation: Trapezoidal with a sampled-level
+# reset under Convergent rounding -- Trapezoidal with a sampled-level reset, and Trapezoidal with any reset under
+# Convergent, stay outside. Span: Integration / Accumulation x Forward / Backward Euler / Trapezoidal, reset none /
+# rising / falling / either / level / sampled level (boolean / int8 / uint8 port), internal or external initial
+# condition, fixdt input 4..32 bits with fraction 0..wl, gain 0.125 / 0.25 / 0.5 / 1 / 1.5 / 2 / 3, any RndMeth,
+# saturation, no output limits, outside feedback loops (checked by the caller), host or ASIC/FPGA
+DTI_RST_GAINS = (0.125, 0.25, 0.5, 1.0, 1.5, 2.0, 3.0)
+
+
+def _dti_rst_why(p, ts, hw):
+    """None when an integrator with an external reset / initial condition is inside the DTIRST span above."""
+    if not ts or not isinstance(ts[0], tuple) or not (4 <= ts[0][1] <= 32 and 0 <= ts[0][2] <= ts[0][1]):
+        return "input type"
+    meth = str(p.get("IntegratorMethod", "")).strip()
+    if meth not in ("Integration: Forward Euler", "Integration: Backward Euler", "Integration: Trapezoidal",
+                    "Accumulation: Forward Euler", "Accumulation: Backward Euler", "Accumulation: Trapezoidal"):
+        return "IntegratorMethod"
+    rst = str(p.get("ExternalReset", "none")).strip()
+    if rst not in ("none", "rising", "falling", "either", "level", "sampled level"):
+        return "ExternalReset"
+    try:
+        g = float(str(p.get("gainval", "1.0")).strip())
+    except ValueError:
+        return "gainval"
+    if g not in DTI_RST_GAINS:
+        return "gainval"
+    if str(p.get("LimitOutput", "off")).strip() == "on":
+        return "output limits"
+    if str(p.get("RndMeth", "Floor")).strip() not in ("Floor", "Ceiling", "Zero", "Nearest", "Round", "Convergent",
+                                                       "Simplest"):
+        return "RndMeth"
+    explicit_ = str(p.get("OutDataTypeStr", "")).strip().startswith("fixdt")
+    if meth.endswith("Trapezoidal") and explicit_:
+        return "Trapezoidal with an explicit output type (the kernel has no form for it)"
+    if meth.endswith("Backward Euler") and explicit_:
+        # BE increment (isolated, unsigned): an explicit output with Backward Euler takes the reset-path steps
+        # ( independent model: the recordings / _CHECK_1 limit-free explicit BE 65 / 65 words and warning
+        # presence / kind). Kept refused: an internal initial condition
+        # outside the output type, an external initial condition of another type than the output
+        ot_ = fc._named_type(str(p.get("OutDataTypeStr", "")).strip())
+        if not isinstance(ot_, tuple) or not (1 <= ot_[1] <= 32 and 0 <= ot_[2] <= ot_[1]):
+            return "explicit output type outside 1..32 bits / fraction 0..wl"
+        if str(p.get("InitialConditionSource", "internal")).strip() == "external":
+            ic_t = ts[-1] if len(ts) >= 2 else None
+            if tuple(ic_t or ()) != tuple(ot_):
+                return "external initial condition of type %s, not the output type" % (ic_t,)
+        else:
+            try:
+                ic_ = float(str(p.get("InitialCondition", "0")).strip())
+            except ValueError:
+                return "InitialCondition"
+            q_ = ic_ * 2 ** ot_[2]
+            lo_, hi_ = (-(1 << (ot_[1] - 1)), (1 << (ot_[1] - 1)) - 1) if ot_[0] else (0, (1 << ot_[1]) - 1)
+            # be3 (isolated, unsigned): an internal IC that only needs rounding to the output grid is answered (the
+            # engine quantises the parameter and reports it in parameter_quantization); one outside the range stays
+            # refused (IC overflow: d025 / d499 native errors)
+            if not lo_ - 1 < q_ < hi_ + 1:
+                return "InitialCondition outside the output type's range (overflow unrecorded)"
+    if meth.endswith("Trapezoidal") and rst == "sampled level":
+        return "Trapezoidal with a sampled-level reset (recorded different)"
+    if meth.endswith("Trapezoidal") and rst != "none" and str(p.get("RndMeth", "Floor")).strip() == "Convergent":
+        return "Trapezoidal with a reset under Convergent rounding (recorded different)"
+    return None
+
+
 def _dti_f_why(p, ts, hw):
-    """None inside the verified cells of the Discrete-Time Integrator with an external reset and an explicit output,
+    """None inside the request-F cells of the Discrete-Time Integrator with an external reset and an explicit output,
     else the first field outside, as text."""
     it = tuple(ts[0]) if ts and isinstance(ts[0], (tuple, list)) else None
     if it not in DTI_F_TYPES:
@@ -2737,11 +3358,21 @@ def _dti_f_why(p, ts, hw):
                                                        ts[1] if len(ts) > 1 else None)
     return None
 RESERVED_CHARS = ("\x1d", "\x1e", "\x1f")   # vector copies, multirate lowering, hidden C-core slots
-INTERNAL_PARAMS = ("_NDRule", "_Clamp", "_GateSteps", "_GateSlot", "_Tie", "_GainVec", "_ICSteps", "_DtiT", "_InWidths", "_OutWidths",
+def _exactly_even(values, t):
+    """ Whether breakpoints are evenly spaced to the last bit, as written (binary64) and, with a fixed-point
+    type t, as stored in it: Simulink checks both before and after the conversion."""
+    def even(v):
+        return len({b - a for a, b in zip(v, v[1:])}) <= 1
+    return even([float(v) for v in values]) and (
+        not isinstance(t, tuple) or even([fc._quant_param(v, *t) for v in values]))
+
+
+LUTND_APART = "Simulink takes another fraction length there"   # _lutnd_dims_outside
+INTERNAL_PARAMS = ("_MpsRule", "_MatGainBack", "_NDRule", "_ND2", "_Clamp", "_GateSteps", "_GateSlot", "_Tie", "_GainVec", "_ICSteps", "_DtiT", "_DtiGain", "_DtiSlope", "_DtiOpen", "_InWidths", "_OutWidths",
                    "_HalfGridIC", "_RlT", "_VecReduce", "_SelIdx", "_SFGain", "_SFGainOut", "_Pat", "_In", "_InCls", "_MatGain", "_MatGainOut", "_FracDefault", "_MatGainKey", "_ShiftRange", "_ShiftGeneral", "_MatKey", "_LutPorts", "_ColGain", "_FirCol", "_DlyWarn",
                    "_ComplexOutport", "_OorChecked", "_BoolIndexPorts")   # (the last two: fxhdl.dlut_entry)
 INTERNAL_TYPES = ("Hold", "Gate", "MLFn", "HDLFIRCore", "NCOCore", "CordicCore", "RAMCore", "PLCore", "PLInterp", "DelayPort",
-                  "DTIStateFB", "DTIStateFBGain", "PrelookupF")   # created only by the multirate lowering (engine/fxlower.py) and the HDL lowering (engine/fxhdl.py)
+                  "DTIStateFB", "DTIStateFBGain", "PrelookupF")   # created only by the multirate lowering (engine/fxlower.py) and the recorded lowering (engine/fxhdl.py)
 
 
 def ordered_ports(blocks, kind):
@@ -2818,11 +3449,20 @@ def bind_root_input_types(design, inputs, *, exporting=False):
     return dict(design, blocks={**blocks, **normalized}) if normalized else design
 
 
+# native: set_param stops with ParamUnknown, these blocks have no SampleTime (CompareToConstant and the two counters: _check_params)
+NO_SAMPLE_TIME = ("BitwiseOperator", "CICDecimation", "CICInterpolation", "CompareToZero", "DetectChange", "DetectDecrease",
+                  "DetectFallNegative", "DetectFallNonpositive", "DetectIncrease", "DetectRiseNonnegative", "DetectRisePositive",
+                  "Downsample", "ExtractBits", "FIRDecimation", "FIRInterpolation", "RateLimiter", "RateTransition", "ShiftArithmetic",
+                  "Upsample", "WrapToZero")
+
+
 def check_user_design(spec, where="design"):
     """User-facing entry points (CLIs): block names with the reserved control characters and the internal
     parameters that only the engine's own passes may set are refused."""
     if not isinstance(spec, dict) or not isinstance(spec.get("blocks"), dict):
         return
+    import parameter_door
+    parameter_door.check(spec, where)
     for key in spec:   # an engine-internal design key (parameter_bounds.VEC_KEY) is not user input
         if not isinstance(key, str) or any(ch in key for ch in RESERVED_CHARS):
             raise GraphError("BAD_PARAM", where, "design key %r contains a reserved control character "
@@ -2844,9 +3484,10 @@ def check_user_design(spec, where="design"):
         if isinstance(b, dict) and b.get("type") == "Delay" and \
                 str(b.get("DelayLengthSource", "Dialog")).strip() == "Input port" and \
                 str(b.get("DiagnosticForDelayLength", "None")).strip() not in ("None", "Warning"):
-            # ('Warning' is answered inside its verified span, checked once the types are known)
-            # with DiagnosticForDelayLength 'Error' Simulink stops when the port length leaves 0 .. limit, the engine
-            # clamped and answered; 'Error' is not verified here -- refused
+            # ('Warning' is answered inside its recorded span, checked once the types are known)
+            # the native minimal counterexample: with
+            # DiagnosticForDelayLength 'Error' Simulink stops when the port length leaves 0 .. limit, the engine
+            # clamped and answered; 'Error' / 'Warning' are not recorded here -- refused
             raise GraphError("UNSUPPORTED", "%s.blocks.%s.DiagnosticForDelayLength" % (where, name), "Delay %s with "
                              "the length from a port and DiagnosticForDelayLength %r: Simulink stops (Error) or "
                              "warns (Warning) when the port length leaves 0 .. DelayLengthUpperLimit; not recorded "
@@ -2864,6 +3505,9 @@ def check_user_design(spec, where="design"):
             if b["type"] in INTERNAL_TYPES:
                 raise GraphError("UNKNOWN_BLOCK_TYPE", "%s.blocks.%s.type" % (where, name), "%s is an internal block "
                                  "of the multirate lowering, not a model block" % b["type"])
+            if b["type"] in NO_SAMPLE_TIME and "SampleTime" in b:   # as written, before a lowering drops it
+                raise GraphError("BAD_PARAM", "%s.blocks.%s.SampleTime" % (where, name), "Simulink's block %s has no SampleTime; leave it "
+                                 "out, the block takes its rate from its input" % b["type"])
             for k in b:
                 if k in INTERNAL_PARAMS:
                     raise GraphError("BAD_PARAM", "%s.blocks.%s.%s" % (where, name, k), "internal parameter; "
@@ -2877,7 +3521,7 @@ def check_user_design(spec, where="design"):
     # enumerated options in their canonical spelling for every user-facing tool (fxgraph, fxopt, fxcodegen, fxcert):
     # the lowerings read the raw block (it ran at the fxgraph entry only)
     canonicalize_design(spec)
-    import option_validation   # popup options with surrounding spaces (not verified) are refused
+    import option_validation   # recorded popup sweep: popup options with surrounding spaces (not recorded)
     option_validation.check(spec)
 
 
@@ -3034,18 +3678,62 @@ class _TransposedDouble:
         return y
 
 
+# recordings ( transposed-FIR grid, R2026b on ASIC/FPGA: 216 designs, 'Direct form transposed' with
+# the inherited accumulator and state types and the library's output type (same as input); inputs sfix8_En6, sfix12_En10, sfix12_En0, sfix16_En14,
+# sfix16_En8, sfix20_En12, sfix24_En22, sfix32_En30; 2 .. 16 coefficients; coefficients inherited or fixdt(1,16,14);
+# products inherited or fixdt(1,32,24); Floor / wrap, Nearest / wrap, Zero / saturate): every one equal to the
+# engine's inherited-type rules (the ones the direct form uses). Answered inside that span only.
+DFIR_TR_ASIC = {"in_wl": (8, 32), "taps": (2, 16), "coef": ("Inherit: Same word length as input", "fixdt(1,16,14)"),
+                "prod": (None, "fixdt(1,32,24)"), "rs": (("Floor", "off"), ("Nearest", "off"), ("Zero", "on"))}
+
+
+def _dfir_tr_asic_why(p, t):
+    """None when a transposed Discrete FIR on ASIC/FPGA with inherited types lies inside the recorded span, else the
+    first field outside, as text."""
+    import fxcore as fc_
+    D = DFIR_TR_ASIC
+    if not (isinstance(t, tuple) and t[0] == 1 and D["in_wl"][0] <= t[1] <= D["in_wl"][1] and 0 <= t[2] <= t[1] - 2):
+        return "input %s (recorded: signed 8 .. 32 bits, fraction 0 .. wl-2)" % (_tstr(t) if isinstance(t, tuple) else t)
+    n = len(fc_._dfir_coefs(p))
+    if not D["taps"][0] <= n <= D["taps"][1]:
+        return "%d coefficients (recorded: 2 .. 16)" % n
+    if str(p.get("CoefDataTypeStr", D["coef"][0])).strip() not in D["coef"]:
+        return "coefficient type %r (recorded: inherited, fixdt(1,16,14))" % p.get("CoefDataTypeStr")
+    pr = str(p.get("ProductDataTypeStr", fc_._INHERIT_RULE)).strip()
+    if pr not in (fc_._INHERIT_RULE, D["prod"][1]):
+        return "product type %r (recorded: the internal rule, fixdt(1,32,24))" % pr
+    for k, want in (("AccumDataTypeStr", fc_._INHERIT_RULE), ("StateDataTypeStr", "Inherit: Same as accumulator"),
+                    ("OutDataTypeStr", "Inherit: Same as input")):
+        if str(p.get(k, want)).strip() != want:
+            return "%s %r (recorded: %r)" % (k, p.get(k), want)
+    rs = (str(p.get("RndMeth", "Floor")).strip(), str(p.get("SaturateOnIntegerOverflow", "off")).strip())
+    if rs not in D["rs"]:
+        return "RndMeth %s with saturation %s (recorded: Floor / off, Nearest / off, Zero / on)" % rs
+    if str(p.get("InitialStates", "0")).strip() not in ("0", "0.0"):
+        return "InitialStates %r (recorded: 0)" % p.get("InitialStates")
+    return None
+
+
 def _dfir_sym_check(p, xt, where, words, asic=False):
-    """Symmetric structures: type combinations Simulink rejects. The tap sum must be signed when the input or the
+    """Symmetric structures: type combinations Simulink rejects (recordings with the
+    same identifier; all 355 recorded modules accepted). The tap sum must be signed when the input or the
     coefficients are; with an unsigned input and unsigned coefficients, a product by internal rule of negative
     coefficients is refused first (all types must be unsigned), then an antisymmetric tap sum by internal rule
     (a difference is signed) or any signed tap-sum / product / accumulator / state / output type."""
     coefs = fc._dfir_coefs(p)
     if len(coefs) == 1:
-        # Simulink refuses a symmetric or antisymmetric structure with one coefficient
-        # (Simulink:Parameters:InvParamSetting)
+        # recordings (the recorded sym2 / recordings): Simulink refuses a symmetric or
+        # antisymmetric structure with one coefficient (Simulink:Parameters:InvParamSetting --
+        # INDEX; recordings: the id was cited as Simulink:blocks:...)
         raise GraphError("PORT_TYPE_INVALID", where + ".FilterStructure", "%s with one coefficient: Simulink "
                          "rejects it (Simulink:Parameters:InvParamSetting); use Direct form or give at least two "
                          "coefficients" % p["FilterStructure"])
+    sg_ = -1 if "anti" in p["FilterStructure"] else 1
+    if any(a_ != sg_ * b_ for a_, b_ in zip(coefs, reversed(coefs))):
+        raise GraphError("UNSUPPORTED", where + ".Coefficients", "%s with a coefficient list that does not have that symmetry: the "
+                         "structure would use its first half only, and what Simulink does is not recorded; make the list exactly "
+                         "%s or use FilterStructure 'Direct form'" % (p["FilterStructure"], "antisymmetric (centre 0)" if sg_ < 0
+                                                                    else "symmetric"))
     ct_, pt, at, st, ot, tt = fc._dfir2_types(p, xt, coefs, words)
     if not xt[0] and not ct_[0] and p["ProductDataTypeStr"] == fc._INHERIT_RULE:
         # unsigned input and coefficients with the product by
@@ -3063,7 +3751,7 @@ def _dfir_sym_check(p, xt, where, words, asic=False):
         # DiscreteFirTapSumDataTypeMustBeSigned -- every recorded rejection with that id writes an unsigned tap-sum
         # type. Simulink runs the antisymmetric design when product, accumulator and output are signed, and stops
         # with DiscreteFirAllDataTypeMustBeSigned when one of them is not (the rule of every structure,
-        # _dfir_sign_check). Which tap-sum type Simulink then uses is not verified (no accepted design has an
+        # _dfir_sign_check). Which tap-sum type Simulink then uses is not recorded (no accepted recording has an
         # unsigned input with signed coefficients on these structures) -- not answered, and not called a Simulink
         # rejection.
         if p.get("TapSumDataTypeStr") == fc._INHERIT_RULE:
@@ -3094,14 +3782,15 @@ def _dfir_sym_check(p, xt, where, words, asic=False):
                          "(Simulink:blocks:DiscreteFirTapSumDataTypeMustBeSigned)")
     if bool(xt[0]) != bool(ct_[0]):
         # an input and a coefficient type of different signedness with a WRITTEN signed tap sum: no accepted
-        # design of these structures has that mix (signed inputs with a signed or inherited coefficient type, or
-        # unsigned inputs with the inherited, unsigned one). The sign rule of every structure is applied first (its
-        # rejections stay); what is left is not verified, so not answered. 'Direct form' is verified with both mixes.
+        # recording of these structures has that mix (signed inputs with a signed or inherited coefficient type, or
+        # unsigned inputs with the inherited, unsigned one). The recorded sign rule of every structure is applied
+        # first (its rejections stay); what is left is not recorded, so not answered. 'Direct form' is recorded with
+        # both mixes.
         _dfir_sign_check(p, xt, where, words)
         raise GraphError("UNSUPPORTED", where + ".CoefDataTypeStr", "%s with %s input (%s) and %s coefficient type "
-                         "(%s): not supported yet on this structure (supported: an input and a coefficient type "
+                         "(%s): not recorded on this structure (its recordings have an input and a coefficient type "
                          "of the same signedness); use FilterStructure 'Direct form' (the same filter; Direct form is "
-                         "supported with this sign mix)"
+                         "recorded with this sign mix)"
                          % (p["FilterStructure"], "a signed" if xt[0] else "an unsigned", _tstr(xt),
                             "a signed" if ct_[0] else "an unsigned", _tstr(ct_)))
     if not xt[0] and not ct_[0]:
@@ -3118,7 +3807,9 @@ def _dfir_sym_check(p, xt, where, words, asic=False):
 
 
 def _dfir_sign_check(p, xt, where, words):
-    """Every filter structure (direct form, transposed, symmetric and antisymmetric): with S = input or coefficient type signed, the
+    """Every filter structure (direct form, recordings: 84 / 84 with the same identifier, all 576 recorded direct-form modules accepted; transposed, symmetric
+    and antisymmetric: recordings, 9 / 9 rejections, all 355
+    recorded modules of those forms fit): with S = input or coefficient type signed, the
     product, accumulator and output types must all have signedness S (an input and coefficients of different
     signedness are fine, and the state type is not checked). Of the forms tried this is the only one with no false
     refusal."""
@@ -3233,30 +3924,34 @@ def _plan(cls, **kw):
         raise GraphError("INTERNAL", "design.blocks.%s" % kw.get("block"), str(e))
 
 
-# The 16-bit cell of a 1-D falling segment with table = intermediate type unsigned (with this gate lifted every
-# verified design of the cell is equal). It shared the 8-bit cell's condition, which refused signed inputs and
-# outputs here. Opened on the verified values (inputs x roundings x outputs crossed);
+# The 16-bit cell of a 1-D falling segment with table = intermediate type unsigned (replay,
+# r4: with this gate lifted every recorded design of the cell is equal -- recordings,
+# recordings inherited-fraction designs (12), recordings
+# (19), the recordings 16-bit cell (30 / 30)). It shared the 8-bit cell's condition, which
+# refused signed inputs and outputs here. Opened on the recorded values (inputs x roundings x outputs crossed);
 # the 8-bit cell, Simplest / Ceiling, explicit fraction types, UseLastTableValue on, 2-D and ASIC stay refused.
 LUT_UFALL16_TABLES = frozenset([(0, 16, 4), (0, 16, 8), (0, 16, 12)])
 LUT_UFALL16_INPUTS = frozenset([(1, 8, 4), (1, 12, 6), (1, 16, 8), (0, 10, 10)])
 
 
-# with the gate lifted every step of the tuples below is equal to the magnitude slope term (ref/fxcore.py lut1d_magnitude_slope); none of their new axis values (table uint16, inputs
+# recordings D : with the gate lifted every step of D1..D6, D9 and D10 is equal to the
+# magnitude slope term (ref/fxcore.py lut1d_magnitude_slope); none of their new axis values (table uint16, inputs
 # sfix16_En4 / ufix16_En14 / sfix12_En4, Simplest, UseLastTableValue on; in the 8-bit cell the unsigned inputs) is
 # recorded crossed with a second value of another axis, so each is opened on its recorded tuple only
-# (table = intermediate, input, output, RndMeth, UseLastTableValue). The two 8-bit cell tuples with a ufix10_En10
-# input are equal the same way. The 8-bit cell with signed inputs stays refused: the same tuple (table fixdt(0,8,2),
-# sfix8_En4, Floor) is equal in one design and differs in others
+# (table = intermediate, input, output, RndMeth, UseLastTableValue). recordings sp_02 / sp_03 xcont
+# (8-bit cell, ufix10_En10 input) are equal the same way. The 8-bit cell with signed inputs stays refused: the same
+# tuple (table fixdt(0,8,2), sfix8_En4, Floor) is equal in recordings fd_00 and differs in
+# recordings lu_000 / lu_048, and D7 / D8 differ
 LUT_UFALL_TUPLES = frozenset([
-    ((0, 16, 0), (1, 16, 4), (0, 16, 0), "Floor", "off"),
-    ((0, 16, 0), (1, 16, 4), (0, 16, 0), "Simplest", "off"),
-    ((0, 16, 8), (1, 12, 4), (0, 16, 8), "Nearest", "off"),
-    ((0, 16, 8), (1, 12, 4), (0, 16, 8), "Nearest", "on"),
-    ((0, 16, 0), (0, 16, 14), (0, 16, 0), "Simplest", "off"),
-    ((0, 8, 0), (0, 8, 0), (0, 8, 0), "Floor", "off"),
-    ((0, 8, 0), (0, 12, 0), (0, 8, 0), "Floor", "off"),
-    ((0, 8, 6), (0, 10, 10), (1, 16, 8), "Floor", "off"),
-    ((0, 8, 6), (0, 10, 10), (1, 16, 8), "Zero", "off"),
+    ((0, 16, 0), (1, 16, 4), (0, 16, 0), "Floor", "off"),       # D1
+    ((0, 16, 0), (1, 16, 4), (0, 16, 0), "Simplest", "off"),    # D2
+    ((0, 16, 8), (1, 12, 4), (0, 16, 8), "Nearest", "off"),     # D3
+    ((0, 16, 8), (1, 12, 4), (0, 16, 8), "Nearest", "on"),      # D4
+    ((0, 16, 0), (0, 16, 14), (0, 16, 0), "Simplest", "off"),   # D5
+    ((0, 8, 0), (0, 8, 0), (0, 8, 0), "Floor", "off"),          # D9
+    ((0, 8, 0), (0, 12, 0), (0, 8, 0), "Floor", "off"),         # D10
+    ((0, 8, 6), (0, 10, 10), (1, 16, 8), "Floor", "off"),       # recordings sp_02 xcont
+    ((0, 8, 6), (0, 10, 10), (1, 16, 8), "Zero", "off"),        # recordings sp_03 xcont
 ])
 
 
@@ -3276,10 +3971,11 @@ def _lut_ufall16_recorded(p, ts, dims, it, out_t):
             p.get("UseLastTableValue", "off") == "off")
 
 
-# The 8-bit cell "host, falling segment, unsigned table = intermediate type" of the 1-D linear point-slope table: the
-# rule differs from Simulink on part of the cell (tables fixdt(0,8,0 / 2 / 4 / 6), inputs sfix16_En4 / En8 / En12,
-# ufix16_En8, int16), which keeps the cell refused; the designs verified equal to Simulink (table = intermediate
-# fixdt(0,8,7), inputs ufix16_En16 / ufix16_En14, outputs fixdt(0,8,7) / fixdt(0,16,16), Floor / Nearest, crossed) are answered on that tuple set only
+# The 8-bit cell "host, falling segment, unsigned table = intermediate type" of the 1-D linear point-slope table: a
+# native slice (the recordings: 18 of 30 designs wrong, tables fixdt(0,8,0 / 2 / 4 / 6), inputs
+# sfix16_En4 / En8 / En12, ufix16_En8, int16) keeps the cell refused; the recorded designs equal to Simulink
+# (recorded lut1d_decreasing_unsigned exp8_t8_7_* / sin8_t8_7_*: table = intermediate fixdt(0,8,7), inputs ufix16_En16 /
+# ufix16_En14, outputs fixdt(0,8,7) / fixdt(0,16,16), Floor / Nearest, crossed) are answered on that tuple set only
 # (inherited fraction type, UseLastTableValue off, saturation off, InternalRulePriority Speed).
 LUT_UFALL8_TUPLES = frozenset((i, o, r) for i in ((0, 16, 16), (0, 16, 14)) for o in ((0, 8, 7), (0, 16, 16))
                               for r in ("Floor", "Nearest"))
@@ -3327,7 +4023,7 @@ def _lut_frac_source(p):
 
 
 def _lut_mode(p):
-    return {"Flat": 0, "Nearest": 1, "Linear point-slope": 2}[p["InterpMethod"]]
+    return {"Flat": 0, "Nearest": 1, "Linear point-slope": 2, "Linear Lagrange": 2}[p["InterpMethod"]]
 
 
 def _dti_ints(p, it, where="design.blocks", mode="error", notes=None):
@@ -3389,19 +4085,24 @@ def _dti_ints(p, it, where="design.blocks", mode="error", notes=None):
 _GAIN_SAME_DOMAIN = None
 
 
+_GAIN_SAME_SCALAR_EXPLICIT = frozenset(json.dumps([list(t), o]) for t, o in (
+    ((1, 8, 4), "fixdt(1,32,16)"), ((0, 8, 6), "fixdt(1,32,16)"), ((1, 16, 0), "fixdt(1,32,16)"),
+    ((1, 16, 15), "fixdt(1,32,16)"), ((1, 8, 4), "fixdt(1,16,10)")))
+
+
 def _gain_same_domain():
     global _GAIN_SAME_DOMAIN
     if _GAIN_SAME_DOMAIN is None:
         p_ = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gain_same_domain.json")
-        _GAIN_SAME_DOMAIN = set(json.load(open(p_))) if os.path.exists(p_) else set()
+        _GAIN_SAME_DOMAIN = set(json.load(open(p_, encoding="utf-8"))) if os.path.exists(p_) else set()
     return _GAIN_SAME_DOMAIN
 
 
-# 1-D, host, an explicit fraction type and an 8-bit intermediate type narrower than the 16-bit table: the verified
+# 1-D, host, an explicit fraction type and an 8-bit intermediate type narrower than the 16-bit table: the recorded
 # design keys (input, table, intermediate, output, FractionDataTypeStr, RndMeth, SaturateOnIntegerOverflow,
-# UseLastTableValue, breakpoint type; types as (s, w, f) triples, any spelling) answered equal to Simulink on every
-# step (a signed 8-bit intermediate: every rounding / saturation / ULT setting; an unsigned one: saturation off only
-# -- with saturation on, Simulink saturates the slope term and the designs differ, so those stay refused)
+# UseLastTableValue, breakpoint type; types as (s, w, f) triples, any spelling) answered equal to Simulink on every step of a recorded 867-step trace (a lookup audit's
+# smallit_signed8: every rounding / saturation / ULT setting; smallit_unsigned8: saturation off only -- with saturation
+# on, Simulink saturates the slope term and the recorded designs differ, so those stay refused)
 LUT1D_SMALL_IT_RECORDED = frozenset([
     ((1, 16, 8), (1, 16, 0), (0, 8, 0), (1, 16, 0), (0, 8, 7), 'Ceiling', 'off', 'off', 'Inherit: Same as corresponding input'),
     ((1, 16, 8), (1, 16, 0), (0, 8, 0), (1, 16, 0), (0, 8, 7), 'Convergent', 'off', 'off', 'Inherit: Same as corresponding input'),
@@ -3457,36 +4158,45 @@ class Design:
             raise GraphError("MISSING_FIELD", "design", "design object is required")
         if getattr(self, "_user_blocks0", None) is None:   # (as written, before any lowering: refusal text)
             self._user_blocks0 = dict(spec.get("blocks") or {}) if isinstance(spec.get("blocks"), dict) else {}
-        # a lowered block's left-out parameters are the library block's defaults (engine/fxhdl.py)
+        # a the extended blocks's left-out parameters are the library block's defaults (engine/fxhdl.py)
         import fxhdl as _fxh
-        spec = _fxh.with_library_defaults(spec)
-        # numeric parameters outside their verified range are refused first (engine/parameter_bounds.py)
+        spec = _fxh.with_library_defaults(rule_forms(spec))
+        # recorded numeric parameters outside their recorded range are refused first (engine/parameter_bounds.py)
         import parameter_bounds
         spec = parameter_bounds.normalize_ints(spec)   # int8(4), '2+3', '3.0' ... in the bit blocks' indices
         parameter_bounds.check(spec)
         if not hasattr(self, "_ext_user") or self._ext_user is None:
-            self._ext_user = parameter_bounds.user_blocks(spec)   # user blocks in parameter_bounds.WIDTHS, before lowering
+            self._ext_user = parameter_bounds.user_blocks(spec)   # the user's the extended blocks, before any lowering
             self._ext_params = parameter_bounds.user_params(spec)   # their parameters
+        import fxdelayrate
+        # delays between sample rates: a hold on every line between two rates
+        spec, self._rate_delays = fxdelayrate.lowered(spec, hw)
         # HDL library blocks: lowered into engine blocks every path supports (engine/fxhdl.py)
         import fxhdl
         self.hdl_info = None
         self._ram_auto = None
         self._ext_ports = dict(getattr(self, "_ext_ports", None) or {})
         self._ext_ports.update(spec.get(parameter_bounds.PORT_KEY) or {})
-        self._ext_pnotes = dict(spec.get(parameter_bounds.NOTES_KEY) or {})   # (engine/block_lowering.py)
+        self._ext_pnotes = dict(spec.get(parameter_bounds.NOTES_KEY) or {})   # recordings (engine/block_lowering.py)
         if fxhdl.has_hdl(spec):
             self.hw = hw
             # System RAMs whose address width is the address signal's (AddressBits 'Inherit: from address'): a
-            # provisional width until compile() knows the address type (engine/fxhdl.py ram_auto)
+            # provisional width until compile() knows the address type (engine/fxhdl.py recordings)
             self._ram_auto, spec = fxhdl.ram_auto_provisional(spec)
             keep_ = {k: spec[k] for k in ("same_types",) if k in spec}   # (not port_types: lowering renames ports)
             spec, self.hdl_info = fxhdl.lower(spec)
-            # the lowering returned the design without the vector pass's same_types (a Mux of different types was
-            # answered whenever one of the lowered blocks, e.g. a Zero-Order Hold, was in the design)
+            # the recorded lowering returned the design without the vector pass's same_types (a Mux of
+            # different types was answered whenever a the extended blocks, e.g. a Zero-Order Hold, was in the design)
             if "same_types" in keep_ and "same_types" not in spec and isinstance(keep_["same_types"], list):
-                # only groups whose blocks the lowering kept (naming removed blocks gave BAD_PARAM)
+                # only groups whose blocks the lowering kept (recordings named
+                # removed blocks -> BAD_PARAM)
                 bl_ = spec.get("blocks") or {}
-                g_ = [x for x in keep_["same_types"] if isinstance(x, dict) and
+                # an element that came through an identity block is its source's signal
+                al_ = (self.hdl_info or {}).get("alias") or {}
+                own_ = lambda y: al_[y][0] if y in al_ and al_[y][1] == 1 else y   # noqa: E731
+                g_ = [dict(x, blocks=[own_(y) if isinstance(y, str) else y for y in x.get("blocks") or []])
+                      if isinstance(x, dict) else x for x in keep_["same_types"]]
+                g_ = [x for x in g_ if isinstance(x, dict) and
                       all(isinstance(y, str) and y in bl_ for y in x.get("blocks") or [])]
                 if g_:
                     spec = dict(spec, same_types=g_)
@@ -3504,7 +4214,8 @@ class Design:
             raise GraphError("MISSING_FIELD", "design.lines", "lines list is required")
         _check_hw(hw)
         def _delay_own_block(b_):
-            # a Delay whose length / initial condition comes from a port, or with an enable port: its own block
+            # a Delay whose length / initial condition comes from a port, or with an enable port (recordings
+            # recordings): its own block
             return isinstance(b_, dict) and b_.get("type") == "Delay" and (
                 str(b_.get("DelayLengthSource", "Dialog")) == "Input port" or
                 str(b_.get("InitialConditionSource", "Dialog")) == "Input port" or
@@ -3519,7 +4230,7 @@ class Design:
         DRF = {"DetectRisePositive": ">", "DetectRiseNonnegative": ">=", "DetectFallNegative": "<",
                "DetectFallNonpositive": "<="}
         if any(isinstance(b_, dict) and b_.get("type") in DRF for b_ in blocks.values()):
-            # Detect Rise / Fall keeps
+            # recordings (40 designs, 37 run: every step recomputed): Detect Rise / Fall keeps
             # the previous comparison result u REL 0 in a delay of the output type whose initial value is vinit, and
             # outputs (u REL 0) AND NOT previous. Lowered here to Compare To Zero -> Unit Delay -> NOT -> AND; a vinit
             # outside the output type (uint8, -1) overflows the delay's initial condition as in Simulink
@@ -3562,7 +4273,8 @@ class Design:
             spec = dict(spec, blocks=blocks, lines=lines)
 
         def _neg_shift(b_):
-            # (host and ASIC, '-2', '-(3)', '-1*2', 'int8(-2)', '-2;', '[-1]'): a negative BitShiftNumber with direction Left / Right
+            # recordings (host) and recordings (32 designs, host and ASIC,
+            # '-2', '-(3)', '-1*2', 'int8(-2)', '-2;', '[-1]'): a negative BitShiftNumber with direction Left / Right
             # leaves the input unchanged (same type, same values)
             if not (isinstance(b_, dict) and b_.get("type") == "ShiftArithmetic" and
                     str(b_.get("BitShiftDirection", "Bidirectional")).strip() in ("Left", "Right")):   # (left out: the library's Bidirectional)
@@ -3575,13 +4287,20 @@ class Design:
                 t_ = t_[1:-1].strip()
             r_ = fc.matlab_int_expr(t_)
             return r_ is not None and r_[0].denominator == 1 and r_[0] < 0
+        for n_, b_ in blocks.items():
+            if _neg_shift(b_) and str(b_.get("DiagnosticForOORShift", "None")).strip().lower() == "error":
+                # native (a reader, B1): the net shift must be 0 .. 31 there, and Simulink stops, whatever CheckOORBitShift says
+                raise GraphError("UNSUPPORTED", "design.blocks.%s.DiagnosticForOORShift" % n_, "Shift Arithmetic DiagnosticForOORShift 'Error' with the "
+                                 "negative shift %s and direction %s: Simulink stops (Simulink:blocks:ShiftOutOfRange); use 'None' or 'Warning'"
+                                 % (b_.get("BitShiftNumber"), b_.get("BitShiftDirection")))
         if any(_neg_shift(b_) for b_ in blocks.values()):
             blocks = {n_: (dict(b_, BitShiftNumber="0") if _neg_shift(b_) else b_) for n_, b_ in blocks.items()}
             spec = dict(spec, blocks=blocks)
         if any(isinstance(b_, dict) and b_.get("type") == "RelationalOperator" and
                str(b_.get("Operator", "")).strip() in ("isNaN", "isFinite") for b_ in blocks.values()):
-            # (host and ASIC, fixed-point and boolean inputs): isNaN is always false and isFinite always true, boolean output, no warning -- the block becomes
-            # a boolean Constant (its input is not read). isInf is not verified: still refused
+            # recordings (12 designs host and ASIC, fixed-point and boolean
+            # inputs): isNaN is always false and isFinite always true, boolean output, no warning -- the block becomes
+            # a boolean Constant (its input is not read). isInf was not drawn in the recording: still refused
             blocks = dict(blocks)
             for n_, b_ in list(blocks.items()):
                 if isinstance(b_, dict) and b_.get("type") == "RelationalOperator" and \
@@ -3647,26 +4366,26 @@ class Design:
             if bt not in DEFAULTS:
                 # the message says what is accepted
                 import difflib
-                known = public_block_types()
+                import parameter_door
+                known = [t for t in public_block_types() if t not in parameter_door.OUT]
                 close = difflib.get_close_matches(str(bt), known, n=3, cutoff=0.5)
-                raise GraphError("UNKNOWN_BLOCK_TYPE", where + ".type", "unknown block type %r%s; accepted types: %s "
-                                 "(parameters of each: fxgraph request {\"catalogue\": true})"
+                raise GraphError("UNKNOWN_BLOCK_TYPE", where + ".type", "unknown block type %r%s; accepted types: %s"
                                  % (bt, " (did you mean %s?)" % " / ".join(close) if close else "", ", ".join(known)))
             p = dict(DEFAULTS[bt])
             if not any(ch in name for ch in RESERVED_CHARS):
                 # a left-out parameter of the user's block is the library's default; a block the engine's
-                # own lowerings create (an internal name) means the engine's default (e.g. the Repeat lowering's
+                # own lowerings create (an internal name) means the engine's default (recorded: the Repeat lowering's
                 # Upsample, the Bit Concat lowering's blocks)
                 p.update(JSON_LIBRARY_DEFAULTS.get(bt, {}))
             user = {k: _param_text(v, "%s.%s" % (where, k)) if not k.startswith("_") else v
                     for k, v in b.items() if k != "type"}
             if not any(ch in name for ch in RESERVED_CHARS) and bt not in INTERNAL_TYPES:
-                # (a block a lowering created carries the engine's own text -- the NCO core keeps its settings as
+                # (a block a lowering created carries the engine's own text -- recorded NCO core keeps its settings as
                 # JSON, double quotes and all; the user's block was read by these rules in canonicalize_design)
                 user = {k: v if (ENUM_OPTIONS.get((bt, k)) or ENUM_OPTIONS.get((None, k)) or k in ON_OFF_FLAGS)
                         else param_text_rules(bt, k, v, where) for k, v in user.items()}   
             if bt == "MultiportSwitch" and "zeroidx" in user and "DataPortOrder" not in user:
-                # (the legacy zeroidx, as in canonicalize_design)
+                # (the legacy zeroidx, as in canonicalize_design -- recordings)
                 z_ = str(user.pop("zeroidx")).strip().lower()
                 if z_ not in ("on", "off"):
                     raise GraphError("BAD_PARAM", where + ".zeroidx", "zeroidx must be 'on' or 'off'")
@@ -3686,12 +4405,19 @@ class Design:
                                      "'real'" % user["SignalType"])
                 raise GraphError("UNSUPPORTED", where + ".SignalType", "SignalType %r: the engine simulates real "
                                  "signals only; use 'auto' or 'real'" % user["SignalType"])
-            self.ignored_params[name] = sorted(_check_params(bt, user, where))
+            if bt == "Constant":
+                bp_ = _constant_best_precision(user, where)
+                if bp_ is not None:
+                    user["OutDataTypeStr"] = bp_
+            # a parameter whose omission is refused (it must be written out) is not "ignored", even where its one
+            # accepted value changes nothing
+            must_write_ = set(JSON_LIBRARY_UNSUPPORTED.get(bt, {})) | set(JSON_LIBRARY_UNRECORDED.get(bt, ()))
+            self.ignored_params[name] = sorted(k for k in _check_params(bt, user, where) if k not in must_write_)
             # the error reporting contract: the parameters the design left out and the values assumed for them (the Simulink
             # library defaults for a JSON design)
             self.assumed_defaults[name] = {k: p[k] for k in sorted(p) if k not in user and not k.startswith("_")}
             # inherited settings the result relies on but the engine reads with an in-code fallback
-            # (library dialog values)
+            # (recordings dialog values)
             for k, lib in REPORTED_LIBRARY_DEFAULTS.get(bt, {}).items():
                 if k not in user and k not in self.assumed_defaults[name]:
                     self.assumed_defaults[name][k] = lib
@@ -3704,8 +4430,9 @@ class Design:
                     raise GraphError("MISSING_FIELD", "%s.%s" % (where, k), "%s left out would take the library "
                                      "block's value, which is not recorded; write %s out" % (k, k))
             if bt == "Constant" and str(user.get("OutDataTypeStr", "")).strip() in ("", "Inherit: Inherit from 'Constant value'"):
-                # a typed literal 'int8(-3)' / 'uint16(7)' gives the Constant that integer class (MATLAB casts:
-                # round half away, saturate)
+                # recorded / recordings: a typed literal 'int8(-3)' / 'uint16(7)' gives the
+                # Constant that integer class (MATLAB casts: round half away, saturate); recording requested
+                #
                 m_ = re.match(r"^\s*(u?int(?:8|16|32))\s*\(.*\)\s*$", str(user.get("Value", "")))
                 r_ = fc.matlab_int_expr(str(user["Value"])) if m_ else None
                 if r_ is not None and r_[1] == m_.group(1):
@@ -3713,7 +4440,8 @@ class Design:
                     user["Value"] = str(int(r_[0]))
             if bt == "Constant" and str(user.get("Value", "")).strip() in ("true", "false") and \
                     str(user.get("OutDataTypeStr", "")).strip() in ("", "Inherit: Inherit from 'Constant value'"):
-                # a MATLAB logical literal makes an inherited-type Constant logical, i.e. boolean
+                # In 67 recorded Constant blocks, a MATLAB logical literal makes an inherited-type Constant
+                # logical, i.e. boolean (recording requested: recordings)
                 user["OutDataTypeStr"] = "boolean"
             if bt == "Constant" and str(user.get("OutDataTypeStr", "")).strip() == "boolean" and \
                     str(user.get("Value", "")).strip() in ("true", "false"):
@@ -3753,6 +4481,31 @@ class Design:
                             raise GraphError("BAD_PARAM", "%s.%s" % (where, k), str(e))
                         continue
                     c = fxnum.canonical(user[k], kind)
+                    if isinstance(c, fxnum.NumError) and c.code == "UNSUPPORTED" and bt == "Constant" and \
+                            k == "Value" and re.search(r"\b(exp|log2|log10|log|sin|cos|tan|atan)\s*\(|\^", user[k]):
+                        # the transcendental lane: only for an explicit fixed-point output type,
+                        # and only where a one-ULP difference in MATLAB's function results cannot change the stored
+                        # integer (fxnum.transcendental_constant); a double output stays refused
+                        m_ = re.match(r"^\s*fixdt\(\s*([01])\s*,\s*(\d+)\s*,\s*(-?\d+)\s*\)\s*$",
+                                      str(user.get("OutDataTypeStr", "")))
+                        if m_:
+                            v_, why_ = fxnum.transcendental_constant(user[k], *(int(g_) for g_ in m_.groups()))
+                            if v_ is not None:
+                                user[k] = repr(v_)
+                                continue
+                            c = fxnum.NumError("UNSUPPORTED", "%s (%s)" % (c.message, why_))
+                    if isinstance(c, fxnum.NumError) and bt == "Constant" and k == "Value" and NEW_RULES[0]:
+                        # an expression with class casts (int8(-9.5) - 1.5, single(1/3) ...), in MATLAB's arithmetic;
+                        # an inherited type takes the class of the result
+                        import fxconst
+                        r_ = fxconst.value(user[k])
+                        if r_ is not None:
+                            user[k] = str(r_[0]) if r_[1] in fxconst.INT else repr(r_[0])
+                            if str(user.get("OutDataTypeStr", "")).strip() in ("", "Inherit: Inherit from 'Constant value'"):
+                                user["OutDataTypeStr"] = "boolean" if r_[1] == "logical" else r_[1]
+                                if r_[1] == "logical":
+                                    user[k] = str(int(r_[0]))
+                            continue
                     if isinstance(c, fxnum.NumError):
                         if c.code == "BAD_PARAM" and (bt, k) in SIMULINK_ACCEPTS_NUMERIC:
                             # Simulink runs these (a non-integer counter limit, a vector gain);
@@ -3761,6 +4514,19 @@ class Design:
                                              "the engine does not support it)" % c.message)
                         raise GraphError(c.code, "%s.%s" % (where, k), c.message)
                     user[k] = c
+            if bt == "MultiportSwitch" and isinstance(user.get("Inputs"), str) and \
+                    user["Inputs"].strip().startswith("{") and \
+                    str(user.get("DataPortOrder", "")).strip() == "Specify indices" and \
+                    "".join(user["Inputs"].split()) == "".join(str(user.get("DataPortIndices", "")).split()):
+                # (_check_params) the cell in Inputs is the DataPortIndices text Simulink keeps there: the data
+                # ports are the indices; the count is read from DataPortIndices below
+                try:
+                    user["Inputs"] = str(len(fc.mps_indices(user)))
+                    user["_MpsCell"] = "1"
+                except ValueError:
+                    raise GraphError("UNSUPPORTED", "%s.DataPortIndices" % where, "DataPortIndices %r: only a cell of "
+                                     "single integers, one per data port ({0,3,5}), is supported"
+                                     % str(user.get("DataPortIndices")))
             if bt in PORT_COUNTS and PORT_COUNTS[bt][0] in user and isinstance(user[PORT_COUNTS[bt][0]], str):
                 k, ops = PORT_COUNTS[bt]
                 c = fxnum.port_count(user[k], ops)
@@ -3769,7 +4535,7 @@ class Design:
                 user[k] = c
             p.update(user)
             if bt in ("FIRDecimation", "FIRInterpolation"):
-                # a *DataTypeStr written without
+                # recordings (21 of 21): a *DataTypeStr written without
                 # its *Mode sets the mode in Simulink (a fixdt / integer name -> 'Binary point scaling', 'Inherit: X'
                 # -> 'X'); the engine kept the mode's library default and ignored the string -- silent wrong values
                 for mk, tk in (("firstCoeffMode", "firstCoeffDataTypeStr"), ("prodOutputMode", "prodOutputDataTypeStr"),
@@ -3777,7 +4543,7 @@ class Design:
                     if tk in user:
                         ts_ = str(user[tk]).strip()
                         if re.match(r"^u?int(8|16|32)$", ts_) or re.match(r"^fixdt\(\s*0\s*,", ts_):
-                            # an unsigned fixdt or a
+                            # recordings (25 cases): an unsigned fixdt or a
                             # built-in integer name is not a valid FIR Decimation / Interpolation type -- Simulink
                             # stops at set_param (UdtEvalsToUnsupportedFixdtSignMode / UdtInvBuiltin)
                             raise GraphError("PORT_TYPE_INVALID", "%s.%s" % (where, tk), "%s %s: %s %r is not "
@@ -3858,15 +4624,21 @@ class Design:
                                      "SampleTime %g to run the whole design at that period"
                                      % (x, period, loose[0], period, period, period))
                 for n in self.names:
+                    if self.btype[n] in ("DTIStateFB", "DTIStateFBGain") and \
+                            str(self.params[n].get("IntegratorMethod", "Integration")).startswith("Integration"):
+                        # (the recordings X8) the period enters the step and the type; recorded at 1 only
+                        raise GraphError("UNSUPPORTED", "design.blocks." + n + ".SampleTime", "a Discrete-Time Integrator "
+                                         "(integration) with state-port feedback at sample period %g: recorded at period 1 "
+                                         "only; run the design at period 1" % period)
                     if self.btype[n] == "DiscreteIntegrator":
                         self.params[n]["_DtiT"] = repr(period)
                     if self.btype[n] == "RateLimiter":
                         # Scale the slew limit by the sample period.
                         if period != 2:
                             raise GraphError("UNSUPPORTED", "design.blocks." + n + ".SampleTime", "Rate Limiter at "
-                                             "sample period %g: only periods 1 and 2 are supported (Simulink takes the "
+                                             "sample period %g: only periods 1 and 2 are recorded (Simulink takes the "
                                              "slew limits times the period, then into the input type); run the "
-                                             "design at period 1 or 2"
+                                             "design at period 1 or 2, or ask for a recording at this period"
                                              % period)
                         self.params[n]["_RlT"] = "2"
         elif any(self.btype[n] in ("RateLimiter", "DeadZone", "WrapToZero") for n in self.names) and \
@@ -3907,7 +4679,33 @@ class Design:
                 raise GraphError("BAD_CONNECTION", where, "%s input %d is driven twice" % (d, dp))
             self.src[d][dp - 1] = s
         for n in self.names:
+            sg_ = str(self.params[n].get("Inputs", "")).replace("|", "").strip()
+            if (self.btype[n] == "Sum" and self.nin[n] == 2 and re.fullmatch(r"[+-]{2}", sg_)
+                    and sum(x is None for x in self.src[n]) == 1):
+                # native recordings (a recording / MODEL2: 6 input types x signs x open port x 4 output types x
+                # saturation, 336 sims): a two-input Sum with one port left unconnected behaves as a one-input Sum
+                # of the connected port's sign -- the open port is a zero that does not widen the internal-rule type
+                k_ = 0 if self.src[n][0] is not None else 1
+                ow_, aw_ = (str(self.params[n].get(z_, "Inherit: Inherit via internal rule")).strip().startswith("Inherit")
+                            for z_ in ("OutDataTypeStr", "AccumDataTypeStr"))
+                if fc._asic(hw) and (ow_ or aw_) or aw_ and str(self.params[n].get("RndMeth", "Floor")).strip() not in (
+                        "Floor", "Simplest"):
+                    # (those records: host, Floor; a Ground block there gives another type)
+                    raise GraphError("UNSUPPORTED", "design.blocks." + n, "a Sum with an open input port and an inherited output or "
+                                     "accumulator type: recorded on the host with Floor only; connect a Constant 0 of the right "
+                                     "type, or write both types")
+                self.params[n]["Inputs"] = sg_[k_]
+                self.params[n]["_GroundedSum"] = True
+                self.src[n] = [self.src[n][k_]]
+                self.nin[n] = 1
             for k, s in enumerate(self.src[n]):
+                if s is None and self.btype[n] in ("Downsample", "Upsample", "FIRDecimation", "FIRInterpolation",
+                                                   "CICDecimation", "CICInterpolation"):
+                    # a review: an unconnected multirate DSP block stops Simulink (dspshared:block:
+                    # sampleTimeNotDiscrete in the recordings with an inherited root); that it grounds and runs is
+                    # not true here, and which error it gives in other designs is not recorded -- no claim
+                    raise GraphError("UNSUPPORTED", "design.blocks." + n, "input port %d of %s %s is not connected; "
+                                     "an unconnected %s is not recorded -- connect it" % (k + 1, self.btype[n], n, self.btype[n]))
                 if s is None:
                     # Simulink grounds an unconnected input (0) and runs the model; it is a
                     # design the engine does not take, not a malformed request
@@ -3962,8 +4760,8 @@ class Design:
                 # the two answers of an undetermined chain / exact choice (fxcore.minmax_exact_unsure), checked
                 # equal per step by MMCHK; unused otherwise
                 self.hidden += [_hid(n, "mmA"), _hid(n, "mmB")]
-            elif bt in HIDDEN_PARTS:  # C-core expansions of these block types
-                self.hidden += [_hid(n, t) for t in HIDDEN_PARTS[bt]]
+            elif bt in HIDDEN_P4B2:  # C-core expansions of these block types
+                self.hidden += [_hid(n, t) for t in HIDDEN_P4B2[bt]]
             elif bt in ("Switch", "MultiportSwitch"):   # boolean data ports on the C core: 0 and (u ~= 0) slots
                 self.hidden += [_hid(n, "bz"), _hid(n, "nz1"), _hid(n, "nz2"), _hid(n, "nz3")]
         # multirate lowering: stateful blocks of a slow domain advance their state only on their hits
@@ -4050,7 +4848,7 @@ class Design:
             if dti:
                 # Simulink runs a loop closed through a Forward Euler integrator (no direct
                 # feedthrough); the engine evaluates the integrator with its input of the same step -- not yet
-                # supported
+                # supported (the recorded 11 loop recordings are requested)
                 raise GraphError("UNSUPPORTED", "design.blocks." + dti[0], "a feedback loop closed only through a "
                                  "Discrete-Time Integrator (%s) is not supported yet: put a Unit Delay in the loop, "
                                  "or use an Accumulator form with a Unit Delay (loop: %s)"
@@ -4063,7 +4861,7 @@ class Design:
                                  "enable or external reset port (%s) is not supported (not recorded) (loop: %s)"
                                  % (dp_[0], ", ".join(cyc[:10])))
             if dp_ and not any(x in split for x in dp_) and self._dp_loop_shape(dp_, cyc):
-                # the verified accumulator loop through
+                # recordings (seven designs with feedback, every step equal): the recorded accumulator loop through
                 # a Delay with a dialog length and its initial condition from a port. The Delay's output never
                 # depends on its data input of the same step, so its readers need not wait for it; the types,
                 # lengths, hardware and Sum parameters are checked once the types are known (_dp_loop_check)
@@ -4142,7 +4940,7 @@ class Design:
             why = "the length from a port as well"
         if why:
             raise GraphError("UNSUPPORTED", where, "a feedback loop through Delay %s with its initial condition from "
-                             "a port: %s is not supported yet" % (n, why))
+                             "a port: %s is not recorded; record a design of this shape to open it" % (n, why))
 
     def _build_param_records(self):
         """Parameter records (engine/fxrecords.py): what the parameters alone fix, available without compiling."""
@@ -4248,7 +5046,7 @@ class Design:
     def _compile(self, in_types):
         r = self._compile_inner(in_types)
         import parameter_bounds
-        parameter_bounds.check_widths(self)   # verified word lengths (parameter_bounds.WIDTHS)
+        parameter_bounds.check_widths(self)   # recorded word lengths of recorded blocks (recordings policy)
         return r
 
     def _compile_inner(self, in_types):
@@ -4264,7 +5062,7 @@ class Design:
         if getattr(self, "hdl_info", None):
             import fxhdl
             fxhdl.pre_compile_checks(self, self.hdl_info, in_types)
-        self._resolve_types()   # loop seeds: every choice is tried there (name independence)
+        self._resolve_types()   # loop seeds: every choice is tried there (recordings name independence)
         if self._matgain_exact_rows():
             # the rows summed exactly: their element types changed -- resolve again from the Inports
             self.otype = {n: self.otype[n] for n in self.inports}
@@ -4275,6 +5073,9 @@ class Design:
         # the error reporting contract (_param_note); before _refuse_unrecorded, whose parameter checks note too (the dialog
         # initial value of a Delay with its length from a port was dropped)
         self.param_notes = dict(getattr(self, "_ext_pnotes", None) or {})
+        if self._rate_delays:
+            import fxdelayrate
+            fxdelayrate.check(self, self._rate_delays)
         self._refuse_unrecorded()
         self._check_param_ranges()
         self._matrix_gate()   # after the parameter checks: an overflowing matrix parameter is Simulink's own error
@@ -4291,12 +5092,13 @@ class Design:
         # (vm_wide) are computed with 128-bit arithmetic inside the 64-bit path
         store_fast = all(t == BOOL or t[1] + 1 <= FAST_BITS for t in self.otype.values())
         self.kern, self.vm_wide = {}, set()
+        self.vm_store_fast = True   # hidden results a block stores (FIR products, partial sums) fit int64 too
         for n in self.names:
             self.vm_fast = True
             self.kern[n] = self._kernel(n)
             if not self.vm_fast:
                 self.vm_wide.add(n)
-        self.vm_fast = store_fast
+        self.vm_fast = store_fast and self.vm_store_fast
         self._check_port_types()
 
     def _slope_types(self):
@@ -4326,9 +5128,112 @@ class Design:
                              "power of two); only fxgraph's simulation answers it -- this tool takes binary-point types "
                              "only" % (n, self.type_str(n)))
 
+    def _bp_far_push(self):
+        """Refuse a back-propagated source whose type Simulink takes from a block further on than this engine looks. Asked once every
+        type is known; by block types, wiring and data types only."""
+        was = getattr(self, "_bp_orig", {})
+        orig = {n for n in self.names if str((was.get(n) or self.params[n]).get("OutDataTypeStr", "")).strip() == BACKPROP}
+        if not orig:
+            return
+        dests = {}
+        for d in self.names:
+            for j, s in enumerate(self.src[d]):
+                if s is not None:
+                    dests.setdefault(s, []).append((d, j))
+        asic = fc._asic(self.hw)
+        # the user's Bias, Increment, Decrement and Math square: rewritten into a Sum or Product with a written type
+        # (block_lowering.typed_rewrite names its helpers "\x1d<block>/b/...")
+        made = {n[1:].rsplit("/b/", 1)[0] for n in self.names if n[:1] == "\x1d" and "/b/" in n}
+
+        def text(d):
+            return str((was.get(d) or self.params[d]).get("OutDataTypeStr", "Inherit")).strip()   # as the user wrote it
+
+        def passes(d):
+            return self.btype[d] in DELAYS + ("UnaryMinus", "RateTransition", "ZeroOrderHold", "Reshape") or self.btype[d] in ("Abs", "Saturation", "Memory") and \
+                text(d).startswith("Inherit")
+
+        def fixes(d):
+            """a block with an output type of its own; every other one may let a type pass (a list of those that
+            pass always misses one)"""
+            return self.btype[d] in ("Outport", "DataTypeConversion", "RelationalOperator", "LogicalOperator", "CompareToConstant",
+                                     "CompareToZero", "Switch", "MultiportSwitch") or d not in made and (
+                self.btype[d] == "Sum" and self.nin[d] >= 3 or not text(d).startswith("Inherit") and not passes(d))
+
+        def rule(d):
+            return d not in orig and text(d) in ("", "Inherit", fc._INHERIT_RULE)
+
+        def stop(n, d):
+            raise GraphError("UNSUPPORTED", "design.blocks.%s.OutDataTypeStr" % n, "%s takes its type by back propagation, and "
+                             "Simulink carries a type back to it from %s, further on in the design, or stops: this engine does not "
+                             "follow that; give %s an explicit output type" % (n, d, n))
+
+        def pushes(d, seen):
+            """a block of several inputs that reads the chain and another type"""
+            t_ = {self.otype.get(s) for s in self.src[d]}
+            if not text(d).startswith("Inherit"):   # its own written type pushes too (a recording)
+                t_.add(self.otype.get(d))
+            return any(s in seen for s in self.src[d]) and len(t_ - {None}) > 1
+        for n in sorted(orig):
+            if self.btype[n] == "Sum" or any(self.btype[c] in ("Switch", "MultiportSwitch") for c, _j in dests.get(n, ())):
+                # a loop: the accumulator itself, or the Switch that resets it
+                for c in [n] if self.btype[n] == "Sum" else [c for c, _j in dests.get(n, ()) if rule(c)]:
+                    if not self._on_cycle(c):
+                        continue
+                    seen, todo = {c}, [c]
+                    while todo:
+                        for d, j in dests.get(todo.pop(), ()):
+                            if d not in seen and d != n and not fixes(d) and not (self.btype[d] == "Sum" and self._on_cycle(d)):
+                                seen.add(d)
+                                todo.append(d)
+                    for d in self.names:
+                        many = self.btype[d] in ("Sum", "Product", "MinMax") and self.nin[d] >= 3
+                        ports = [s for j, s in enumerate(self.src[d]) if not (self.btype[d] == "Switch" and j == 1)]
+                        if d != c and (many or self.btype[d] in ("Switch", "MultiportSwitch")) and \
+                                any(s in seen and (s != n or self.btype[n] != "Sum") for s in ports) and \
+                                len({self.otype.get(s) for s in ports + ([] if text(d).startswith("Inherit") else [d])} -
+                                    {None}) > 1:
+                            stop(n, d)
+            if self.btype[n] in ("Sum", "Product", "MinMax"):
+                # (the recordings, x2_03 to 05) what is refused for a Constant there, is not known for these either
+                for d, j in dests.get(n, ()):
+                    if self.btype[d] == "Product" and (str(self.params[d].get("Inputs", "2")).replace("|", "")[j:j + 1] == "/" or
+                                                       self.btype[n] != "Sum" and (rule(d) or self.nin[d] >= 3 and pushes(d, {n}))):
+                        stop(n, d)
+            for c, _j in dests.get(n, ()):
+                if not (self.btype[c] == "Sum" and self.nin[c] == 2 or self.btype[c] == "MinMax") or not rule(c):
+                    continue
+                seen, todo = {c}, [c]
+                while todo:
+                    x = todo.pop()
+                    for d, _k in dests.get(x, ()):
+                        if self.btype[d] in ("Sum", "Product", "MinMax") and self.nin[d] >= 3:
+                            if (x != c or self.btype[c] == "MinMax") and (
+                                    pushes(d, seen) or asic and self.btype[c] == "Sum"):   # (there it stops at any type)
+                                stop(n, d)
+                        elif self.btype[d] in ("Switch", "MultiportSwitch"):
+                            if seen & made:   # (the older check of a Switch ends at those blocks)
+                                stop(n, d)
+                        elif self.btype[d] == "Outport":
+                            if asic and self.btype[c] == "Sum" and not text(d).startswith("Inherit") and (
+                                    len(dests[c]) > 1 or any(self.btype[z] != "UnitDelay" for z in seen - {c})):
+                                stop(n, d)
+                        elif d not in seen and not fixes(d):
+                            seen.add(d)
+                            todo.append(d)
+        els = {}
+        for n in orig:
+            if n.endswith("]") and "[" in n:
+                els.setdefault(n.rsplit("[", 1)[0], []).append(n)
+        for v, ns in sorted(els.items()):
+            if len({self.otype.get(n) for n in ns} - {None}) > 1:
+                raise GraphError("UNSUPPORTED", "design.blocks.%s.OutDataTypeStr" % v, "the elements of %s get different types by back "
+                                 "propagation: Simulink stops (one output port has one data type); give it an explicit output "
+                                 "type" % v)
+
     def _check_port_types(self):
         """A port's declared data type must be the compiled type of its signal (Simulink reports a data type
         mismatch otherwise; a port never converts)."""
+        self._bp_far_push()
         for gi_, (bs, where) in enumerate(getattr(self, "same_types", [])):
             ts_ = sorted({self.type_str(b) for b in bs})
             if len(ts_) > 1 and gi_ in getattr(self, "bus_outport_groups", set()):
@@ -4364,11 +5269,20 @@ class Design:
                 raise GraphError("TYPE_MISMATCH", where, "the port declares %s but its signal compiles to %s (a port "
                                  "does not convert: Simulink reports a data type mismatch)"
                                  % (v, self.type_str(b)))
+        import fxhanded   # after the mismatches Simulink reports itself
+        fxhanded.check(self, fc._asic(self.hw), self._unproven)
+
+    def _unproven(self, n, way):
+        v = n.lstrip("\x1d").split("/b/")[0]
+        raise GraphError("UNSUPPORTED", "design.blocks.%s.OutDataTypeStr" % v, "%s takes its type by back propagation through blocks that "
+                         "inherit theirs (%s): Simulink may carry a type back to it from further on in the design, or stop, and this "
+                         "arrangement of blocks, numbers of inputs and ports is not recorded; give %s an explicit output type" %
+                         (v, ", then ".join(way[:6]), v))
 
     def _matrix_gate(self):
         """a matrix-signal element (or a new vector collapse) is answered only
         for a recorded tuple -- block, shape, parameter shapes, collapse, input types, output type, hardware
-        (engine/matrix_domain.json)."""
+        (engine/matrix_domain.json, the regression check)."""
         for n in self.names:
             bt, p = self.btype[n], self.params[n]
             if "_MatKey" in p:
@@ -4388,7 +5302,7 @@ class Design:
                 if k_ not in _matrix_domain():
                     raise GraphError("UNSUPPORTED", "design.blocks." + n.split("[")[0], "%s on a matrix signal (or a "
                                      "collapse over a vector) with this shape, parameter shape, collapse, types and "
-                                     "hardware is not supported yet (engine/matrix_domain.json)"
+                                     "hardware is not recorded (engine/matrix_domain.json); record it to open it"
                                      % bt)
 
     def _check_param_ranges(self):
@@ -4446,6 +5360,13 @@ class Design:
                         # The inferred parameter inherits input signedness. A negative gain
                         # cannot be represented when that input is unsigned.
                         code_ = "PORT_TYPE_INVALID"   # ASIC/FPGA too (13 of 13)
+                        if int(-Fraction(float(str(v))) * (1 << 64) + Fraction(1, 2)) < (1 << (it_[1] - 1)):
+                            # a magnitude whose best precision is finer than 64 bits (-4.9e-324): native stores the
+                            # Constant analogue as zero at fraction length 1000, not an overflow -- not recorded
+                            raise GraphError("UNSUPPORTED", where + ".Gain", "Gain %s: the negative Gain %s is too "
+                                             "small for the recorded best-precision fraction lengths (up to 64) on "
+                                             "the unsigned input %s; Simulink may store it as zero" % (
+                                                 n, _fmt_num(float(str(v))), _tstr(tuple(it_))))
                         raise GraphError(code_, where + ".Gain", "Gain %s: Gain %s is negative, but with "
                                          "ParamDataTypeStr 'Inherit: Inherit via internal rule' the parameter takes "
                                          "the input's signedness and the input %s is unsigned%s; use a signed input or "
@@ -4453,7 +5374,7 @@ class Design:
                                              n, _fmt_num(float(str(v))), _tstr(tuple(it_)),
                                              " (Simulink stops with fxpParameterOverflow under its default diagnostics)"))
                 elif bt == "Saturation" and isinstance(ot, tuple) and not p.get("_Clamp"):
-                    # (_Clamp: the index clamp of the Direct Lookup lowering -- an engine construct, not a user
+                    # (_Clamp: the index clamp of recorded Direct Lookup lowering -- an engine construct, not a user
                     # parameter; past the index type's range it is a no-op at the bound)
                     for k in ("UpperLimit", "LowerLimit"):
                         v = str(p.get(k, "")).strip()
@@ -4477,8 +5398,8 @@ class Design:
                     # in sfix8_En8) stop Simulink with fxpParameterOverflow
                     for k in NL_PARAMS[bt]:
                         v_, what_ = self._nl_param_value(n, k)
-                        # (Simulink keeps a Rate Limiter's slew limits as double run-time parameters, so no
-                        # precision loss is reported
+                        # (Simulink keeps a Rate Limiter's slew limits as double run-time parameters --
+                        # every recording of the block -- so no precision loss is reported
                         # for them; the overflow check against the input type stays)
                         _param_overflow(v_, self.otype[self.src[n][0]], where + "." + k, what_, mode=self.pom,
                                         notes=None if k.endswith("SlewLimit") else getattr(self, "param_notes", None))
@@ -4572,8 +5493,10 @@ class Design:
 
     def _matgain_exact_rows(self):
         """Gain Matrix(K*u) into an unsigned 32-bit output whose products are integers (no fraction, so no shift into
-        the output fraction 0) of at most 24 bits: Simulink sums the row exactly and saturates / wraps once (the
-        per-product rule fails on them). The lowered row (fxvector._matgain_lower: element Gains rounded into the output, a chain of Sums in
+        the output fraction 0) of at most 24 bits: Simulink sums the row exactly and saturates / wraps once
+        (recordings,
+        recordings -- every such design; the per-product rule fails on
+        them). The lowered row (fxvector._matgain_lower: element Gains rounded into the output, a chain of Sums in
         the output type) is re-typed for this compile: each product kept exact, the partial sums in a signed type
         wide enough for the whole row, one cast into the output at the last Sum. The range predicate
         (engine/matgain_range.py) decides where this is answered. Returns True when a row was re-typed."""
@@ -4586,8 +5509,9 @@ class Design:
             p = self.params[g]
             if self.btype[g] != "Gain" or "_MatGain" not in p:
                 continue
-            ot = _fixdt(str(p.get("OutDataTypeStr", "")).strip(), "design.blocks.%s.OutDataTypeStr" % g) \
-                if str(p.get("OutDataTypeStr", "")).strip().startswith("fixdt") else None
+            import matgain_range as _mgr
+            ot_txt = _mgr.out_text(p.get("OutDataTypeStr", ""))   # uint32 is fixdt(0,32,0)
+            ot = _fixdt(ot_txt, "design.blocks.%s.OutDataTypeStr" % g) if ot_txt.startswith("fixdt") else None
             pt = _fixdt(str(p.get("ParamDataTypeStr", "")).strip(), "design.blocks.%s.ParamDataTypeStr" % g) \
                 if str(p.get("ParamDataTypeStr", "")).strip().startswith("fixdt") else None
             it = self.otype.get(self.src[g][0]) if self.src.get(g) else None
@@ -4622,7 +5546,8 @@ class Design:
         return changed
 
     def _refuse_unrecorded(self):
-        """Parameter values whose behaviour is not verified against MATLAB: refused."""
+        """Parameter values the engine used to accept although no recording shows the behaviour (parameter sweep
+        after recordings): refused until recorded."""
         for n in self.names:
             bt, p, where = self.btype[n], self.params[n], "design.blocks." + n
             if "_MatGain" in p and bt == "Sum":
@@ -4633,7 +5558,8 @@ class Design:
                 its = {self.otype.get(self.src[g][0]) for g in gs if self.src.get(g)}
                 pts = {str(self.params[g].get("ParamDataTypeStr", fc._INHERIT_RULE)).strip() for g in gs}
                 why = None
-                ot_mg = str(p.get("_MatGainOut", p.get("OutDataTypeStr"))).strip()
+                import matgain_range as _mgr_u
+                ot_mg = _mgr_u.out_text(p.get("_MatGainOut", p.get("OutDataTypeStr")))   # uint32 is fixdt(0,32,0)
                 sat_mg = str(p.get("SaturateOnIntegerOverflow", "off"))
                 rnd_mg = str(p.get("RndMeth", "Floor"))
                 user_ot = p.get("_MatGainOut")
@@ -4649,15 +5575,15 @@ class Design:
                         return outs_(its, ot_mg, sat_mg)
                 fam = [k for k, (ins_, pts_, outs_, rnds_, sats_) in self.MATGAIN_FAMILIES.items()
                        if its <= ins_ and pts <= pts_ and rnds_ is not None and rnd_mg in rnds_ and sat_mg in sats_ and
-                       _outs_ok(outs_) and (user_ot != "Inherit: Same as input" or k in ("family_105", "keypath"))]
+                       _outs_ok(outs_) and (user_ot != "Inherit: Same as input" or k in ("square_both_targets", "shapes_to_4x4"))]
                 if n_gains not in (4, 9):   # show 2x2 and 3x3 only
-                    fam = [k for k in fam if k != "family_105"]
+                    fam = [k for k in fam if k != "square_both_targets"]
                 if n_gains == 9:
-                    fam = [k for k in fam if k in self.MATGAIN_33]
+                    fam = [k for k in fam if k in self.MATGAIN_3X3]
                     if not fam:
                         why = "a 3x3 matrix and these types (3x3 is recorded in the two supported type families only)"
                 if n_gains == 16:   # 4x4: the recorded configuration only
-                    fam = [k for k in fam if k == "keypath"]
+                    fam = [k for k in fam if k == "shapes_to_4x4"]
                     if not fam:
                         why = 'a 4x4 matrix and these types (only one 4x4 configuration was recorded)'
                 key_ = p.get("_MatGainKey")
@@ -4665,7 +5591,7 @@ class Design:
                     pt_, ot0_, shp_ = json.loads(key_)
                     if json.dumps([list(next(iter(its))), str(pt_).strip(), str(ot0_).strip(), rnd_mg, sat_mg,
                                    bool(fc._asic(self.hw)), shp_]) in _matgain_domain():
-                        fam, why = ["basic_fill"], None   # this exact verified tuple
+                        fam, why = ["basic_fill"], None   # this exact recorded tuple (main)
                 it0_ = next(iter(its)) if len(its) == 1 else None
                 if pts == {fc._INHERIT_RULE} and ot_mg.startswith("fixdt") and _fixdt(ot_mg, where) == (0, 32, 0) and \
                         isinstance(it0_, tuple) and it0_[2] == 0:
@@ -4718,10 +5644,24 @@ class Design:
                     why = range_why or "input %s, ParamDataTypeStr %s, OutDataTypeStr %s, RndMeth %s, saturation %s" % (
                         ", ".join(_tstr(t) if isinstance(t, tuple) else str(t) for t in its), ", ".join(sorted(pts)),
                         ot_mg, rnd_mg, sat_mg)
+                if (why or "_MatGainBack" in p) and key_ and isinstance(it0_, tuple):
+                    # wide unsigned outputs, by rule
+                    import matgain_range as _mgw
+                    pt_, ot0_, shp_ = json.loads(key_)
+                    try:
+                        cs_ = [Fraction(x_) for x_ in str(self.params[gs[0]].get("_GainVec", "")).strip("[] ").split()]
+                        wide_ = _mgw.wide_rule(cs_, tuple(int(x_) for x_ in shp_.split("x")), it0_, pt_, ot0_,
+                                               "_MatGainBack" in p, rnd_mg, bool(fc._asic(self.hw)))
+                    except (ValueError, IndexError):
+                        wide_ = "these coefficients"
+                    why = None if wide_ is None else why or "output type 'Inherit: Inherit via back propagation' and " + wide_
+                elif "_MatGainBack" in p:
+                    why = "output type 'Inherit: Inherit via back propagation'"
                 if why:
-                    raise GraphError("UNSUPPORTED", "design.blocks." + own, "Gain Matrix(K*u) with %s is not supported yet "
-                                     "(only the verified families of input, parameter and output types are "
-                                     "answered)" % why)
+                    raise GraphError("UNSUPPORTED", "design.blocks." + own, "Gain Matrix(K*u) with %s is not recorded "
+                                     "(the recorded families: engine/fxgraph_lib.py MATGAIN_FAMILIES -- the "
+                                     "lookup / matrix dense map, the branch map and the precision-loss map); record "
+                                     "this shape to open it" % why)
             if bt in ("CompareToConstant", "DetectChange", "DetectIncrease", "DetectDecrease", "CompareToZero"):
                 ot = str(p.get("OutDataTypeStr", "boolean")).strip()
                 if ot not in ("boolean", "uint8"):
@@ -4748,8 +5688,25 @@ class Design:
                 if ct not in (None, BOOL) and ct[2] > 0:
                     raise GraphError("UNSUPPORTED", where, "Multiport Switch control with fraction bits (%s): only "
                                      "integer-scaled controls have been recorded" % (ct,))
+                if p.get("DataPortOrder") == "Specify indices" and ct not in (None, BOOL):
+                    # recordings (a test, 200 designs: control types of 1..16 bits with fraction 0, -1
+                    # or -2 from an Inport or a Data Type Conversion, host and ASIC / FPGA): Simulink stops when an
+                    # index lies outside the range of the control's compiled type -- that data port could never be
+                    # selected (Simulink:blocks:MPSwitchDeadPorts); an in-range index the type cannot hold exactly
+                    # (odd, fraction -1) is no error
+                    dead_ = _mps_dead_indices(ct, fc.mps_indices(p))
+                    if dead_:
+                        raise GraphError("PORT_TYPE_INVALID", where + ".DataPortIndices", "the Multiport Switch control "
+                                         "type %s cannot represent the data port %s %s (outside its range): %s "
+                                         "could never be selected and Simulink stops (Simulink:blocks:"
+                                         "MPSwitchDeadPorts); give the control a type that holds every index, or "
+                                         "change DataPortIndices"
+                                         % (_tstr(ct), "indices" if len(dead_) > 1 else "index",
+                                            ", ".join(str(x) for x in dead_),
+                                            "those ports" if len(dead_) > 1 else "that port"))
                 if p.get("DataPortOrder") == "Specify indices":
-                    # accept only the verified shapes: a uint8 / uint16 control with 2 .. 6 indices in 0 .. 15, or an
+                    # recordings (accept only the recorded shapes; recordings,
+                    # recordings): a uint8 / uint16 control with 2 .. 6 indices in 0 .. 15, or an
                     # int8 control with indices in -4 .. 15; data ports sfix16_En8 / sfix12_En4 / uint8 (mixed);
                     # DiagnosticForDefault None or Warning; host or ASIC; outside feedback loops
                     ix_ = fc.mps_indices(p)
@@ -4758,7 +5715,7 @@ class Design:
                     old_ok_ = ct in ((0, 8, 0), (0, 16, 0), (1, 8, 0)) and 2 <= len(ix_) <= 6 and \
                         all(lo_ <= x <= 15 for x in ix_) and dts_ <= {(1, 16, 8), (1, 12, 4), (0, 8, 0)} and \
                         str(p.get("DiagnosticForDefault", "None")) in ("None", "Warning")
-                    # the exact verified tuples (engine/msh_domain.json)
+                    # recordings (200 models): the exact recorded tuples (engine/msh_domain.json)
                     key_ = json.dumps([list(ct) if isinstance(ct, tuple) else ct,
                                        [list(self.otype.get(x)) if isinstance(self.otype.get(x), tuple) else
                                         self.otype.get(x) for x in self.src[n][1:]],
@@ -4768,25 +5725,52 @@ class Design:
                                        bool(fc._asic(self.hw))])
                     rng_ = _msh_domain()["MS"].get(key_)
                     new_ok_ = rng_ is not None and all(rng_[0] <= x <= rng_[1] for x in ix_)
-                    if not (old_ok_ or new_ok_) or self._on_cycle(n):
+                    # recordings: with Inputs written as the
+                    # DataPortIndices cell (the saved-model form), every design Simulink ran equals the engine --
+                    # integer controls of up to 32 bits, 2 .. 5 single indices in -3 .. 11 (',', ' ' or ';'), any
+                    # fixed-point data ports of up to 32 bits, an internal-rule or written output, last or additional
+                    # default port, DiagnosticForDefault None / Warning, host and ASIC / FPGA
+                    ot_m = str(p.get("OutDataTypeStr", fc._INHERIT_RULE)).strip()
+                    cell_ok_ = p.get("_MpsCell") == "1" and ct not in (None, BOOL) and ct[1] <= 32 and \
+                        2 <= len(ix_) <= 5 and len(set(ix_)) == len(ix_) and all(-3 <= x <= 11 for x in ix_) and \
+                        all(t not in (None, BOOL) and t[1] <= 32 for t in dts_) and \
+                        (ot_m == fc._INHERIT_RULE or re.fullmatch(r"fixdt\(\s*[01]\s*,\s*\d+\s*,\s*-?\d+\s*\)", ot_m)) and \
+                        str(p.get("DiagnosticForDefault", "None")) in ("None", "Warning")
+                    if "_MpsRule" in p:
+                        # several indices for one port, 'Same as first data input', back
+                        # propagation: scalars of 2 .. 32 bits with a fraction of -2 .. bits + 2; under the internal rule
+                        # not where a signed and an unsigned type tie
+                        old_ok_ = new_ok_ = False
+                        all_ = [self.otype.get(x) for x in self.src[n][1:]] + [self.otype.get(n)]
+                        cell_ok_ = p.get("_MpsCell") == "1" and ct not in (None, BOOL) and 4 <= ct[1] <= 32 and ct[2] == 0 and \
+                            all(t not in (None, BOOL) and 2 <= t[1] <= 32 and -2 <= t[2] <= t[1] + 2 for t in all_) and \
+                            not re.search(r"\[\d+\]$", n)
+                        if cell_ok_ and ot_m == fc._INHERIT_RULE:
+                            top_ = max((t[1] - t[2] - t[0], t[2]) for t in dts_)
+                            cell_ok_ = len({t for t in dts_ if (t[1] - t[2] - t[0], t[2]) == top_}) == 1
+                    if not (old_ok_ or new_ok_ or cell_ok_) or self._on_cycle(n):
                         raise GraphError("UNSUPPORTED", where, "Multiport Switch 'Specify indices': this setting (control "
                                          "type, data port types, output type, default port, diagnostic, index order "
-                                         "and range, hardware) is not one of the supported ones (engine/msh_domain.json; "
+                                         "and range, hardware) is not one of the recorded ones (engine/msh_domain.json; "
                                          "or a uint8 / uint16 control with 2 to 6 indices in 0 .. 15, int8: -4 .. 15, "
                                          "data ports sfix16_En8, sfix12_En4 or uint8), or it is inside a feedback "
-                                         "loop")
+                                         "loop; record a design of this shape to open it")
+            elif bt == "MinMax" and n in getattr(self, "minmax_new", ()):
+                pass   # its type rule answers, _minmax_new_kernel
             elif bt == "MinMax" and len(self.src[n]) >= 3 and not fc._asic(self.hw):
                 # on Intel, MinMax with 3+ inputs of different fraction lengths sometimes
                 # selects on a grid coarser than the output (2^-8 with s16E8, s12E2, s20E12 -> sfix20_En10; rule not
                 # determined), and an input outside the output's range wraps in an intermediate container
-                # Every observed deviation coarsened to the grid of one of the
+                #. Every recorded deviation coarsened to the grid of one of the
                 # inputs, and Floor commutes with the selection, so the exact select-then-Floor answer is accepted
                 # only when no input is coarser than the output (min input fraction length >= output fraction
-                # length) and every input's range lies inside the output type. ASIC/FPGA is exact and stays accepted.
+                # length) and every input's range lies inside the output type (recordings
+                # mm000 / 006 / 010 / 012 / 014 / 015, recordings show). ASIC/FPGA is exact and stays accepted.
                 ins = [self.otype.get(sn) for sn in self.src[n]]
                 ot = self.otype.get(n)
                 why = None
                 rnd_, sat_ = str(p.get("RndMeth", "Floor")), str(p.get("SaturateOnIntegerOverflow", "off"))
+                orig_ = getattr(self, "_bp_orig", {}).get(n, p)
                 if ot in (None, BOOL) or any(t in (None, BOOL) for t in ins):
                     why = "a boolean or unresolved type"
                 elif fc.coarse_minmax_type(ins, ot, self.words, self.params[n]) and (
@@ -4811,7 +5795,7 @@ class Design:
                     # refusal
                     pass
                 elif not ins[0][0] and not ins[1][0] and any(t[0] for t in ins[2:]):
-                    # with the first two inputs
+                    # recordings (silent wrong before): with the first two inputs
                     # unsigned and a later one signed, Simulink compares in an unsigned intermediate -- a negative
                     # later input is not selected (min of (0, 0, -1) gives 0)
                     why = "the first two inputs unsigned and a later one signed (%s): Simulink compares in an " \
@@ -4824,10 +5808,30 @@ class Design:
                     if bad:
                         why = "an input whose range exceeds the output %s (%s)" % (
                             _tstr(ot), ", ".join(_tstr(t) for t in bad))
+                # first two inputs unsigned, the third signed: MINMAX3_1 has 5 of 20 of them different from
+                # Simulink, so they keep every older refusal
+                opened = len(ins) == 3 and None not in ins and BOOL not in ins and not (
+                    not ins[0][0] and not ins[1][0] and ins[2][0])
+                if (why is None or opened) and len(ins) == 3 and not (p.get("_Tie") or re.search(r"\[\d+\]$", n)) and \
+                        not str(orig_.get("OutDataTypeStr", "")).strip().startswith("Inherit: Inherit via back") and \
+                        str(orig_.get("InputSameDT", "off")).strip() == "off" and \
+                        fc.minmax3_mode(ins, ot, self.words) is None:
+                    # a three-input host MinMax the older gates already answer is computed with the decided rule
+                    # (fxcore.minmax3_chain; recordings BSM41G, TRXM1 / TRXM2 / TRXMD / TRXME and every three-input
+                    # recording of minmax3_*): the exact select-then-round answer differed from Simulink (silent
+                    # wrong since v0.1.0). the older refusals of three inputs give way to it, except
+                    # those of the sign pattern above (a test)
+                    self.params[n]["_MM3"] = "1"
+                    if opened:
+                        self.params[n]["_MM3_ALL"] = "1"
+                    why = None
+                if why and orig_ is p and self._minmax_new_form(n, ins, ot, False):
+                    self.minmax_new = getattr(self, "minmax_new", frozenset()) | {n}
+                    why = None
                 if why:
                     if all(t not in (None, BOOL) and t[0] for t in ins):
                         # all signed: the chain fits the recorded settings answered (fxcore.MM3S_TUPLES, the coarse
-                        # span) but not every all-signed design (a fifth input that never wins removes an earlier
+                        # span) but not every all-signed recording (a fifth input that never wins removes an earlier
                         # rounding), so nothing outside the recorded settings is answered
                         how = "Simulink compares in pairs with rounded intermediate types that depend on later " \
                               "inputs and the output fraction; this setting is not among the recorded ones"
@@ -4839,7 +5843,7 @@ class Design:
                               "determined with an unsigned input outside them)"
                     else:
                         # an unsigned first or second input: with an unsigned input the intermediate types depend on
-                        # later inputs and on the output fraction; no rule fits every design
+                        # later inputs and on the output fraction; no rule fits every recording
                         how = "Simulink may select on a coarser grid or wrap in an intermediate type that depends " \
                               "on later inputs and the output (rule not determined with an unsigned input, here the " \
                               "first or second)"
@@ -4852,7 +5856,7 @@ class Design:
                 dt_ = self.otype.get(self.src[n][0])
                 old_ok_ = st_ == (1, 8, 0) and str(p.get("BinPtShiftNumber", "0")).strip() == "0" and \
                     dt_ in PORT_PARAM_TYPES and str(p.get("CheckOORBitShift", "off")) == "off"
-                # the exact verified tuples with their run-time shift
+                # recordings (180 models): the exact recorded tuples with their run-time shift
                 # range (engine/msh_domain.json); CheckOORBitShift only off, or on with DiagnosticForOORShift None
                 oor_ = str(p.get("CheckOORBitShift", "off"))
                 rng_ = None
@@ -4861,25 +5865,28 @@ class Design:
                         list(dt_) if isinstance(dt_, tuple) else dt_, list(st_) if isinstance(st_, tuple) else st_,
                         str(p.get("BitShiftDirection", "Bidirectional")), str(p.get("BinPtShiftNumber", "0")).strip(),
                         oor_, bool(fc._asic(self.hw))]))
-                # the general rule over the verified span: any stored value shifted by the port value (left: wrapped into the word,
+                # the general rule over the recorded span (SH 180 + SH2 110 models,
+                # recordings): any stored value shifted by the port value (left: wrapped into the word,
                 # right: arithmetic), for data fixdt 8..32 bits with fraction 0..wl, an integer shift port (signed 8..32
                 # bits or unsigned 4..16 bits), every direction, BinPtShiftNumber -3 .. 2, host or ASIC, the
                 # out-of-range check off or on with each diagnostic (Error stops at the first net shift outside
                 # 0 .. 31 / -31 .. 31; Warning is reported in simulink_warnings); shifts of any size follow
-                # fxcore._port_shift (the int16 net shift with the binary-point shift)
+                # fxcore._port_shift (the int16 net shift with the binary-point shift, SH3)
                 try:
                     bp_ = int(str(p.get("BinPtShiftNumber", "0")).strip())
                 except ValueError:
                     bp_ = None
                 if isinstance(st_, tuple) and len(st_) == 3 and st_[2] != 0:
-                    # (sfix8_En2 / ufix8_En3 ports): Simulink accepts only built-in types and fixed point with slope 1, bias 0 for the
+                    # recordings (8 designs, sfix8_En2 / ufix8_En3
+                    # ports): Simulink accepts only built-in types and fixed point with slope 1, bias 0 for the
                     # shift port (ShiftInvalidBitShiftOrBinPtShiftType)
                     raise GraphError("PORT_TYPE_INVALID", where, "Shift Arithmetic: the shift port's type %s has a "
                                      "fraction; Simulink accepts built-in types and fixed point with slope 1 "
                                      "(ShiftInvalidBitShiftOrBinPtShiftType)" % _tstr(st_))
-                # uint32 shift ports: Simulink runs them while every port value is below 2^31 and stops at the first step with a
+                # uint32 shift ports (24
+                # models): Simulink runs them while every port value is below 2^31 and stops at the first step with a
                 # value of 2^31 or more (ShiftNonIntParam, a run-time error; fxcore._blk_shift)
-                # unsigned ports verified up to 20 bits
+                # SH3: unsigned ports recorded to 20 bits
                 # (ufix20), signed int12 / int32 among the signed 8 .. 32
                 gen_ok_ = isinstance(dt_, tuple) and len(dt_) == 3 and dt_[0] in (0, 1) and 8 <= dt_[1] <= 32 and \
                     0 <= dt_[2] <= dt_[1] and isinstance(st_, tuple) and len(st_) == 3 and st_[2] == 0 and \
@@ -4899,7 +5906,7 @@ class Design:
                     self.params[n] = dict(self.params[n], _ShiftGeneral="1")
             elif bt in ("DTIStateFB", "DTIStateFBGain"):
                 # the Gain's output type must be the integrator's (Simulink does not convert
-                # at the initial-condition port: InputPortDataTypeMismatch); boolean reset
+                # at the initial-condition port: recordings InputPortDataTypeMismatch); boolean reset
                 it_ = self.otype.get(self.src[n][0])
                 rt_ = self.otype.get(self.src[n][1])
                 if isinstance(it_, tuple):
@@ -4911,16 +5918,17 @@ class Design:
                 if rt_ != BOOL or str(p.get("OutDataTypeStr", fc._INHERIT_RULE)) != fc._INHERIT_RULE:
                     raise GraphError("UNSUPPORTED", where, "integrator state-port feedback: a boolean reset and the "
                                      "internal-rule output type are recorded")
-                # accept only the verified shapes: input sfix16_En8 / sfix12_En4, gain value 1 or 0.5, Forward Euler, no saturation, outside other loops
+                # recordings (accept only the recorded shapes): input
+                # sfix16_En8 / sfix12_En4, gain value 1 or 0.5, Forward Euler, no saturation, outside other loops
                 try:
                     gv_ = float(str(p.get("gainval", "1.0")).strip())
                 except ValueError:
                     gv_ = None
                 if it_ not in ((1, 16, 8), (1, 12, 4)) or gv_ not in (1.0, 0.5) or fc.dti_method(p) != "FE" or \
                         str(p.get("LimitOutput", "off")) != "off":
-                    raise GraphError("UNSUPPORTED", where, "integrator state-port feedback: supported with an input "
+                    raise GraphError("UNSUPPORTED", where, "integrator state-port feedback: recorded with an input "
                                      "sfix16_En8 or sfix12_En4, gain value 1 or 0.5, Forward Euler (Integration or "
-                                     "Accumulation) and no output limits only")
+                                     "Accumulation) and no output limits; record a design of this shape to open it")
                 key_ = (tuple(it_), "1.0" if gv_ == 1.0 else "0.5",
                         str(p.get("IntegratorMethod", "Integration: Forward Euler")).strip(),
                         str(p.get("ExternalReset", "none")).strip(), str(Fraction(str(p.get("_SFGain", "1")))),
@@ -4928,9 +5936,9 @@ class Design:
                 if key_ not in STATEPORT_TUPLES and key_[:5] + (not key_[5],) in STATEPORT_TUPLES:
                     # a recorded tuple run on the other hardware
                     raise GraphError("UNSUPPORTED", where, "integrator state-port feedback: this combination of input "
-                                     "type, gain value, integration method, reset and state-port Gain value is supported "
+                                     "type, gain value, integration method, reset and state-port Gain value is recorded "
                                      "only on %s hardware, and this run uses %s hardware; set "
-                                     "the hardware to %s (this combination on %s hardware is not supported yet)" % (
+                                     "the hardware to %s or record this combination on %s hardware to open it" % (
                                          ("ASIC/FPGA", "host (Intel x86-64)", "ASIC/FPGA", "host") if not key_[5] else
                                          ("host (Intel x86-64)", "ASIC/FPGA", "host", "ASIC/FPGA")))
                 if key_ not in STATEPORT_TUPLES or str(p.get("_DtiT", "1")) != "1" or p.get("_GateSteps") or \
@@ -4938,11 +5946,13 @@ class Design:
                     raise GraphError("UNSUPPORTED", where, "integrator state-port feedback: this combination of input "
                                      "type, gain value, integration method, reset, state-port Gain value and hardware "
                                      "class (or a sample period other than 1, a multirate design, another loop) is not "
-                                     "one of the supported ones")
+                                     "one of the recorded ones (22 tuples); record a design "
+                                     "of this shape to open it")
             elif bt == "DelayPort" and _delay_enable_reset(p):
                 self._delayen_check(n, p, where)
             elif bt == "DelayPort":
-                # every combination below is verified on host and ASIC:
+                # recordings, and recordings (
+                # foundation completeness; 360 models, every combination below recorded on host and ASIC):
                 #   length from a port: uint8 / uint16 / int8 / ufix4 length, DelayLengthUpperLimit 3 / 4 / 8 / 16 / 32
                 #     (ufix4 with 16 / 32: Simulink DelayLengthUpperLimitValueOutOfRange), any dialog initial value;
                 #   initial value from a port of the input's type: DialogLength 1 .. 6 / 8 / 16 / 32;
@@ -4955,7 +5965,8 @@ class Design:
                 lt_ = ts_[1] if lp_ else None
                 it_ = ts_[2] if (lp_ and ip_) else (ts_[1] if ip_ else None)
                 lim_ = str(p.get("DelayLengthUpperLimit", "100")).strip()
-                # the data span of the forms below -- int16 and sfix16_En8 verified, every form crossed with both
+                # recordings: the data span of the forms below -- int16 and sfix16_En8 recorded, every form crossed
+                # with both
                 dspan_ = isinstance(t0_, tuple) and t0_[0] == 1 and t0_[1] == 16 and 0 <= t0_[2] <= 8
                 if lp_ and isinstance(lt_, tuple) and 8 <= lt_[1] <= 16 and 0 < lt_[2] < lt_[1] and dspan_:
                     # ufix8_En2, sfix16_En4, ufix16_En8 on the host, ufix8_En2 on ASIC: Simulink stops at compile
@@ -4990,8 +6001,10 @@ class Design:
                 if lp_ and lt_ == (0, 4, 0) and lim_ in ("16", "32"):
                     raise GraphError("BAD_PARAM", where + ".DelayLengthUpperLimit", "DelayLengthUpperLimit %s does not "
                                      "fit the ufix4 length port (Simulink DelayLengthUpperLimitValueOutOfRange)" % lim_)
-                # generalised over the verified ranges, not tuples: with the whitelist lifted, every verified
-                # port-length / port-initial-condition Delay is equal to Simulink -- answered over the verified spans: data fixdt 8..32 bits, fraction 0..wl; the length port one of the recorded
+                # recorded item b (recordings 23:2x: generalise over the recorded ranges, not tuples): with the
+                # whitelist lifted, every recorded port-length / port-initial-condition Delay is equal to Simulink
+                # (recordings 384 legs, recordings) -- answered over
+                # the recorded spans: data fixdt 8..32 bits, fraction 0..wl; the length port one of the recorded
                 # integer types; DelayLengthUpperLimit an integer 1..64 that the port can hold; an initial-condition
                 # port of the data type; a dialog length 1..32 with a port initial condition
                 def _int_(x):
@@ -5012,7 +6025,8 @@ class Design:
                     (ip_ and not lp_ and not 1 <= (_int_(p.get("DelayLength", "2")) or 0) <= 32)
                 pdf_ = str(p.get("PreventDirectFeedthrough", "off")).strip()
                 rm_ = str(p.get("ExternalReset", "None")).strip()
-                # (int16 / sfix16_En8 data, every step equal): the forms opened over their verified spans only, each with a dialog initial condition, PreventDirectFeedthrough off, no reset,
+                # recordings (16 models x int16 / sfix16_En8 data, every step equal): two forms opened over their
+                # recorded spans only, each with a dialog initial condition, PreventDirectFeedthrough off, no reset,
                 # outside feedback loops, data sfix16 with a fraction of 0 .. 8:
                 #   W  DiagnosticForDelayLength 'Warning': the values of 'None' (each step's length clamped into
                 #      0 .. the limit); Simulink warns at every out-of-range step. uint8 / int8 length, limit 4 .. 16,
@@ -5038,18 +6052,19 @@ class Design:
                     if (big_ or icvec_ is not None) and not base_:
                         why_ = "with DelayLengthUpperLimit above 64 or a row of initial values: an initial-condition " \
                                "port, PreventDirectFeedthrough 'on', a reset, a feedback loop or data other than " \
-                               "sfix16 with a fraction of 0 .. 8 is not supported yet"
+                               "sfix16 with a fraction of 0 .. 8 is not recorded"
                     elif (big_ or icvec_ is not None) and dg_ != "None":
                         why_ = "DiagnosticForDelayLength %r with DelayLengthUpperLimit above 64 or a row of initial " \
-                               "values is not supported yet (only 'None')" % dg_
+                               "values is not recorded (only 'None')" % dg_
                     elif big_ and (icvec_ is not None or not ic0_ or lt_ != (0, 8, 0) or lim_i_ > 255 or asic_):
-                        why_ = "DelayLengthUpperLimit above 64 is supported with a uint8 length port (65 .. 255), " \
-                               "InitialCondition 0, 'None', on the host only"
+                        why_ = "DelayLengthUpperLimit above 64 is recorded with a uint8 length port (65 .. 255), " \
+                               "InitialCondition 0, 'None', on the host"
                     elif icvec_ is not None and (lt_ != (0, 8, 0) or lim_i_ != 4 or len(icvec_) != 4 or asic_):
-                        why_ = "a row of initial values is supported as four values with a uint8 length port, " \
-                               "DelayLengthUpperLimit 4, 'None', on the host only"
+                        why_ = "a row of initial values is recorded as four values with a uint8 length port, " \
+                               "DelayLengthUpperLimit 4, 'None', on the host"
                     if why_:
-                        raise GraphError("UNSUPPORTED", where, "Delay %s with the length from a port: %s" % (n, why_))
+                        raise GraphError("UNSUPPORTED", where, "Delay %s with the length from a port: %s; record a "
+                                         "design of this shape to open it" % (n, why_))
                     if dg_ == "Warning" and not warn_ok_:
                         # outside the recorded span of 'Warning' (the check applied before typing for 'Error')
                         raise GraphError("UNSUPPORTED", where + ".DiagnosticForDelayLength", "Delay %s with the length "
@@ -5071,15 +6086,17 @@ class Design:
                         rec_ = sorted("%s with DelayLength %s" % (_tstr(tuple(e_[0])), e_[3]) for e_ in
                                       (json.loads(x_) for x_ in _delayport_domain()) if e_[5] and not e_[4])
                         raise GraphError("UNSUPPORTED", where, "a feedback loop through Delay %s with its initial "
-                                         "condition from a port: supported on the host, with an initial-condition "
+                                         "condition from a port: recorded on the host, with an initial-condition "
                                          "port of the data type, for data %s (engine/delayport_domain.json); this "
-                                         "data type, length or hardware is not one of them" % (n, ", ".join(rec_)))
+                                         "data type, length or hardware is not one of them; record a design of this "
+                                         "shape to open it" % (n, ", ".join(rec_)))
                     self._dp_loop_check(n, p, where, t0_)
                 if lp_ and (pdf_ != "off" or rm_ not in ("None", "none")):
-                    # (every step equal): PreventDirectFeedthrough 'on' reads a length below 1 as 1; ExternalReset 'Rising' fills
+                    # recordings (every step
+                    # equal): PreventDirectFeedthrough 'on' reads a length below 1 as 1; ExternalReset 'Rising' fills
                     # the history with the initial condition at a step where the boolean reset changes from 0,
                     # before the output (ref/fxcore.py _blk_delayport). Recorded at one data / length type and limit
-                    # each: the exact tuples of engine/delaymode_domain.json
+                    # each: the exact tuples of engine/delaymode_domain.json (the regression check --check)
                     rt_ = ts_[2] if len(ts_) > 2 else None
                     key_ = json.dumps([list(t0_) if isinstance(t0_, tuple) else t0_,
                                        list(lt_) if isinstance(lt_, tuple) else lt_, lim_, pdf_,
@@ -5091,17 +6108,18 @@ class Design:
                             str(p.get("DiagnosticForDelayLength", "None")).strip() != "None" or \
                             key_ not in _delaymode_domain():
                         raise GraphError("UNSUPPORTED", where, "Delay %s with the length from a port and "
-                                         "PreventDirectFeedthrough %r / ExternalReset %r: supported only on the host with "
+                                         "PreventDirectFeedthrough %r / ExternalReset %r: recorded only on the host with "
                                          "int8 data, an int8 length port, DelayLengthUpperLimit 4, a dialog initial "
                                          "condition, DiagnosticForDelayLength 'None', outside feedback loops, and "
                                          "either PreventDirectFeedthrough 'on' without a reset or ExternalReset "
-                                         "'Rising' with a boolean reset port (engine/delaymode_domain.json)" % (n, pdf_, rm_))
+                                         "'Rising' with a boolean reset port (engine/delaymode_domain.json); record a "
+                                         "design of this shape to open it" % (n, pdf_, rm_))
                 if bad_:
                     raise GraphError("UNSUPPORTED", where, "Delay with the length or initial condition from an input "
-                                     "port: supported with data fixdt of 8..32 bits (fraction 0..word length), a "
+                                     "port: recorded with data fixdt of 8..32 bits (fraction 0..word length), a "
                                      "uint8 / uint16 / uint32 / int8 / int16 / ufix4 length port and an integer "
                                      "DelayLengthUpperLimit 1..64 it can hold, an initial-condition port of the data "
-                                     "type (dialog length 1..32) only")
+                                     "type (dialog length 1..32); record a design of this shape to open it")
             elif bt == "ShiftArithmetic":
                 try:
                     k = int(str(p.get("BitShiftNumber", "0")).strip())
@@ -5131,8 +6149,9 @@ class Design:
         for w in sorted(self._bp_sw_data):
             # answers an internal-rule Sum chain into a Switch data port only
             # where the other data input already has the type the chain arrives with (host int32 both); with another
-            # type Simulink back-propagates that type into the Sum and rejects it (InvDisagreeInternalRuleDType);
-            # seeded designs confirm the equal-type answers for many Sum types and show two refused designs Simulink runs with the
+            # type Simulink back-propagates that type into the Sum and rejects it (
+            # InvDisagreeInternalRuleDType); recordings (160 seeded designs) confirms the
+            # equal-type answers for many Sum types (82 / 82) and shows two refused designs Simulink runs with the
             # other data input's type throughout  -- left refused, not separated from the rejections
             a, b = (self.otype.get(self.src[w][j]) for j in (0, 2))
             if a is None or a != b:
@@ -5214,13 +6233,13 @@ class Design:
         # a CIC Interpolation with a specified (not full-precision) output fed by a loop
         # signal: whether its output type starts the loop is not recorded and its type is not a plain type string --
         # refused wherever the design would be accepted (_downstream_decide)
-        # a CIC Decimation (minimum section word lengths, 32-bit output) does not start the loop -- verified;
-        # CIC Interpolation is not
+        # copy d: a CIC Decimation (minimum section word lengths, 32-bit output) does not
+        # start the loop -- recorded; CIC Interpolation is not
         self._cic_on_loop = [c for c in self.names if self.btype[c] == "CICInterpolation" and
                              str(self.params[c].get("filterInternals", "Full precision")) != "Full precision" and
                              any(x not in base for x in self.src[c])]
-        # the FIR Decimation / Interpolation and CIC Decimation support covers only the verified
-        # configurations on an sfix8_En1 loop (MRFILTER_ON_LOOP); any other one fed by the loop is refused
+        # the FIR Decimation / Interpolation and CIC Decimation release covers only the native four
+        # recorded configurations on an sfix8_En1 loop (MRFILTER_ON_LOOP); any other one fed by the loop is refused
         # where the design would be accepted
         self._mrfilter_on_loop = [c for c in self.names if self.btype[c] in MRFILTER_ON_LOOP and
                                   any(x not in base for x in self.src[c])]
@@ -5247,7 +6266,7 @@ class Design:
                 for c in range(1, k):
                     todo.append(choices + [0] * off + [c])
         # a start refused only for its multi-port loop entry gives way to another start's error, so the error does
-        # not depend on which start was tried first
+        # not depend on which start was tried first (the regression check graph 424: TYPE_MISMATCH by one start)
         errs = [o[1] for o in outcomes if o[0] == "err"]
         first_err = next((e for e in errs if not getattr(e, "multi_port_loop", False)), errs[0] if errs else None)
         if len(outcomes) == 1:
@@ -5262,7 +6281,7 @@ class Design:
             raise first_err   # rejected whichever block starts the loop
         plain = [o for o, dr in zip(outcomes, direct) if not dr]
         if plain and all(o[0] == "err" for o in plain):
-            # every start inside the inherited part rejects it (Simulink rejects these);
+            # every start inside the inherited part rejects it (recordings group: Simulink rejects these);
             # only a start at an explicit block would type it -- rejected as before
             raise next((o[1] for o in plain if not getattr(o[1], "multi_port_loop", False)), plain[0][1])
         if len(oks) == len(outcomes) and all(t == oks[0][1] for _c, t in oks):
@@ -5280,8 +6299,8 @@ class Design:
                                                            for o in outcomes}))))
 
     def _downstream_starts(self, base):
-        """(signal, type) pairs Simulink may start an inherited loop from, from outside the loop: a Sum / Product /
-        MinMax with three or more inputs, two or more of them
+        """(signal, type) pairs Simulink may start an inherited loop from, from outside the loop (
+        recordings): a Sum / Product / MinMax with three or more inputs, two or more of them
         typed, gives an untyped signal on another of its inputs one of those typed inputs' types; with fewer inputs or
         typed inputs, a typed input's type, and an explicit output type, are starts when wider than the loop signal's
         own type (the flag True marks those width-gated starts)."""
@@ -5290,14 +6309,18 @@ class Design:
             ot_ = fc.parse_type(str(self.params[c].get("OutDataTypeStr", ""))) \
                 if self.btype[c] not in INTERNAL_TYPES else None
             # (FIR Decimation / Interpolation and CIC filters have no OutDataTypeStr, so ot_ is None for them: their
-            # outputs are never starts; MRFILTER_ON_LOOP pins the verified configurations instead)
+            # outputs are never starts; recordings pins the recorded configurations instead, MRFILTER_ON_LOOP)
             rec = self.btype[c] in ("Sum", "Product", "MinMax") and len(self.src[c]) >= 2
             if ot_ is not None:
+                # and its recording recordings:
                 # an explicit output type of a block the loop feeds starts the loop -- int32 / int16 / sfix32_En8 /
-                # ufix10_En1 do, int8 / uint8 against a ufix8_En1 loop do not (verified at Sum / Product / MinMax of
-                # two or three inputs: "wider"). Also (and for a one-input Product '/', narrower and wider): an int16 output of a one-input Sum '+' or Product '*', of a Gain and of a Data
-                # Type Conversion does not start a ufix8_En1 loop (nor does a DTC to sfix29_En14) -- not starts. Other blocks with an explicit output (a one-input
-                # MinMax, Switch, ...) are not verified: an output that is wider, or as wide but another type, counts
+                # ufix10_En1 do, int8 / uint8 against a ufix8_En1 loop do not (recorded at Sum / Product / MinMax of
+                # two or three inputs: "wider"). recordings 
+                # copies a / b / d / e (and recordings: a one-input
+                # Product '/', narrower and wider): an int16 output of a one-input Sum '+' or Product '*', of a Gain and of a Data
+                # Type Conversion does not start a ufix8_En1 loop (as recordings 578's DTC to sfix29_En14 in
+                # recordings) -- not starts. Other blocks with an explicit output (a one-input
+                # MinMax, Switch, ...) are not recorded: an output that is wider, or as wide but another type, counts
                 # ("differs"; _counts)
                 if not rec and (self.btype[c] in ("Gain", "DataTypeConversion") or
                                 (self.btype[c] in ("Sum", "Product") and len(self.src[c]) == 1
@@ -5310,29 +6333,28 @@ class Design:
                 for x in dict.fromkeys(x for x in self.src[c] if x not in base):
                     if self.btype.get(x) in INTERNAL_TYPES or not self.src.get(x):
                         continue
-                    # narrower explicit
+                    # recordings (recordings a .. f): narrower explicit
                     # outputs of Abs, Saturation and a one-input Sum '-' do not start the loop ("differs": wider or as
-                    # wide but another type counts); for every other kind nothing is verified ("any": a type other
+                    # wide but another type counts); for every other kind nothing is recorded ("any": a type other
                     # than the loop's counts, narrower too)
                     sg = str(self.params[c].get("Inputs", "")).strip()
                     narrow_rec = self.btype[c] in ("Abs", "Saturation") or \
                         (self.btype[c] == "Sum" and len(self.src[c]) == 1 and sg in ("-", "|-"))
                     out.append((x, tc, "wider" if rec else ("differs" if narrow_rec else "any")))
             if self.btype[c] == "RelationalOperator" and len(self.src[c]) == 2:
-                # a Relational Operator's
+                # recordings (recordings copy c): a Relational Operator's
                 # typed input (DTC to sfix16_En4) gives the loop signal on its other input its type as a two-input
-                # Product's does: Simulink typed the loop sfix16_En4. A narrower typed input (sfix6_En2,
+                # Product's does: Simulink typed the loop sfix16_En4. recordings
+                # (recordings a .. d): a narrower typed input (sfix6_En2,
                 # ufix4_En1, sfix7_E2; either port) starts it too -- Simulink then rejects the model
                 # (InvDisagreeInternalRuleDType): a start of any width (flag False).
-                # (probes changing one thing each): the start stays
+                # recordings (24 probes, one change each): the start stays
                 # whatever the relop's loop input (Sum / Unit Delay / Abs), DTC or Inport, operator, port or width;
                 # it goes away only when the loop holds a MinMax by the internal rule with an input typed outside
                 # the loop (varying those inputs one at a time preserved their respective
                 # types) -- such a loop is typed from that input, not from the comparison
                 for x in dict.fromkeys(x for x in self.src[c] if x not in base):
                     if self.btype.get(x) in INTERNAL_TYPES or not self.src.get(x):
-                        continue
-                    if self._loop_has_typed_minmax(x, base):
                         continue
                     for t_ in dict.fromkeys(base[y] for y in self.src[c] if y in base):
                         if t_ != BOOL:
@@ -5343,15 +6365,18 @@ class Design:
             if len(self.src[c]) < 3 or len(typed) < 2:
                 # a two-input Product whose other input is sfix16_En4 (wider
                 # than the loop's ufix8_En1) gives the loop that type; the same Product with an ufix8_En1 other
-                # input does not, nor do narrower typed inputs (two-input and single-typed cells) -- a typed input is then a start like a wider explicit output (_counts: wider only)
+                # input does not (V0, V2), nor do narrower typed inputs (recordings's two-input and single-typed
+                # cells) -- a typed input is then a start like a wider explicit output (_counts: wider only)
                 for x in dict.fromkeys(x for x in self.src[c] if x not in base):
                     if self.btype.get(x) in INTERNAL_TYPES or not self.src.get(x):
                         continue
                     for t_ in dict.fromkeys(base[y] for y in typed):
                         if t_ != BOOL:
-                            # with the loop's own type as the other input there is no start; an as-wide input of
-                            # another type (fixdt(1,8,-4)) starts the loop -- Simulink typed it fixdt(1,8,-4): it
-                            # counts. A two-input MinMax's NARROWER typed input (ufix1_En1 against a uint32 loop) started the
+                            # V0 / V2's other
+                            # input was the loop's own type; an as-wide input of another type (V1 with fixdt(1,8,-4))
+                            # starts the loop -- Simulink typed it fixdt(1,8,-4): it counts
+                            # recordings:
+                            # a two-input MinMax's NARROWER typed input (ufix1_En1 against a uint32 loop) started the
                             # loop in Simulink, which then rejected the model -- for MinMax any other type counts
                             out.append((x, t_, "any" if self.btype[c] == "MinMax" else "differs"))
                 continue
@@ -5365,7 +6390,7 @@ class Design:
 
     def _loop_has_typed_minmax(self, x, base):
         """Whether the cycle(s) through the untyped signal x (its strongly connected component among the blocks not
-        typed in base) hold a MinMax with an internal-rule output and an input typed in base."""
+        typed in base) hold a MinMax with an internal-rule output and an input typed in base (recorded-relst-*)."""
         names = [n for n in self.names if n not in base]
         fwd = {n: [m for m in names if n in self.src.get(m, ())] for n in names}
 
@@ -5385,8 +6410,9 @@ class Design:
     def _downstream_start_check(self, base, starts=None, keep=False):
         """Try every downstream start (the loop started from the type a downstream block gives it). A start whose
         signal's own rule does not reproduce the type it was started with is "bad": Simulink may reject the model
-        (InvDisagreeInternalRuleDType) or compile it (starting elsewhere). Consistent starts are kept with the typing they give.
-        Returns the bad starts [(signal, type, own type or None, explicit)]; _downstream_decide judges them against
+        (InvDisagreeInternalRuleDType: 18 of the 25 recordings ufix10_En1) or compile
+        it (recordings 402 / 567, starting elsewhere). Consistent starts are kept with the typing they give.
+        Returns the bad starts [(signal, type, own type or None, explicit)]; _downstream_decide decides them against
         the engine's own typing."""
         starts = self._downstream_starts(base) if starts is None else starts
         if not keep:
@@ -5409,9 +6435,9 @@ class Design:
         return bad
 
     def _late_starts(self, base, typing):
-        """The typed side of a start may be
+        """recordings (recordings a .. f): the typed side of a start may be
         the output of another inherited loop, typed only once that loop is solved -- Simulink starts the first loop
-        from it as from a DTC (such designs compile with that type, or are rejected). For each loop (strongly
+        from it as from a DTC (a / b / c / d / f compile with that type, e is rejected). For each loop (strongly
         connected component of blocks untyped in base), every block that does not depend on it takes the engine's
         typing, and the starts on that loop's signals are collected again."""
         fwd = {n: [m for m in self.names if n in self.src.get(m, ())] for n in self.names}
@@ -5438,7 +6464,7 @@ class Design:
             ext.update({n: typing[n] for n in free if n not in down and typing.get(n) is not None})
             if len(ext) == len(base):
                 continue
-            # a start whose loop side reaches the
+            # recordings (recordings a .. d): a start whose loop side reaches the
             # comparison through blocks outside the loop counts as one inside it does -- the same terms as the early
             # starts (any signal that depends on the loop)
             out += [t for t in self._downstream_starts(ext) if t[0] in down]
@@ -5455,9 +6481,10 @@ class Design:
 
     def _counts(self, x, t_, expl, typing):
         """Whether a downstream start applies. An explicit output type applies when it is wider than the loop signal's
-        own type: 10 .. 32-bit outputs start a ufix8_En1 loop, int8 / uint8 do not; a 10-bit output narrower than the
-        loop compiles with the loop's own types. Where the loop signal comes from makes no exemption (refuse what is
-        not verified): wider outputs fed by a Unit Delay, Unary Minus, Abs
+        own type: recordings -- 10 .. 32-bit outputs start a ufix8_En1 loop, int8 / uint8 do not;
+        recordings , b5loop2-03 -- a 10-bit output narrower than the loop compiles with the
+        loop's own types. Where the loop signal comes from makes no exemption (refuse what the
+        recordings do not cover): recordings 416 / 462 / 578, wider outputs fed by a Unit Delay, Unary Minus, Abs
         or a 'Same as input' Gain that Simulink compiles with the loop's own types, are refused."""
         if not expl:
             return True
@@ -5494,9 +6521,9 @@ class Design:
         self._downstream_agree(typing)
 
     def _downstream_agree(self, typing):
-        """(Simulink InvDisagreeInternalRuleDType) every downstream start may be
+        """recordings (Simulink recordings: InvDisagreeInternalRuleDType): every downstream start may be
         consistent and still give the loop a different type than the engine's own start -- which one Simulink takes
-        is not verified, so a design whose typing depends on it is refused rather than given the engine's choice."""
+        is not recorded, so a design whose typing depends on it is refused rather than given the engine's choice."""
         for x, t_, other, expl in getattr(self, "_downstream_typings", []):
             if not self._counts(x, t_, expl, typing):
                 continue
@@ -5554,10 +6581,10 @@ class Design:
             if not seeded:
                 self._seed_cands = list(cand)
             # a choice is (block, assumed loop-back type): the type of one of its typed inputs. With one block and
-            # one distinct input type there is nothing to choose (a directed loop with one typed input per
-            # head); otherwise every choice is tried by _resolve_types (e.g. a three-input Sum
+            # one distinct input type there is nothing to choose (the directed-loop recordings: one typed input per
+            # head); otherwise every choice is tried by _resolve_types (recordings 487: a three-input Sum
             # "Same as first input", loop-back on port 1, typed inputs of two types -- the first typed one was not
-            # Simulink's).
+            # Simulink's). recordings
             opts = []
             for c in cand:
                 for t_ in dict.fromkeys(self.otype[x] for x in data_srcs(c) if x in self.otype):
@@ -5653,17 +6680,23 @@ class Design:
                 raise GraphError("TYPE_UNRESOLVED", "design.blocks." + seeded[0],
                                  "inherited types around a cycle do not settle to a fixed point")
         elif seeded:
-            # Simulink-like error messages: the loop-back input of the seeded block was
+            # Simulink-like (recordings error messages): the loop-back input of the seeded block was
             # assumed to have the type of its first typed input; the type that actually arrives there must be
             # exactly that, otherwise the cycle is inconsistent (OutputPortDataTypeMismatch /
-            # InputPortDataTypeMismatch: "input port 2 needs sfix30_En11 but is driven by sfix32_En11")
+            # InputPortDataTypeMismatch)
             for n, x, want in assumed:
+                if self.btype.get(n) == "Switch" and len(self.src[n]) > 1 and x == self.src[n][1]:
+                    # native: the control input starts as double, and the loop's own type stops there
+                    raise GraphError("UNSUPPORTED", "design.blocks.%s" % n, "inherited data types around a feedback loop into "
+                                     "the control input of the Switch %s: Simulink rejects such a model (data type mismatch) "
+                                     "or types it in a way that is not recorded; give the loop's delay or %s an explicit type"
+                                     % (n, n))
                 if self.otype[x] != want and self.btype.get(n) in ("Switch", "MultiportSwitch") and \
                         str(self.params[n].get("InputSameDT", INPUT_SAME_DT_DEFAULT[self.btype[n]])).strip() == "off" \
                         and x in [y for k_, y in enumerate(self.src[n])
                                   if k_ != (1 if self.btype[n] == "Switch" else 0)]:
                     # a Switch with differing data types
-                    # is legal (InputSameDT off) -- Simulink compiled such a loop (data sfix32_En18 / sfix9_En9 ->
+                    # is legal (InputSameDT off) -- Simulink compiled such a loop (N1 data sfix32_En18 / sfix9_En9 ->
                     # sfix9_En9); which data port's type it takes around a loop is not recorded, so this is a
                     # refusal, not the "Simulink rejects" the inconsistency below claims
                     raise GraphError("UNSUPPORTED", "design.blocks.%s" % n, "inherited data types around a feedback "
@@ -5701,7 +6734,7 @@ class Design:
 
     def _fx_route(self, n, ts):
         """(kind, name) when block n is evaluated through ref/fxcore.py, else None.
-        kind 'op': a ref/fxcore.py block op; kind 'bool': an arithmetic block with one boolean input."""
+        kind 'op': a recordings block op; kind 'bool': an arithmetic block with one boolean input."""
         bt, p = self.btype[n], self.params[n]
         if bt in ("Switch", "MultiportSwitch") and str(p.get("OutDataTypeStr", "")).startswith("Inherit") and \
                 p.get("OutDataTypeStr") not in (fc._INHERIT_RULE, fc._SAME_FIRST):
@@ -5725,7 +6758,7 @@ class Design:
         if bt in ("Switch", "MultiportSwitch") and any(t == BOOL for t in data_ts):
             # all-boolean data ports with the internal rule (Switch also an explicit
             # 'boolean') give a boolean output, the selected value -- answered; the rest is refused
-            # boolean mixed with fixed point
+            # recordings (70 designs): boolean mixed with fixed point
             # (two data ports, fixed-point data up to 32 bits) under the internal rule or, for Switch, 'Same as first
             # input'; all-boolean data also under 'Same as first input' and with a threshold criterion -- answered
             # (ref/fxcore.py _bool_select); equal ranges of the boolean (as uint8) and a fixed-point type refused
@@ -5750,7 +6783,7 @@ class Design:
                 raise GraphError("UNSUPPORTED", "design.blocks." + n, "%s with %s: convert the data to uint8 with a "
                                  "Data Type Conversion before the switch and compare the result with Compare To "
                                  "Constant ~= 0" % (bt, why))
-        # an MSB-anchored field wider
+        # recordings (needless refusal list) / recordings (8 / 8): an MSB-anchored field wider
         # than the input word extends below bit 0 (the input shifted up); answered in ref/fxcore.py _blk_extract
         if bt == "Product" and str(p.get("Multiplication", "")).startswith("Matrix") and "/" in str(p.get("Inputs", "")):
             # a matrix inverse needs all-double or
@@ -5771,8 +6804,8 @@ class Design:
         if bt in ("DetectChange", "DetectIncrease", "DetectDecrease", "Signum", "CompareToConstant",
                   "BitwiseOperator", "DiscreteIntegrator", "ShiftArithmetic", "ArithShift",
                   "Rounding", "DiscreteFir", "DeadZone", "WrapToZero", "RateLimiter") and ts and ts[0] == BOOL:
-            # (Signum / Compare To Constant / Bitwise Operator / Discrete-Time Integrator / Shift / Rounding / FIR):
-            # Simulink accepts boolean data here; not verified -- a clean
+            # recordings (d) and recordings (E1, Signum / Compare To Constant / Bitwise Operator / Discrete-Time
+            # Integrator / Shift / Rounding / FIR): Simulink accepts boolean data here; not recorded -- a clean
             # refusal instead of the evaluator's BAD_PARAM "BAD_TYPE: integer required, got None"
             raise GraphError("UNSUPPORTED", "design.blocks." + n, "boolean input to %s (not recorded): convert it "
                              "with a Data Type Conversion to uint8 first" % bt)
@@ -5781,13 +6814,13 @@ class Design:
             return ("op", FXCORE_OPS[bt])
         nb = sum(1 for t in ts if t == BOOL)
         if nb and bt in ("Gain", "Sum", "Product", "DataTypeConversion"):
-            if nb > 1 and not (bt == "Sum" and len(ts) == 3):
+            if nb > 1 and not (bt == "Sum" and len(ts) == 3 and p.get("_VecReduce") is None):   # (three ports, not one vector)
                 raise GraphError("UNSUPPORTED", "design.blocks." + n, "more than one boolean input")
-            # the same type forms as the other kernels accept (the boolean route took any string)
+            # the same type forms as the native kernels accept (the boolean route took any string)
             where = "design.blocks." + n
             # only the recorded boolean shapes are answered -- host, Gain / Data
-            # Type Conversion of the boolean, Sum / Product of the boolean and one fixed-point operand; the rest
-            # gave wrong types or values
+            # Type Conversion of the boolean, Sum / Product of the boolean and one fixed-point operand
+            #; the rest gave wrong types or values
             if bt == "Product" and len(ts) == 1 and str(p.get("Inputs", "")).strip() in ("1", "*"):
                 raise GraphError("PORT_TYPE_INVALID", where, "a one-input Product of a boolean "
                                  "(Simulink:DataType:InvFixptBoolOutPortDType)")
@@ -5798,14 +6831,20 @@ class Design:
                 g1 = ir_gain and float(str(fxnum.canonical(p.get("Gain", "1"), "scalar"))) == 1
             except (TypeError, ValueError):
                 g1 = False
-            if bt == "Sum" and _sumbool_multi_verified(ts, p, fc._asic(self.hw)):
-                pass  # The arithmetic uses the same uint8 promotion as the verified two-input Sum.
+            if bt == "Sum" and _sumbool3_grid(ts, p) and not self.multirate:
+                # native grids a recording..3 and SBA_1..2 / SBAC_1 (all three
+                # operands boolean): a three-operand Sum with one to three booleans equals Simulink on every recorded design when each boolean counts as uint8 0 / 1 in the
+                # Sum's own rule (ref/fxcore.py _arith_with_bool), values and compiled output type
+                pass
+            elif bt == "Sum" and _sumbool_multi_verified(ts, p, fc._asic(self.hw)):
+                pass  # The arithmetic uses the same uint8 promotion as the recorded two-input Sum.
             elif bt == "Sum" and _sumbool_f_in(ts, p, fc._asic(self.hw)):
-                # the verified set (host and ASIC/FPGA, every pair of axes fully crossed): the same rule -- the boolean counts as uint8 0 / 1 in the Sum's own rule
+                # request F (a recording B / C, 216 designs, host and ASIC/FPGA, every pair of axes
+                # fully crossed): the same rule -- the boolean counts as uint8 0 / 1 in the Sum's own rule
                 pass
             elif fc._asic(self.hw) and ir_gain and g1:
                 # on ASIC/FPGA gain 1 alone gave parameter ufix1 but output ufix9 (every
-                # other gain: output = parameter type); one observation, no rule -- refused
+                # other gain: output = parameter type); one recording, no rule -- refused
                 why = "with gain 1 and the internal rules on ASIC/FPGA (Simulink's output type there, ufix9, follows no " \
                       "recorded rule; write the output type)"
             elif fc._asic(self.hw) and not ir_gain and (bt != "DataTypeConversion" and
@@ -5816,14 +6855,14 @@ class Design:
                              str(p.get("Inputs", "")).replace("|", "").strip() in
                              (("++", "+-", "-+") if bt == "Sum" else ("**",))) \
                     and not (bt == "Sum" and _sumbool_rest_in_range(ts, p, True)):
-                # '-+' (two operands): '+-' is verified with the boolean on port 1 and on port 2 (the boolean
+                # '-+' (two operands): recordings show '+-' with the boolean on port 1 and on port 2 (the boolean
                 # negated, the fixed-point operand negated) and '++' on both ports, every type and value independent of
-                # the port; '-+' is '+-' with the ports exchanged. '--' is not verified there.
-                # A two-operand Sum ('++' / '+-') or Product ('**') of the
+                # the port; '-+' is '+-' with the ports exchanged. '--' was not recorded there
+                # recordings (60 / 60): a two-operand Sum ('++' / '+-') or Product ('**') of the
                 # boolean and a fixed-point operand with the internal rule is answered on ASIC/FPGA too
                 # (ref/fxcore.py _arith_with_bool)
-                # the inherited output rule differs on ASIC (every verified Gain type); an explicit output
-                # type (and a conversion, always explicit) does not depend on it
+                # the inherited output rule differs on ASIC (all 6 recorded Gain types); an explicit output
+                # type (and a conversion, always explicit) does not depend on it (recordings designs)
                 why = ("with an inherited output type on ASIC/FPGA (recorded there: two operands, the internal "
                        "rule for output and accumulator, Inputs '++', '+-' or '-+'; this design: %s)" % ", ".join(
                            "%s %r" % (k_, str(p.get(k_, fc._INHERIT_RULE)).strip()) for k_ in
@@ -5840,11 +6879,13 @@ class Design:
                                  "first input' with a boolean first operand: Simulink cannot propagate the boolean type "
                                  "to the accumulator and rejects the model (PropForwardDataTypeError)")
             elif bt == "Sum" and len(ts) == 3 and _sumbool3_in_range(ts, p, fc._asic(self.hw)):
-                # over the verified ranges (engine/sumbool3_domain.json): the boolean counts as uint8 0 / 1 in the
-                # Sum's own rule (ref/fxcore.py _arith_with_bool; the ufix1 alternative differs)
+                # recorded item d: over the ranges recordings spans (engine/sumbool3_domain.json,
+                # the regression check --check; recordings too): the boolean counts as uint8 0 / 1 in the Sum's own rule
+                # (ref/fxcore.py _arith_with_bool; the ufix1 alternative differs on recordings)
                 pass
             elif bt == "Sum" and 3 <= len(ts) <= 5 and _sumbool_rest_in_range(ts, p, fc._asic(self.hw)):
-                # three to five operands on the declared axis list where every pair of axis values was verified in a
+                # recordings (18 models, and 28 models crossing every pair of the declared axes; every step equal):
+                # three to five operands on the declared axis list where every pair of axis values was recorded in a
                 # 2 x 2 cross (engine/sumbool_cross_domain.json), the same rule -- the boolean counts as uint8 0 / 1 in
                 # the Sum's own rule, host and ASIC/FPGA
                 pass
@@ -5870,24 +6911,39 @@ class Design:
                     zero = False
                 if zero:
                     why = "with gain 0 (not recorded)"
+            if not why and bt == "Gain" and len(str(p.get("_GainVec", "")).strip("[] ").replace(",", " ").replace(
+                    ";", " ").split()) > 1:
+                # each element took the shortest type of its own gain; Simulink takes one type for them all
+                why = "with more than one gain value (Simulink takes one parameter type for the whole vector there)"
             if why and bt == "Sum" and 2 <= len(ts) <= 3 and sum(t_ == BOOL for t_ in ts) == 1:
-                why += "; outside the verified regions too: %s" % sumbool_f_why(ts, p, fc._asic(self.hw))
+                why += "; outside the request-F regions too: %s" % sumbool_f_why(ts, p, fc._asic(self.hw))
             if why:
                 raise GraphError("UNSUPPORTED", where, "boolean input to %s %s: convert the boolean with a Data Type "
                                  "Conversion (e.g. to uint8) first" % (bt, why))
             if bt == "Sum" and _fixdt(p["AccumDataTypeStr"], where + ".AccumDataTypeStr") is None and \
                     p["AccumDataTypeStr"] not in (fc._SAME_FIRST, fc._INHERIT_RULE):
                 raise _type_text_error(where + ".AccumDataTypeStr", p["AccumDataTypeStr"])
+            if bt == "Gain" and str(p["ParamDataTypeStr"]).strip() == fc._SAME_INPUT:
+                # (a native search: Simulink runs it -- a valid design, not a malformed type string; the parameter's
+                # type on a boolean input is not recorded)
+                raise GraphError("UNSUPPORTED", where + ".ParamDataTypeStr", "Gain with a boolean input and "
+                                 "ParamDataTypeStr 'Inherit: Same as input': the parameter's type there is not "
+                                 "recorded; write ParamDataTypeStr as fixdt(s, w, f) or leave the internal rule")
             if bt == "Gain" and _fixdt(p["ParamDataTypeStr"], where + ".ParamDataTypeStr") is None and \
                     p["ParamDataTypeStr"] != fc._INHERIT_RULE:
                 raise _type_text_error(where + ".ParamDataTypeStr", p["ParamDataTypeStr"])
             ot_b = str(p.get("OutDataTypeStr", fc._INHERIT_RULE)).strip()
+            if bt == "Gain" and ot_b.startswith("Inherit") and (_fixdt(p["ParamDataTypeStr"], where + ".ParamDataTypeStr") or (0, 0))[1] == 1 and \
+                    tuple(_fixdt(p["ParamDataTypeStr"], where + ".ParamDataTypeStr")) not in ((0, 1, 1), (0, 1, -1)):   # (recorded)
+                raise GraphError("UNSUPPORTED", where + ".ParamDataTypeStr", "Gain with a boolean input, a one-bit parameter type and an "
+                                 "inherited output type: Simulink gives the output a wider word than this engine; write OutDataTypeStr")
             if bt in ("Sum", "Product") and ot_b.startswith("Inherit") and ot_b not in (
                     fc._INHERIT_RULE, fc._SAME_FIRST, "Inherit: Inherit via back propagation"):
-                # (Keep MSB / Keep LSB / Match scaling are refused here too: the fixed-point route never takes them)
-                # a Sum with 'Inherit: Same as input' and a boolean input is refused (Simulink: UdtInvInherit, the
-                # rule is not one of the block's) -- the boolean route makes the same output-rule check as the
-                # fixed-point route
+                # (Keep MSB / Keep LSB / Match scaling are refused here too: the fixed-point route never takes them
+                # -- recorded version let the boolean route answer them)
+                # the native minimal counterexample: a Sum with 'Inherit: Same
+                # as input' and a boolean input was answered (Simulink: UdtInvInherit, the rule is not one of the
+                # block's) -- the boolean route had skipped the output-rule check the fixed-point route makes
                 raise _type_text_error(where + ".OutDataTypeStr", ot_b)
             if bt == "Gain" and ot_b.startswith("Inherit") and ot_b not in (fc._INHERIT_RULE, fc._SAME_INPUT):
                 # (the same class on a Gain: any other rule crashed INTERNAL here; refused as the fixed-point route does)
@@ -5900,7 +6956,7 @@ class Design:
                                  "Same as input' (not recorded): use the internal rule or an explicit output type")
             if ts and ts[0] == BOOL and bt in ("Sum", "Product") and \
                     (p.get("OutDataTypeStr") == fc._SAME_FIRST or (bt == "Sum" and p["AccumDataTypeStr"] == fc._SAME_FIRST)):
-                # a boolean first
+                # recordings (108 records): a boolean first
                 # input with 'Inherit: Same as first input' for the output or the accumulator is a Simulink error
                 # (InvFixptBoolOutPortDType / InvFixptBoolAccumDType / SumBlockOutputDataTypeIsBool)
                 k = "AccumDataTypeStr" if p.get("OutDataTypeStr") != fc._SAME_FIRST else "OutDataTypeStr"
@@ -5912,6 +6968,7 @@ class Design:
             if str(p.get("OutDataTypeStr", "")).startswith("Inherit") and \
                     p.get("OutDataTypeStr") not in (fc._INHERIT_RULE, fc._SAME_FIRST):
                 # back propagation (or another inherit rule) reached the evaluator as a None type and crashed it
+                # (the regression check seed 1 graph 269, once TypeErrors were reported as INTERNAL)
                 raise _out_rule_error("design.blocks." + n, p["OutDataTypeStr"])
             return ("op", "blk_productn")
         return None
@@ -5937,7 +6994,7 @@ class Design:
                                                                             "C": "breakpoints"}[c])
                 tps_.append(list(ts[at_]))
                 at_ += lp[c]
-        # 2-D: the sources carry a '2D' marker, the inputs both types, the
+        # 2-D (recordings 2-D designs): the sources carry a '2D' marker, the inputs both types, the
         # number of points m x n
         key_ = json.dumps([("2D " if two else "") + " ".join(c for c in ("T", "B", "C") if c in lp),
                            [list(t) for t in ts[:nu]] if two else list(ts[0]), tps_,
@@ -5959,13 +7016,13 @@ class Design:
         if key_ not in _lutport_domain():
             raise GraphError("UNSUPPORTED", where, "Lookup Table with its table / breakpoints from ports: this "
                              "setting (sources, input / port types, table and output types, interpolation, extrapolation, "
-                             "internal rule priority, hardware, number of points) is not one of the supported ones "
-                             "(engine/lutport_domain.json)")
+                             "internal rule priority, hardware, number of points) is not one of the recorded ones "
+                             "(engine/lutport_domain.json); record a design of this shape to open it")
         return q
 
     def _delayen_check(self, n, p, where):
         """The Delay with an enable port and / or an external reset, dialog length and initial condition
-        (engine/delayen_domain.json): answered per verified (enable port, ExternalReset)
+        (engine/delayen_domain.json, the regression check): answered per recorded (enable port, ExternalReset)
         combination on its recorded lengths (a span where the lengths were swept), enable / reset port types and
         hardware; data fixdt 8..32 bits (fraction 0..wl); outside feedback loops. ref/fxcore.py _blk_delayport has the
         rule."""
@@ -6009,8 +7066,392 @@ class Design:
                              "(engine/delayen_domain.json lists the recorded combinations, lengths and port types)"
                              % (n, why))
 
+    NARROW_FIXED = {"BreakpointsSpecification": ("Explicit values",), "FractionDataTypeStr": (fc._INHERIT_RULE,),
+                    "InterpMethod": ("Linear point-slope",), "ExtrapMethod": ("Clip",),
+                    "UseLastTableValue": ("on", "off"), "SaturateOnIntegerOverflow": ("on", "off"),
+                    "RndMeth": ("Floor", "Ceiling", "Zero", "Nearest", "Round", "Convergent", "Simplest"),
+                    "InternalRulePriority": ("Speed", "Precision"), "DiagnosticForOutOfRangeInput": ("None",),
+                    "TableSource": ("Dialog",), "BreakpointsDataSource": ("Dialog",)}
+
+    @staticmethod
+    def _narrow_proven(dims, xts, tt, it, ot, asic, precision):
+        """The ranges of the sets fixed before native answered (recordings), by types only."""
+        if tt[1] + it[2] - tt[2] <= 0:   # at the last breakpoint native gives another word; exactly 0 was in no set
+            return False
+        # 4: one dimension, an unsigned input of any width; Precision on ASIC too
+        four = "class 4" in OPEN_SLOTS and dims == 1 and not xts[0][0] and 6 <= xts[0][1] <= 64 and 0 <= xts[0][2] <= xts[0][1] and \
+            4 <= tt[1] <= 64 and 4 <= it[1] <= 64 and ot[1] <= 64
+        if four:
+            return True
+        top = lambda t: t[1] - t[2] - t[0]   # noqa: E731
+        # 1: a table type reaching beyond the intermediate type
+        # (an unsigned table into a signed intermediate was in neither set)
+        if it[0] and not tt[0]:
+            return False
+        one = dims <= 3 and not (precision and not asic and dims > 1) and (top(tt) > top(it) or tt[0] and not it[0]) and \
+            all(6 <= t[1] <= 32 and 0 <= t[2] <= t[1] for t in xts) and 6 <= tt[1] <= 32 and 5 <= it[1] <= 32 and \
+            (5 if it == ot else 8) <= ot[1] <= 32
+        # 3: the widest input above 32 bits, intermediate = output
+        three = 2 <= dims <= 4 and not precision and it == ot and 33 <= max(t[1] for t in xts) <= 64 and \
+            all(t[1] >= 8 and 0 <= t[2] <= 30 for t in xts) and \
+            all(8 <= t[1] <= {2: 48, 3: 36, 4: 32}[dims] for t in (tt, ot))
+        return one or three
+
+    def _narrow_form(self, n, ts):
+        """The step function of a Lookup Table answered by engine/fxnarrow.py, or None. Asked only after this engine's own
+        rules refused the block. The span is that of the separate set of the rule: Linear point-slope, Clip, one input type,
+        breakpoints of that type, every type written fixdt(s,w,f), the fraction inherited; inputs of 6 .. 40 bits, a
+        table of 10 .. 64; the intermediate the output, 7 .. 64 bits, or (one dimension, host) written, 7 .. 16 bits. The
+        table may be narrower than the intermediate, or of its type. No value decides."""
+        bt, p = self.btype[n], self.params[n]
+        dims = {"Lookup1D": 1, "Lookup2D": 2}.get(bt) or (
+            int(p["NumberOfTableDimensions"]) if bt == "LookupND" and
+            str(p.get("NumberOfTableDimensions", "")).strip() in ("2", "3", "4") else 0)
+        asic = fc._asic(self.hw)
+        if not dims or self.multirate or self._on_cycle(n) or not ts or len(ts) < dims or \
+                any(not isinstance(t, tuple) for t in ts[:dims]) or lut_ports(p):
+            return None
+        # inputs of unlike types (InputSameDT off): every axis is placed in its own input's type; for the one
+        # fraction length they count as unsigned only when all are, with the widest word
+        unlike = len(set(ts[:dims])) != 1
+        if unlike and str(p.get("InputSameDT", "on")).strip() != "off":
+            return None
+
+        def written(text):
+            m = re.fullmatch(r"fixdt\(([01]),(\d+),(\d+)\)", str(text).replace(" ", ""))
+            t = tuple(int(g) for g in m.groups()) if m else None
+            return t if t and t[2] <= t[1] else None
+        same = "Inherit: Same as output"
+        out = str((getattr(self, "_bp_orig", {}).get(n) or p).get("OutDataTypeStr", ""))
+        first = (unlike or NEW_RULES[0] and "exit default" in OPEN_SLOTS) and out.strip() == fc._SAME_FIRST
+        xts, ot = [tuple(t) for t in ts[:dims]], tuple(ts[0]) if first else written(out)
+        xt = (int(any(t[0] for t in xts)), max(t[1] for t in xts), max(t[2] for t in xts))
+        if ot is None or not first and written(p.get("OutDataTypeStr", "")) != ot:
+            return None
+        irs, tts = str(p.get("IntermediateResultsDataTypeStr", same)).strip(), str(p.get("TableDataTypeStr", same)).strip()
+        it, tt = ot if irs == same else written(irs), written(tts)
+        precision = str(p.get("InternalRulePriority", "Speed")).strip() == "Precision"
+        if it is None or tt is None:
+            return None
+        proven = NEW_RULES[0] and self._narrow_proven(dims, xts, tt, it, ot, asic, precision)
+        if not proven and (dims == 4 or (it != ot or precision) and (dims > 1 or asic)):
+            return None
+        if not proven and not (all(6 <= t[1] <= 40 and 0 <= t[2] <= t[1] for t in xts) and 10 <= tt[1] <= 64 and
+                7 <= it[1] <= (64 if it == ot else 16) and (it == ot or 12 <= ot[1] <= 32)):
+            return None
+        if not proven and (it != ot or precision) and not (all(t[1] <= 24 for t in xts) and it[1] < tt[1] <= 32 and it[1] <= 20):
+            return None   # long words, or a table no wider than the intermediate: tested with intermediate = output, Speed
+        if not proven and dims == 3 and any(t[1] > 32 for t in xts):
+            return None   # three inputs were tested to 32 bits
+        if not proven and dims > 1 and (max(tt[1], it[1]) > (48 if dims == 2 else 36) or
+                         not it[0] and (it[1] > 20 or tt[1] > 32 or tt[1] <= it[1])):
+            return None   # two dimensions were tested to 48 bits, three to 36, the longer words there signed
+        if tt[1] + ot[2] - tt[2] < 0:   # the rule misses designs there (no spelling admitted above reaches it today)
+            return None
+        breaks = ["BreakpointsForDimension%d" % d for d in range(1, dims + 1)]
+        for k, v in p.items():
+            if k.startswith("_") or k in ("Table", "OutDataTypeStr", "TableDataTypeStr", "NumberOfTableDimensions",
+                                          "IntermediateResultsDataTypeStr", "SampleTime", *breaks):
+                continue
+            if k in [b + "DataTypeStr" for b in breaks]:
+                if str(v).strip() not in ("Inherit: Same as corresponding input", "Inherit: Same as input"):
+                    return None
+            elif k in self.NARROW_FIXED:
+                if str(v).strip() not in self.NARROW_FIXED[k]:
+                    return None
+            elif k == "InputSameDT" or k == "IndexSearchMethod" and str(v).strip() == "Binary search" or \
+                    re.fullmatch(r"BreakpointsForDimension\d+(DataTypeStr|FirstPoint|Spacing|Source)?", k):
+                continue
+            else:
+                return None
+        if str(p.get("SampleTime", "-1")).strip() not in ("-1", ""):
+            return None
+        where, scale = "design.blocks." + n, lambda v, t: int(v * Fraction(2) ** t[2])
+        try:
+            if dims == 1:
+                bq, _bt, tq, _o, _t, raw_b, raw_t = fc._lut_setup(p, xt)
+                axes, words, raws = [bq], [scale(v, tt) for v in tq], [list(raw_b)]
+            elif bt == "Lookup2D":
+                axes, rows, _o = fc._lut2d_setup(p, xts)
+                raw_t = [v for c in zip(*fc._mat(p["Table"])) for v in c]
+                words = [scale(v, tt) for c in zip(*rows) for v in c]
+                raws = [fc._vec(p[b]) for b in breaks]
+            else:
+                axes, cells, shape, _o, _t = fc.lutnd_setup(p, xts)
+                raw, _ = fc.lutnd_table(p["Table"])
+                order = sorted(cells, key=lambda k_: tuple(reversed(k_)))   # dimension 1 runs fastest
+                words, raw_t = [scale(cells[k_], tt) for k_ in order], [raw[k_] for k_ in order]
+                raws = [fc._vec(p[b]) for b in breaks]
+        except (ValueError, KeyError, IndexError, TypeError):
+            return None
+
+        def inside(v, t):
+            lo, hi = (-(1 << (t[1] - 1)), (1 << (t[1] - 1)) - 1) if t[0] else (0, (1 << t[1]) - 1)
+            return lo <= Fraction(v) * Fraction(2) ** t[2] <= hi
+        if not all(inside(v, tt) for v in raw_t) or not all(inside(v, t) for r, t in zip(raws, xts) for v in r):
+            return None   # a parameter outside its type is Simulink's own stop: this engine's earlier answer stands
+        notes = getattr(self, "param_notes", None)
+        for v in raw_t:
+            _param_overflow(v, tt, where + ".Table", "table value", self.pom, notes)
+        for b, r, t in zip(breaks, raws, xts):
+            for v in r:
+                _param_overflow(v, t, where + "." + b, "breakpoint", self.pom, notes)
+        # outside the first span of the rule: another note, and no export (fxnarrow.MARK_WIDER)
+        wider = any(t[1] > 24 for t in xts) or tt[1] > 32 or tt[1] <= it[1] or it == ot and it[1] > 20
+        self.narrow_wider = getattr(self, "narrow_wider", frozenset()) - {n} | (frozenset([n]) if wider else frozenset())
+        import fxnarrow
+        return fxnarrow.kernel(xt, tt, it, ot, [[scale(v, t) for v in a] for a, t in zip(axes, xts)], words,
+                               str(p.get("RndMeth", "Floor")).strip(),
+                               str(p.get("SaturateOnIntegerOverflow", "off")).strip() == "on",
+                               str(p.get("UseLastTableValue", "off")).strip() == "on", asic, precision)
+
+    IRULE_FIXED = {"BreakpointsSpecification": ("Explicit values",), "FractionDataTypeStr": (fc._INHERIT_RULE,),
+                   "IntermediateResultsDataTypeStr": (fc._INHERIT_RULE,),
+                   "InterpMethod": ("Linear point-slope",), "ExtrapMethod": ("Clip",),
+                   "UseLastTableValue": ("on", "off"), "SaturateOnIntegerOverflow": ("on", "off"),
+                   "RndMeth": ("Floor", "Ceiling", "Zero", "Nearest", "Round", "Convergent", "Simplest"),
+                   "InternalRulePriority": ("Speed",), "DiagnosticForOutOfRangeInput": ("None",),
+                   "TableSource": ("Dialog",), "BreakpointsDataSource": ("Dialog",)}
+
+    def _irule_form(self, n, ts):
+        """The step function of a Lookup Table answered by engine/fxirule.py, or None. Asked only after this engine's own
+        rules refused the block: one to three dimensions, host and ASIC / FPGA, one rate, outside loops; Linear
+        point-slope, Clip, the intermediate type by the internal rule with priority Speed, the fraction inherited; every
+        input type of its own (InputSameDT off where they differ) with breakpoints of that type; table written or as the
+        output; output written, as the first input, or by back propagation from one written Outport. Every word 3 .. 46
+        bits with fraction -4 .. word + 4. Not on the host in one dimension: an unsigned input and a table both of at
+        most 8 bits. No value decides."""
+        bt, p = self.btype[n], self.params[n]
+        dims = {"Lookup1D": 1, "Lookup2D": 2}.get(bt) or (
+            int(p["NumberOfTableDimensions"]) if bt == "LookupND" and
+            str(p.get("NumberOfTableDimensions", "")).strip() in ("1", "2", "3") else 0)
+        asic = fc._asic(self.hw)
+        fits = lambda t: isinstance(t, tuple) and len(t) == 3 and 3 <= t[1] <= 46 and -4 <= t[2] <= t[1] + 4
+        if not dims or self.multirate or self._on_cycle(n) or not ts or len(ts) != dims or lut_ports(p) or \
+                "\x1d" in n or re.search(r"\[\d+\]$", n) or not all(isinstance(t, tuple) and fits(tuple(t)) for t in ts) or \
+                str(p.get("IntermediateResultsDataTypeStr", "")).strip() != fc._INHERIT_RULE:
+            return None
+        xts = [tuple(t) for t in ts]
+        if len(set(xts)) > 1 and str(p.get("InputSameDT", "on")).strip() != "off":
+            return None
+        same, out = "Inherit: Same as output", str(p.get("OutDataTypeStr", "")).strip()
+        back = str((getattr(self, "_bp_orig", {}).get(n) or p).get("OutDataTypeStr", "")).strip() == BACKPROP
+        if back:
+            to = [c for c in self.names for y in self.src[c] if y == n]
+            if len(to) != 1 or self.btype[to[0]] != "Outport" or \
+                    not str(self.params[to[0]].get("OutDataTypeStr", "")).strip().startswith("fixdt("):
+                return None
+            out = str(self.params[to[0]]["OutDataTypeStr"]).strip()   # (asked before the type is resolved, too)
+        ot = xts[0] if out == fc._SAME_FIRST else fc._named_type(out) if out.startswith("fixdt(") else None
+        text = str(p.get("TableDataTypeStr", same)).strip()
+        tt = ot if text == same else fc._named_type(text) if text.startswith("fixdt(") else None
+        if not fits(ot) or not fits(tt) or not asic and dims == 1 and not xts[0][0] and xts[0][1] <= 8 and tt[1] <= 8:
+            return None
+        breaks = ["BreakpointsForDimension%d" % d for d in range(1, dims + 1)]
+        for k, v in p.items():
+            if k.startswith("_") or k in ("Table", "OutDataTypeStr", "TableDataTypeStr", "NumberOfTableDimensions",
+                                          "SampleTime", "InputSameDT", *breaks):
+                continue
+            if k in [b + "DataTypeStr" for b in breaks]:
+                if str(v).strip() not in ("Inherit: Same as corresponding input", "Inherit: Same as input"):
+                    return None
+            elif k in self.IRULE_FIXED:
+                if str(v).strip() not in self.IRULE_FIXED[k]:
+                    return None
+            elif k == "IndexSearchMethod" and str(v).strip() == "Binary search" or \
+                    re.fullmatch(r"BreakpointsForDimension\d+(DataTypeStr|FirstPoint|Spacing|Source)?", k):
+                continue
+            else:
+                return None
+        if str(p.get("SampleTime", "-1")).strip() not in ("-1", ""):
+            return None
+        where, scale = "design.blocks." + n, lambda v, t: int(v * Fraction(2) ** t[2])
+        try:
+            if dims == 1 and bt == "Lookup1D":
+                bq, _bt, tq, _o, _t, raw_b, raw_t = fc._lut_setup(p, xts[0])
+                axes, words, raws = [bq], [scale(v, tt) for v in tq], [list(raw_b)]
+            elif bt == "Lookup2D":
+                axes, rows, _o = fc._lut2d_setup(p, xts)
+                raw_t = [v for c in zip(*fc._mat(p["Table"])) for v in c]
+                words = [scale(v, tt) for c in zip(*rows) for v in c]
+                raws = [fc._vec(p[b]) for b in breaks]
+            else:
+                axes, cells, shape, _o, _t = fc.lutnd_setup(p, xts)
+                raw, _ = fc.lutnd_table(p["Table"])
+                order = sorted(cells, key=lambda k_: tuple(reversed(k_)))   # dimension 1 runs fastest
+                words, raw_t = [scale(cells[k_], tt) for k_ in order], [raw[k_] for k_ in order]
+                raws = [fc._vec(p[b]) for b in breaks]
+        except (ValueError, KeyError, IndexError, TypeError):
+            return None
+
+        def inside(v, t):
+            lo, hi = (-(1 << (t[1] - 1)), (1 << (t[1] - 1)) - 1) if t[0] else (0, (1 << t[1]) - 1)
+            return lo <= Fraction(v) * Fraction(2) ** t[2] <= hi
+        if not all(inside(v, tt) for v in raw_t) or not all(inside(v, t) for r, t in zip(raws, xts) for v in r):
+            return None   # a parameter outside its type is Simulink's own stop: this engine's earlier answer stands
+        notes = getattr(self, "param_notes", None)
+        for v in raw_t:
+            _param_overflow(v, tt, where + ".Table", "table value", self.pom, notes)
+        for b, r, t in zip(breaks, raws, xts):
+            for v in r:
+                _param_overflow(v, t, where + "." + b, "breakpoint", self.pom, notes)
+        import fxirule
+        args = (xts, tt, ot, [[scale(v, t) for v in a] for a, t in zip(axes, xts)], words,
+                str(p.get("RndMeth", "Floor")).strip(),
+                str(p.get("SaturateOnIntegerOverflow", "off")).strip() == "on",
+                str(p.get("UseLastTableValue", "off")).strip() == "on", asic)
+        step = fxirule.kernel(*args)
+        step.irule = args   # (read by _vm_irule: the C-core form)
+        return step
+
+    def _narrow_after(self, n, ts, own):
+        """own(), and where this engine's own rules refuse a Lookup Table (at once, or kept for the answer), the narrow
+        rule if the block has its form. Returns (own's value, None) or (None, the narrow step function)."""
+        hits = fc.LUT1D_UNSUPPORTED_HITS.get()
+        before = len(hits) if hits is not None else 0
+        try:
+            value = own()
+            if hits is None or len(hits) == before:
+                return value, None
+            why = None
+        except GraphError as e:
+            if e.code != "UNSUPPORTED" or self.btype[n] not in ("Lookup1D", "Lookup2D", "LookupND") or \
+                    LUTND_APART in e.message:   #
+                raise
+            why = e
+        except ValueError:   # the reference functions' own refusal, met with a back-propagated output
+            step = self._irule_form(n, ts) if self.btype[n] in ("Lookup1D", "Lookup2D", "LookupND") else None
+            if step is None:
+                raise
+            if hits is not None:
+                del hits[before:]
+            self.irule = getattr(self, "irule", frozenset()) | {n}
+            self.narrow = getattr(self, "narrow", frozenset()) | {n}
+            return None, step
+        step = self._narrow_form(n, ts) if self.btype[n] in ("Lookup1D", "Lookup2D", "LookupND") else None
+        if step is None and self.btype[n] in ("Lookup1D", "Lookup2D", "LookupND"):
+            step = self._irule_form(n, ts)   #
+            if step is not None:
+                self.irule = getattr(self, "irule", frozenset()) | {n}
+        if step is None:
+            if why is not None:
+                raise why
+            return value, None
+        if hits is not None:
+            del hits[before:]
+        self.narrow = getattr(self, "narrow", frozenset()) | {n}
+        return None, step
+
+    def _dti_wide_form(self, n, ts):
+        """ The step object of engine/fxdtiwide.py for a Discrete-Time Integrator this engine's own rules
+        refused, or None. By types, settings and ranges only: every method, one period in the design (the fixed step
+        that period or left out), outside feedback loops; input fixdt of 4 to 32 bits with fraction 0 .. word from any block; output
+        by the internal rule (a slope that is not a power of two only straight into root Outports) or a written fixdt of
+        8 to 32 bits with fraction 0 .. word; step constant K*T from 2^-12 to 2^8, its own word 2 .. 32 bits where the
+        output is written; output limits on or off, inside the type,
+        the initial condition inside the limits; every reset mode with a boolean / int8 / uint8 signal;
+        internal initial condition; every rounding, saturation on / off; host or ASIC / FPGA."""
+        p = self.params[n]
+        if self.btype[n] != "DiscreteIntegrator" or not getattr(self, "slope_ok", False) or self.multirate or \
+                self._on_cycle(n) or not ts or not isinstance(ts[0], tuple) or len(ts[0]) != 3:
+            return None
+        import fxdtiwide as W
+        it, T = tuple(ts[0]), Fraction(str(p.get("_DtiT", "1")))
+        step = fixed_step(self.hw)
+        if not (4 <= it[1] <= 32 and 0 <= it[2] <= it[1]) or step is not None and float(step) != float(T):
+            return None
+        for k, v in (("ShowStatePort", "off"), ("ShowSaturationPort", "off"), ("IgnoreLimit", "off"), ("OutMin", "[]"),
+                     ("OutMax", "[]")):
+            if str(p.get(k, v)).strip() != v:
+                return None
+        if str(p.get("RndMeth", "Floor")).strip() not in ("Floor", "Ceiling", "Zero", "Nearest", "Round", "Convergent",
+                                                          "Simplest") or \
+                str(p.get("SaturateOnIntegerOverflow", "off")).strip() not in ("on", "off") or \
+                str(p.get("LimitOutput", "off")).strip() not in ("on", "off") or \
+                str(p.get("IntegratorMethod", "")).split(": ")[0] not in ("Integration", "Accumulation"):
+            return None
+        text = str(p.get("OutDataTypeStr", "")).strip()
+        written = fc._named_type(text) if text != fc._INHERIT_RULE else None
+        if text != fc._INHERIT_RULE and not (isinstance(written, tuple) and 8 <= written[1] <= 32 and
+                                             0 <= written[2] <= written[1]):
+            return None
+        try:
+            K = fc.dti_gain(p)
+            if not Fraction(1, 4096) <= K <= 256:
+                return None
+            if written:
+                # Simulink forms K*T in double; where that and the exact product give another constant: refused
+                Kd = fc.dti_step(p)
+                pd = dict(p, gainval=repr(float(Kd)), _DtiT="1")
+                if W.power_of_two(K) != W.power_of_two(fc.dti_gain(pd)) or not W.power_of_two(K) and \
+                        fc.dti_word_gain(pd, it) != fc.dti_word_gain(p, it):
+                    return None
+            if not W.power_of_two(K):
+                if written and not 2 <= fc.dti_word_gain(p, it)[2] <= 32:
+                    return None
+                if not written and self._dti_downstream(n) != "root":
+                    return None
+            if written and fc.dti_explicit_refusal(dict(p, _DtiGain="1", LimitOutput="off"), it):
+                return None
+            s, w, f, slope = fc._dti_type(p, it)
+            lo, hi = (-(1 << (w - 1)), (1 << (w - 1)) - 1) if s else (0, (1 << w) - 1)
+            limits = None
+            if str(p.get("LimitOutput", "off")).strip() == "on":
+                limits = tuple(W.stored(p[k], slope) for k in ("LowerSaturationLimit", "UpperSaturationLimit"))
+                if None in limits or not lo <= limits[0] <= limits[1] <= hi:
+                    return None
+                # Simulink compares the written values, before quantizing them, and stops
+                if not float(p["LowerSaturationLimit"]) <= float(p.get("InitialCondition", "0")) <= \
+                        float(p["UpperSaturationLimit"]):
+                    return None
+            k = 1
+            if str(p.get("ExternalReset", "none")).strip() != "none":
+                if str(p["ExternalReset"]).strip() not in W.TRIGGER or len(ts) <= k or ts[k] not in (
+                        BOOL, (1, 8, 0), (0, 8, 0)):
+                    return None
+                k += 1
+            # (an external initial condition is left out: into a slope type Simulink stops on it, 73 native designs, and no
+            # record has one together with a period other than 1 or with limits)
+            start = W.stored(p.get("InitialCondition", "0"), slope)
+            if str(p.get("InitialConditionSource", "internal")).strip() != "internal" or len(ts) != k or                     start is None or not lo <= start <= hi or limits and not limits[0] <= start <= limits[1]:
+                return None
+        except (ValueError, KeyError, OverflowError, ZeroDivisionError):
+            return None
+        # the parameters not used as written, reported like those of the engine's own integrators
+        notes, where = getattr(self, "param_notes", None), "design.blocks." + n
+        if notes is not None:
+            _dti_ints(p, it, where, "none", notes)
+            if written and not W.power_of_two(K):
+                gn_, gf_, _gw = fc.dti_word_gain(p, it)
+                gf_ += f - it[2] - (1 if fc.dti_method(p) == "TR" else 0)   # in the gain's own unit
+                used_ = gn_ * Fraction(2) ** (-gf_)
+                if used_ != K:
+                    notes[where + ".gainval"] = {
+                        "written": _fmt_num(K), "type": _tstr((0, gn_.bit_length(), gf_)), "used": _fmt_num(used_),
+                        "why": "rounded to the type's precision"}
+        return W.Integrator(dict(p), it, start, limits)
+
+    def _dti_wide_after(self, n, ts, own):
+        """own(); where this engine's own rules refuse an integrator, the wide form if it has it: (value, step object)."""
+        if self.btype[n] != "DiscreteIntegrator" or n in getattr(self, "dti_wide", ()):
+            return (None, self._dti_wide_form(n, ts)) if n in getattr(self, "dti_wide", ()) else (own(), None)
+        try:
+            return own(), None
+        except GraphError as e:
+            step = self._dti_wide_form(n, ts) if e.code == "UNSUPPORTED" else None
+            if step is None:
+                raise
+        self.dti_wide = getattr(self, "dti_wide", frozenset()) | {n}
+        return None, step
+
     def _check_validated(self, n, ts):
-        """Refuse configurations whose rules are not verified bit-exact against MATLAB yet."""
+        return self._dti_wide_after(n, ts, lambda: self._check_validated_before_wide(n, ts))[0]
+
+    def _check_validated_before_wide(self, n, ts):
+        return self._narrow_after(n, ts, lambda: self._check_validated_own(n, ts))[0]
+
+    def _check_validated_own(self, n, ts):
+        """Refuse configurations whose rules are not bit-exact against recordings yet."""
         bt, p = self.btype[n], self.params[n]
         where = "design.blocks." + n
         if bt in ("Lookup1D", "Lookup2D") and lut_ports(p):
@@ -6022,9 +7463,9 @@ class Design:
             raise GraphError("UNSUPPORTED", where, "1-D Lookup Table with its table / breakpoints from ports: give them "
                              "as vector signals (an Inport with PortDimensions n); a scalar port is not recorded")
         if bt == "Rounding" and ts and ts[0] != BOOL:
-            # (Rounding Function with integer and
+            # recordings (107 Rounding Function records with integer and
             # fixed-point inputs: Simulink rejects every one of them, its port takes floating-point types only)
-            raise GraphError("PORT_TYPE_INVALID", where, "Rounding Function: Simulink takes double or single "
+            raise GraphError("PORT_TYPE_INVALID", where, "Rounding Function: Simulink R2026b takes double or single "
                              "inputs only, got %s (Simulink PortValidationInputError)" % _tstr(ts[0]))
         if bt == "Sqrt":
             self._sqrt_check(n, ts)
@@ -6037,7 +7478,7 @@ class Design:
         if bt == "InterpolationUsingPrelookup":
             self._interp_pl_check(n, ts)
         if bt == "DiscreteFir":
-            # (StateDataTypeStr 'double' is rejected at set_param, UdtInvBuiltin): the built-in
+            # recordings (native: StateDataTypeStr 'double' rejected at set_param, UdtInvBuiltin): the built-in
             # floating / boolean names are not accepted for the FIR's internal types either
             for k_ in ("StateDataTypeStr", "ProductDataTypeStr", "AccumDataTypeStr", "CoefDataTypeStr",
                        "TapSumDataTypeStr"):
@@ -6045,12 +7486,12 @@ class Design:
                     raise GraphError("PORT_TYPE_INVALID", where + "." + k_, "Discrete FIR Filter %s %s: Simulink "
                                      "rejects it (UdtInvBuiltin); use an Inherit rule or a fixdt type" % (k_, p[k_]))
         if bt == "DiscreteFir" and "_FirCol" in p and (ts[0] != (1, 8, 0) or fc._asic(self.hw)):
-            # a row of a column of coefficients (engine/fxvector.py _fir_col_gate) -- verified on a scalar int8
-            # input on host hardware only
+            # recordings: a row of a column of coefficients (engine/fxvector.py _fir_col_gate) -- recorded on a
+            # scalar int8 input on host hardware only
             raise GraphError("UNSUPPORTED", where + ".Coefficients", "Discrete FIR Filter with a column of "
-                             "coefficients (one filter per row) is supported on a scalar int8 input on host hardware "
+                             "coefficients (one filter per row) is recorded on a scalar int8 input on host hardware "
                              "only; this one has a %s input%s; write the coefficients as a row [b0 b1 ...] for one "
-                             "filter"
+                             "filter, or record this shape to open it"
                              % (_tstr(ts[0]), " on ASIC / FPGA hardware" if fc._asic(self.hw) else ""))
         if bt == "DiscreteFir" and str(p.get("OutDataTypeStr", "")).strip() in ("double", "single", "half", "boolean"):
             # Simulink rejects these output types for the FIR block (SimulinkBlock:Foundation:
@@ -6074,8 +7515,8 @@ class Design:
                                      "quantises the parameter into the input type); write a finite value" % (bt, k_,
                                                                                                           p[k_]))
             if bt in ("DeadZone", "WrapToZero") and self._on_cycle(n):
-                raise GraphError("UNSUPPORTED", where, "%s inside a feedback loop is not supported yet (Rate Limiter loops "
-                                 "are); move it out of the loop" % bt)
+                raise GraphError("UNSUPPORTED", where, "%s inside a feedback loop is not recorded (Rate Limiter loops "
+                                 "are); move it out of the loop or ask for a recording" % bt)
             if ts and isinstance(ts[0], tuple) and ts[0][2] == ts[0][1] and 4 <= ts[0][1] <= 48:
                 # fraction length = word length is recorded only where Simulink stops on a parameter overflow
                 # Check for parameter overflow before the width refusal below.
@@ -6083,9 +7524,9 @@ class Design:
                     v_, what_ = self._nl_param_value(n, k_)
                     _param_overflow(v_, ts[0], where + "." + k_, what_, mode=self.pom)
             if ts and isinstance(ts[0], tuple) and not (4 <= ts[0][1] <= 48 and -2 <= ts[0][2] <= ts[0][1] - 1):
-                raise GraphError("UNSUPPORTED", where, "%s with input %s is not supported yet: word lengths 4 to 48 bits "
-                                 "and fraction lengths -2 to the word length - 1 are supported; convert the signal into such a type "
-                                 "first (Data Type Conversion)"
+                raise GraphError("UNSUPPORTED", where, "%s with input %s is not recorded: word lengths 4 to 48 bits "
+                                 "and fraction lengths -2 to the word length - 1 are; convert the signal into such a type "
+                                 "first (Data Type Conversion), or ask for a recording of this type"
                                  % (bt, _tstr(ts[0])))
             if bt == "DeadZone" and str(p.get("SaturateOnIntegerOverflow", "on")).strip() not in ("on", "off"):
                 raise GraphError("BAD_PARAM", where + ".SaturateOnIntegerOverflow", "Dead Zone "
@@ -6101,7 +7542,7 @@ class Design:
                                      "%s in the input type %s is not recorded (only Start <= End is); write "
                                      "LowerValue <= UpperValue" % (p["LowerValue"], p["UpperValue"], _tstr(ts[0])))
             if bt == "RateLimiter":
-                # (Simulink rejects RisingSlewLimit -0.5 at set_param, ParamValiditySign):
+                # recordings (native: Simulink rejects RisingSlewLimit -0.5 at set_param, ParamValiditySign):
                 # the rising limit must be positive; a positive falling limit is not recorded
                 try:
                     r_, f__ = (Fraction(fc._const_value(p[k_])) for k_ in ("RisingSlewLimit", "FallingSlewLimit"))
@@ -6161,15 +7602,16 @@ class Design:
                                  "'inherited' is recorded" % p.get("SampleTimeMode"))
         if bt == "Signum" and ts and ts[0] != BOOL and not ts[0][0] and \
                 (ts[0][2] == 0 and ts[0][1] in (8, 16, 32, 64) or ts[0][1] < 2):
-            # Simulink makes ufixN_Ek signed (sfixN,
+            # recordings (65 designs): Simulink makes ufixN_Ek signed (sfixN,
             # the value 0 / 1) but keeps a built-in uintN; only fraction 0 with N in 8 / 16 / 32 / 64 is ambiguous
             # for engine types (and ufix1 would give an invalid sfix1) -- those stay refused
             raise GraphError("UNSUPPORTED", where, "Signum with input %s: Simulink keeps a built-in uintN type but "
                              "makes ufixN signed, and engine types do not tell the two apart here; give the "
                              "input a fraction length or a signed type" % _tstr(ts[0]))
-        if bt == "MultiportSwitch" and p.get("OutDataTypeStr") == fc._SAME_FIRST:
-            # Simulink refuses the rule for this block
-            # (SimulinkBlock:Foundation:UdtInvInherit), and so does the engine
+        if bt == "MultiportSwitch" and p.get("OutDataTypeStr") == fc._SAME_FIRST and p.get("_MpsRule") != "first":
+            # recordings (3 records): Simulink refuses the rule for this block
+            # (SimulinkBlock:Foundation:UdtInvInherit); the engine used to accept it (found by the recorded shared
+            # 'rejected alike' rule -- the old check counted a wiring artefact as the refusal)
             raise GraphError("BAD_TYPE", where + ".OutDataTypeStr", "Multiport Switch: 'Inherit: Same as first "
                              "input' is not a supported inheritance rule for this block (Simulink refuses it)")
         if bt == "DiscreteIntegrator":
@@ -6198,7 +7640,7 @@ class Design:
                                      "LowerSaturationLimit <= InitialCondition <= UpperSaturationLimit)" % (ic, lo_, hi_))
             ot_dti = str(p["OutDataTypeStr"]).strip()
             if ot_dti in ("double", "single", "half"):
-                # a floating-point output type was
+                # recordings (silent wrong, the independent check): a floating-point output type was
                 # answered by the internal rule; Simulink integrates in that type -- not simulated here
                 raise GraphError("UNSUPPORTED", where + ".OutDataTypeStr", "Discrete-Time Integrator with a %s output "
                                  "type: floating-point signals are not simulated here; use the internal rule or a "
@@ -6222,6 +7664,32 @@ class Design:
                                              "Integration: Trapezoidal", "Accumulation: Trapezoidal"):
                 raise GraphError("BAD_PARAM", where + ".IntegratorMethod", "Integration / Accumulation: Forward "
                                  "Euler, Backward Euler or Trapezoidal")
+            fe_grid_ = self._dti_fe_ext_grid(n, p, ts) or self._dti_bt_grid(n, p, ts)
+            p.pop("_DtiOpen", None)
+            ported_ = p["ExternalReset"] != "none" or p["InitialConditionSource"] != "internal"
+            pow2_ = not fe_grid_ and not euler_format and not (
+                ported_ and self._dti_rst_why_clocked(n, p, ts) is None) and self._dti_pow2_inside(n, p, ts)
+            if pow2_:   # the parent refuses it: the input or output lists only
+                p["_DtiOpen"] = "1"
+                fe_grid_ = True
+            p.pop("_DtiSlope", None)
+            slope_ = self._dti_slope_inside(n, p, ts)
+            if slope_:   # the internal rule with a gain that is not a power of two: the steps are those of gain 1
+                p["_DtiSlope"] = p["_DtiOpen"] = "1"
+                fe_grid_ = True
+            p.pop("_DtiGain", None)
+            gain_ = self._dti_gain_inside(n, p, ts)
+            if gain_:   # a written output type and a gain that is not a power of two: the gain's own word
+                p["_DtiGain"] = "1"
+                fe_grid_ = True
+                gn_, gf_, _gw = fc.dti_word_gain(p, tuple(ts[0]))
+                gf_ += fc._dti_type(p, tuple(ts[0]))[2] - ts[0][2] - (1 if meth_ == "TR" else 0)   # in the gain's own unit
+                used_ = gn_ * Fraction(2) ** (-gf_)
+                if getattr(self, "param_notes", None) is not None and used_ != fc.dti_gain(p):
+                    # the gain is not used as written: reported like every other quantised parameter
+                    self.param_notes[where + ".gainval"] = {
+                        "written": _fmt_num(fc.dti_gain(p)), "type": _tstr((0, gn_.bit_length(), gf_)),
+                        "used": _fmt_num(used_), "why": "rounded to the type's precision"}
             if p["ExternalReset"] != "none" or p["InitialConditionSource"] != "internal":
                 # Forward Euler, no output limits, internal-rule output type,
                 # outside feedback loops; reset port boolean / int8 / uint8; the external initial condition in the
@@ -6232,7 +7700,8 @@ class Design:
                 if p["InitialConditionSource"] not in ("internal", "external"):
                     raise GraphError("BAD_PARAM", where + ".InitialConditionSource", "internal or external")
                 dti_f_why_ = _dti_f_why(p, ts, self.hw)
-                if self._on_cycle(n) or (not euler_format and dti_f_why_ is not None and (
+                if self._on_cycle(n) or (not euler_format and not fe_grid_ and dti_f_why_ is not None and
+                        self._dti_rst_why_clocked(n, p, ts) is not None and (
                         meth_ != "FE" or p.get("LimitOutput") == "on"
                         or isinstance(fc._named_type(p["OutDataTypeStr"]), tuple))):
                     raise GraphError("UNSUPPORTED", where, "Discrete-Time Integrator with an external reset or initial "
@@ -6247,7 +7716,7 @@ class Design:
                                              "OutDataTypeStr", "IntegratorMethod", "gainval", "ExternalReset",
                                              "InitialConditionSource", "LimitOutput")] +
                                          ["inside a feedback loop"] * bool(self._on_cycle(n))) +
-                                     "; outside the verified cells (Forward Euler, boolean reset rising / falling / "
+                                     "; outside the request-F cells (Forward Euler, boolean reset rising / falling / "
                                      "level / either, IC 0, inputs %s, output the input's type or fixdt(s,32,16), gain "
                                      "1 / 0.5, host): %s" % (", ".join(_tstr(t) for t in DTI_F_TYPES), dti_f_why_))
                 k_ = 1
@@ -6267,7 +7736,7 @@ class Design:
             ext_ = p["ExternalReset"] != "none" or p["InitialConditionSource"] != "internal"
             if (meth_ != "FE" or ext_) and ts and \
                     isinstance(ts[0], tuple):
-                # accept only the verified shapes: the input
+                # recordings (accept only the recorded shapes): the input
                 # types and gain values recorded for these methods / ports
                 try:
                     gv_ = float(str(p.get("gainval", "1.0")).strip())
@@ -6276,26 +7745,27 @@ class Design:
                 gs_ = (1.0, 0.5) if ext_ else (1.0, 0.5, 0.25, 2.0)
                 # Backward Euler / Trapezoidal on sfix8_En4 with gains 0.1 .. 3 at
                 # sample periods 0.25 .. 3
-                t49_ = not ext_ and tuple(ts[0]) == (1, 8, 4) and gv_ in (0.1, 0.5, 1.0, 3.0)
+                s8en4_ok_ = not ext_ and tuple(ts[0]) == (1, 8, 4) and gv_ in (0.1, 0.5, 1.0, 3.0)
                 # bt (Backward Euler / Trapezoidal) on DTI_WIDEN_TYPES with gains 0.125 / 3 /
                 # 1.5; rs: a boolean reset alone on sfix32_En16 / ufix8_En4 with gain 0.25, an external initial
                 # condition alone on sfix24_En0 / int8 with gain 2 (Forward Euler)
                 rst_, xic_ = p["ExternalReset"] != "none", p["InitialConditionSource"] != "internal"
-                w6_ = (not ext_ and tuple(ts[0]) in DTI_WIDEN_TYPES and gv_ in (0.125, 3.0, 1.5)) or \
+                widened_ok_ = (not ext_ and tuple(ts[0]) in DTI_WIDEN_TYPES and gv_ in (0.125, 3.0, 1.5)) or \
                     (rst_ and not xic_ and tuple(ts[0]) in ((1, 32, 16), (0, 8, 4)) and gv_ == 0.25 and
                      len(ts) > 1 and ts[1] == BOOL) or \
                     (xic_ and not rst_ and tuple(ts[0]) in ((1, 24, 0), (1, 8, 0)) and gv_ == 2.0)
-                if not t49_ and not w6_ and (tuple(ts[0]) not in DTI_NEW_TYPES or gv_ not in gs_) and \
-                        not (ext_ and _dti_f_why(p, ts, self.hw) is None):
-                    raise GraphError("UNSUPPORTED", where, "Discrete-Time Integrator %s%s: supported with inputs %s and "
-                                     "gain values %s only"
+                if not s8en4_ok_ and not widened_ok_ and not fe_grid_ and (tuple(ts[0]) not in DTI_NEW_TYPES or gv_ not in gs_) and \
+                        not (ext_ and _dti_f_why(p, ts, self.hw) is None) and not (ext_ and self._dti_rst_why_clocked(n, p, ts) is None):
+                    raise GraphError("UNSUPPORTED", where, "Discrete-Time Integrator %s%s: recorded with inputs %s and "
+                                     "gain values %s; record a design with this input type and gain to open it"
                                      % (p["IntegratorMethod"], " with an external reset / initial condition" if ext_
                                         else "", ", ".join(_tstr(t) for t in DTI_NEW_TYPES),
                                         " / ".join("%g" % g for g in gs_)))
             if meth_ != "FE":
                 # Backward Euler / Trapezoidal with the internal-rule output type,
                 # outside feedback loops (they feed the input straight through; the recorded designs have no loop)
-                if not euler_format and isinstance(fc._named_type(p["OutDataTypeStr"]), tuple):
+                if not euler_format and not gain_ and not pow2_ and isinstance(fc._named_type(p["OutDataTypeStr"]), tuple) and \
+                        not (ext_ and self._dti_rst_why_clocked(n, p, ts) is None):
                     raise GraphError("UNSUPPORTED", where + ".OutDataTypeStr", "Discrete-Time Integrator %s with an "
                                      "explicit output type is not recorded; use the internal rule"
                                      % p["IntegratorMethod"])
@@ -6303,7 +7773,7 @@ class Design:
                     raise GraphError("UNSUPPORTED", where, "Discrete-Time Integrator %s inside a feedback loop is not "
                                      "recorded (Forward Euler is)" % p["IntegratorMethod"])
             if str(p["OutDataTypeStr"]).strip().startswith("Inherit") and p["OutDataTypeStr"] != fc._INHERIT_RULE:
-                # with back propagation Simulink compiles
+                # recordings (10 designs): with back propagation Simulink compiles
                 # the integrator as double; the engine answered every 'Inherit: ...' string like the internal rule
                 raise GraphError("UNSUPPORTED", where + ".OutDataTypeStr", "Discrete-Time Integrator %s: "
                                  "OutDataTypeStr %r is not supported (with back propagation Simulink compiles the "
@@ -6311,30 +7781,32 @@ class Design:
                                  "Inherit via internal rule' or an explicit fixdt type" % (n, p["OutDataTypeStr"]))
             if p["OutDataTypeStr"] != fc._INHERIT_RULE:
                 # refused unless the gain is a power of two (every gain quantisation keeps it exact;
-                # see fc.dti_explicit_refusal)
+                # recordings 159 modules), see fc.dti_explicit_refusal
                 why_ = fc.dti_explicit_refusal(p, ts[0]) if ts and ts[0] != BOOL else "a boolean input"
                 if why_:
                     raise GraphError("UNSUPPORTED", where + ".OutDataTypeStr", "Discrete-Time Integrator: %s; use the "
                                      "internal rule" % why_)
             if str(p.get("IntegratorMethod", "")).startswith("Accumulation") and \
                     Fraction(str(p.get("_DtiT", "1"))) != 1:
-                # the Accumulation methods at a sample period other than 1: Accumulation does not multiply T into
-                # the type or the steps (every step equal). Answered on the verified span only (pairs of axis values
-                # verified together, engine/dti_nonbin_domain.json)
+                # the Accumulation methods at a sample period other than 1: recordings settle that Accumulation does
+                # not multiply T into the type or the steps (sfix8_En4 / En5 at periods 2 / 0.5 / 3, and a slope
+                # 0.0625 * K; every step equal). Answered on the recorded span only (pairs of axis values recorded
+                # together, engine/dti_nonbin_domain.json)
                 why_ = self._dti_span_why(n, p, ts, "acc_period")
                 if why_:
                     raise GraphError("UNSUPPORTED", where + ".IntegratorMethod", "Discrete-Time Integrator %s at "
-                                     "sample period %s: %s (not supported yet)"
+                                     "sample period %s: %s (recorded: K = 1 / 0.1 on sfix8_En4 at periods 2, 0.5, 3, "
+                                     "host); record this design to open it"
                                      % (p["IntegratorMethod"], p.get("_DtiT"), why_))
             try:
                 K = fc.dti_gain(p)
             except ValueError:
                 raise not_a_number(p.get("gainval"), where + ".gainval", "numeric gain")
-            if K <= 0 or K.numerator & (K.numerator - 1) or K.denominator & (K.denominator - 1):
+            if not gain_ and not slope_ and (K <= 0 or K.numerator & (K.numerator - 1) or K.denominator & (K.denominator - 1)):
                 # the internal-rule output has slope = input slope * c (c = K*T, K*T/2 trapezoidal, K / K/2 for
-                # Accumulation), not a power of two here: a slope type such as sfix24_S1p5. The stored integers
-                # are those of c = 1 (every step equal). Answered on the verified span through the verified Data Type
-                # Conversion to a fixdt type only; straight into root Outports the answer's
+                # Accumulation), not a power of two here: a slope type such as sfix24_S1p5. Recordings (66 designs,
+                # every step equal): the stored integers are those of c = 1. Answered on the recorded span through
+                # the recorded Data Type Conversion to a fixdt type only; straight into root Outports the answer's
                 # type would be the slope type, which the binary-point output records (s, wl, fl) do not express --
                 # refused there; other consumers stay refused
                 why_ = "a gain value of 0 or below" if K <= 0 else self._dti_span_why(n, p, ts, "nonbin")
@@ -6360,11 +7832,17 @@ class Design:
                 raise GraphError("PORT_TYPE_INVALID" if p["ExtrapMethod"] == "Linear" else "UNSUPPORTED",
                                  where + ".ExtrapMethod", "Clip only (Simulink refuses fixed-point "
                                  "linear extrapolation, Simulink:blocks:OnlyExtrapFloatAndHalf)")
-            if p["InterpMethod"] == "Linear point-slope":
+            nd2 = p["InterpMethod"] == "Linear point-slope" and self._lut2d_nd_grid(n, p, ts)
+            p.pop("_ND2", None)
+            if nd2:
+                # native grid LUT12_1..3: inside this span the 2-D table equals Simulink
+                # computed by the n-D dimension-by-dimension rule (ref/fxcore.py _blk_lut2d -> _blk_lutnd_dims)
+                p["_ND2"] = "dims"
+            if p["InterpMethod"] == "Linear point-slope" and not nd2:
                 _lut_types_recorded(p, where, "2-D")
-            if p["InterpMethod"] == "Linear point-slope" and ts and BOOL not in ts[:2] and \
+            if p["InterpMethod"] == "Linear point-slope" and not nd2 and ts and BOOL not in ts[:2] and \
                     str(p.get("FractionDataTypeStr", fc._INHERIT_RULE)).startswith("Inherit"):
-                try:   # the rule where it is verified; elsewhere a refusal naming the condition
+                try:   # the rule where recordings decides it; elsewhere a refusal naming the condition
                     self._lut2d_frac(p, [tuple(t) for t in ts[:2]])
                 except ValueError as e:
                     if "table value outside the table type" in str(e):
@@ -6385,8 +7863,8 @@ class Design:
                 raise GraphError("PORT_TYPE_INVALID", where, "Nearest interpolation needs breakpoints of the input's "
                                  "type (Simulink:blocks:PreLookupNearestUAndBpDataTypeMismatch)")
         if bt in ("Lookup1D", "Lookup2D"):
-            # a boolean output type crashed (INTERNAL), a boolean input gave BAD_PARAM "integer
-            # required, got None" -- neither is verified
+            # recordings (argued): a boolean output type crashed (INTERNAL), a boolean input gave BAD_PARAM "integer
+            # required, got None" -- neither is recorded
             if str(p.get("OutDataTypeStr", "")).strip() == "boolean":
                 raise GraphError("UNSUPPORTED", where + ".OutDataTypeStr", "a boolean lookup output is not supported "
                                  "(not recorded)")
@@ -6395,23 +7873,51 @@ class Design:
                                  "convert it to a numeric type first (Data Type Conversion)")
             self._lut_static_checks(p, ts, where, 1 if bt == "Lookup1D" else 2)
             self._lut_fine_input_check(p, ts, where, 1 if bt == "Lookup1D" else 2)
-            self._lut_a4_checks(p, ts, where, 1 if bt == "Lookup1D" else 2)
+            self._lut_param_type_checks(p, ts, where, 1 if bt == "Lookup1D" else 2)
         if bt == "Lookup1D":
             ot = p["OutDataTypeStr"]
             if ot.startswith("Inherit") and ot != fc._SAME_FIRST:
                 raise GraphError("UNSUPPORTED", where + ".OutDataTypeStr", "1-D Lookup Table: explicit fixdt or "
                                  "'Inherit: Same as first input' only (back propagation gives double)")
             if str(p["InterpMethod"]).startswith("Linear") and p["ExtrapMethod"] == "Linear" and ts and ts[0] != BOOL:
-                # Simulink rejects linear extrapolation on
+                # recordings (20 designs) and recordings: Simulink rejects linear extrapolation on
                 # fixed point (Simulink:blocks:OnlyExtrapFloatAndHalf) -- the library default, so write Clip
                 raise GraphError("PORT_TYPE_INVALID", where + ".ExtrapMethod", "Simulink rejects linear extrapolation "
                                  "on fixed-point signals (Simulink:blocks:OnlyExtrapFloatAndHalf); set ExtrapMethod "
                                  "to Clip")
-            if p["InterpMethod"] not in ("Flat", "Nearest", "Linear point-slope"):
-                raise GraphError("UNSUPPORTED", where + ".InterpMethod", "Flat, Nearest or Linear point-slope")
+            if p["InterpMethod"] == "Linear Lagrange":
+                orig_ = getattr(self, "_bp_orig", {}).get(n, p)
+                if str(orig_.get("OutDataTypeStr", "")).strip() != str(p.get("OutDataTypeStr", "")).strip() or \
+                        str(orig_.get("OutDataTypeStr", "")).strip().startswith("Inherit"):
+                    # independent review (native, 12 designs): with a back-propagated output and an intermediate
+                    # 'Same as output' Simulink rounds each product to the intermediate (= resolved output) type -- not
+                    # the recorded rule, whose grids all have explicit outputs; refused on the ORIGINAL parameter
+                    raise GraphError("UNSUPPORTED", where + ".OutDataTypeStr", "1-D Lookup Table, Linear Lagrange: "
+                                     "OutDataTypeStr %r is not recorded (answered span: %s)"
+                                     % (orig_.get("OutDataTypeStr"), fc.LUT1D_LAGRANGE_SPAN))
+                # native grids LAG_1..2 / the recordings and the recordings: answered on the recorded span only
+                # (ref/fxcore.py lut1d_lagrange_why / _lut1d_lagrange)
+                if not ts or ts[0] == BOOL or not isinstance(ts[0], (list, tuple)):
+                    raise GraphError("UNSUPPORTED", where + ".InterpMethod", "1-D Lookup Table, Linear Lagrange: "
+                                     "recorded with a fixed-point input only")
+                why_ = fc.lut1d_lagrange_why(p, tuple(ts[0]), fc._asic(self.hw))
+                if why_:
+                    raise GraphError("UNSUPPORTED", where + ".InterpMethod", "1-D Lookup Table, Linear Lagrange: %s "
+                                     "(answered span: %s)" % (why_, fc.LUT1D_LAGRANGE_SPAN))
+                if fc.lut1d_lagrange_wide(p, tuple(ts[0])):
+                    self.lagrange_wide = getattr(self, "lagrange_wide", frozenset()) | {n}
+                if fc._asic(self.hw):
+                    self.lagrange_asic = getattr(self, "lagrange_asic", frozenset()) | {n}
+                try:   # breakpoints / table that cannot be set up (e.g. not strictly increasing once quantised)
+                    fc._lut_setup(p, tuple(ts[0]))
+                except ValueError as e:
+                    raise GraphError("BAD_PARAM", where, str(e))
+            elif p["InterpMethod"] not in ("Flat", "Nearest", "Linear point-slope"):
+                raise GraphError("UNSUPPORTED", where + ".InterpMethod", "Flat, Nearest, Linear point-slope or "
+                                 "Linear Lagrange")
             if p["InterpMethod"] == "Linear point-slope":
                 if p["ExtrapMethod"] != "Clip":
-                    # Simulink refuses linear extrapolation of a fixed-point table
+                    # recordings (60 / 60): Simulink refuses linear extrapolation of a fixed-point table
                     raise GraphError("UNSUPPORTED", where + ".ExtrapMethod", "linear interpolation: Clip only -- "
                                      "Simulink refuses fixed-point linear extrapolation "
                                      "(Simulink:blocks:OnlyExtrapFloatAndHalf); write ExtrapMethod "
@@ -6428,7 +7934,7 @@ class Design:
                         fc._lut_setup(p, tuple(ts[0]))
                     except ValueError as e:
                         raise GraphError("BAD_PARAM", where, str(e))
-                    try:   # the rule where it is verified; elsewhere a refusal naming the condition
+                    try:   # the rule where recordings decides it; elsewhere a refusal naming the condition
                         self._lut1d_frac(p, tuple(ts[0]))
                     except ValueError as e:
                         raise GraphError("UNSUPPORTED", where + ".FractionDataTypeStr", '1-D Lookup Table: %s'
@@ -6439,8 +7945,8 @@ class Design:
 
     def _lut_fine_input_check(self, p, ts, where, dims):
         """with linear interpolation, an input much finer than its
-        breakpoints rounds the fraction to 2^-gap where that is verified. 1-D: ref/fxcore.py
-        lut1d_fraction_by_gap, applied in _lut1d_frac (refusals there name the condition). 2-D: few designs verified, so
+        breakpoints rounds the fraction to 2^-gap where the recordings decide it. 1-D: ref/fxcore.py
+        lut1d_fraction_by_gap, applied in _lut1d_frac (refusals there name the condition). 2-D: one recording only, so
         only the gaps where the fraction type is used unchanged are answered (lut2d_fraction_gap_ok)."""
         if p.get("InterpMethod") != "Linear point-slope" or dims != 2 or not ts or len(ts) < 2 or \
                 any(t == BOOL or not isinstance(t, (list, tuple)) for t in ts[:2]):
@@ -6458,54 +7964,58 @@ class Design:
             raise GraphError("UNSUPPORTED", where + ".BreakpointsForDimension1DataTypeStr", "2-D Lookup Table, linear "
                              "interpolation: %s" % e)
 
-    # the verified type combinations (input, breakpoints,
-    # table, output) -- anything else refused
+    # the recorded type combinations (input, breakpoints,
+    # table, output) -- anything else refused with the design to record
     LUTND_TYPES = {((1, 8, 4), None, None, None), ((1, 8, 4), (1, 12, 6), (1, 8, 4), None),
                    ((0, 8, 4), None, (0, 8, 4), None), ((1, 12, 6), (1, 8, 4), (1, 12, 6), (1, 16, 8)),
                    ((1, 12, 6), None, (0, 8, 4), (1, 12, 6)), ((0, 8, 4), (1, 12, 6), (1, 8, 4), None)}
 
-    # Gain Matrix(K*u): one row per verified family -- (inputs, parameter types, output types, RndMeth, saturation);
+    # Gain Matrix(K*u): one row per recording -- (inputs, parameter types, output types, RndMeth, saturation);
     # every row fits one rule (each product rounded into the output type, then the row accumulated in it, wrapping
     # or saturating at every addition)
     _S8, _S12, _I8 = (1, 8, 4), (1, 12, 8), (1, 8, 0)
     MATGAIN_FAMILIES = {
+        # recordings (18 models)
         "dense": ({_S8, _S12, _I8}, {fc._INHERIT_RULE, "fixdt(1,8,5)"}, {"Inherit: Same as first input", "fixdt(1,24,10)"},
                   {"Floor"}, {"off"}),
+        # recordings (120 models)
         "branch": ({_S8, _S12}, {"fixdt(1,8,6)"},
                    lambda its, ot, sat: len(its) == 1 and (next(iter(its)), ot, sat) in Design.MATGAIN_BRANCH,
                    {"Floor", "Nearest", "Zero", "Convergent"}, {"off", "on"}),
+        # recordings (60 models)
         "loss_a": ({_S12}, {fc._INHERIT_RULE, "fixdt(1,8,7)"}, {"fixdt(1,24,10)", "fixdt(1,16,4)", "fixdt(1,8,2)"},
                    {"Floor", "Nearest", "Zero", "Convergent", "Ceiling"}, {"off", "on"}),
+        # recordings (81 models)
         "loss_b": ({_S8, _S12, _I8}, {fc._INHERIT_RULE, "fixdt(1,8,7)", "fixdt(1,16,12)"},
                    {"fixdt(1,24,10)", "fixdt(1,16,4)", "fixdt(0,16,8)"}, {"Floor"}, {"off"}),
         # Square matrices with inherited or explicit output types on both hardware profiles.
-        "family_105": ({(1, 16, 8), (1, 16, 14), (1, 12, 4), (1, 16, 0), (0, 8, 4)}, {fc._INHERIT_RULE, "fixdt(1,16,14)"},
+        "square_both_targets": ({(1, 16, 8), (1, 16, 14), (1, 12, 4), (1, 16, 0), (0, 8, 4)}, {fc._INHERIT_RULE, "fixdt(1,16,14)"},
                      lambda its, ot, sat, user=None: user in ("Inherit: Same as input", "Inherit: Inherit via internal "
                                                               "rule", "fixdt(1,32,16)"),
                      {"Floor", "Nearest"}, {"off", "on"}),
-        # (host and ASIC; 2x2 / 2x3 / 3x2 / 3x3 / 4x4): the Sum rows carry
+        # recordings (420 models, host and ASIC; 2x2 / 2x3 / 3x2 / 3x3 / 4x4): the Sum rows carry
         # 'Same as first input' for both the internal rule and 'Same as input' (the lowering, fxvector._matgain_lower)
-        "keypath": ({(1, 16, 0), (1, 16, 15), (1, 20, 10), (1, 24, 12), (1, 32, 16), (0, 16, 8), (1, 12, 4)},
+        "shapes_to_4x4": ({(1, 16, 0), (1, 16, 15), (1, 20, 10), (1, 24, 12), (1, 32, 16), (0, 16, 8), (1, 12, 4)},
                     {fc._INHERIT_RULE, "fixdt(1,16,14)"}, {"Inherit: Same as first input", "fixdt(1,32,16)"},
                     {"Floor", "Nearest", "Zero", "Convergent", "Ceiling"}, {"off", "on"})}
-    MATGAIN_ASIC = {"family_105", "keypath"}   # the families verified on ASIC / FPGA hardware too
-    MATGAIN_33 = {"family_105", "keypath"}     # the families verified with a 3x3 matrix
+    MATGAIN_ASIC = {"square_both_targets", "shapes_to_4x4"}   # the families recorded on ASIC / FPGA hardware too
+    MATGAIN_3X3 = {"square_both_targets", "shapes_to_4x4"}     # the families recorded with a 3x3 matrix
     MATGAIN_BRANCH = {((1, 12, 8), "fixdt(1,16,12)", "off"), ((1, 12, 8), "fixdt(1,16,2)", "off"),
                       ((1, 12, 8), "fixdt(1,16,8)", "off"), ((1, 12, 8), "fixdt(1,8,12)", "off"),
                       ((1, 12, 8), "fixdt(1,8,12)", "on"), ((1, 8, 4), "fixdt(1,16,-2)", "off"),
                       ((1, 8, 4), "fixdt(1,16,4)", "off"), ((1, 8, 4), "fixdt(1,16,8)", "off"),
                       ((1, 8, 4), "fixdt(1,8,8)", "off"), ((1, 8, 4), "fixdt(1,8,8)", "on")}
 
-    # verified shapes
+    # recorded shapes
     PRELOOKUP_IN = {(1, 8, 4), (1, 12, 6), (0, 8, 4),
-                    # (host; breakpoints inherited, fraction 32 bits, 3 / 5 / 9 points)
+                    # recordings (host; breakpoints inherited, fraction 32 bits, 3 / 5 / 9 points)
                     (1, 8, 0), (1, 16, 0), (1, 16, 8), (1, 16, 14), (0, 16, 8), (1, 32, 16)}
     PRELOOKUP_NBP = {2, 3, 4, 5, 9}
     SQRT_SAME_FIRST = {(0, 10, 4, "Ceiling", True), (0, 24, 12, "Ceiling", False), (1, 12, 10, "Ceiling", False),
                        (0, 10, 4, "Nearest", True), (1, 12, 10, "Nearest", False), (0, 10, 4, "Zero", True),
                        (0, 24, 12, "Zero", False), (0, 8, 0, "Floor", False), (0, 12, 12, "Floor", False),
-                       (0, 16, 8, "Floor", True)}
-    # Operator sqrt, RsqrtAlgorithmType 'Newton-Raphson' (inert: Simulink runs sqrt
+                       (0, 16, 8, "Floor", True)}   # 
+    # recordings (12 designs run): Operator sqrt, RsqrtAlgorithmType 'Newton-Raphson' (inert: Simulink runs sqrt
     # Exact), intermediate type fixdt(1,32,20): every step is the exactly rounded root.
     # (ASIC / FPGA, input type, output type, RndMeth)
     SQRT_IR32_20 = {(False, (0, 16, 8), (0, 16, 10), "Floor"), (False, (0, 8, 0), (0, 16, 10), "Floor"),
@@ -6514,9 +8024,9 @@ class Design:
                     (False, (0, 8, 0), (0, 8, 6), "Ceiling"), (False, (1, 8, 4), (1, 8, 2), "Ceiling"),
                     (False, (1, 12, 0), (0, 16, 12), "Floor"), (False, (1, 16, 14), (1, 8, 7), "Zero"),
                     (True, (1, 12, 0), (0, 16, 12), "Nearest")}
-    # RndMeth Nearest with an input fraction length above twice the output's (ASIC / FPGA, input type,
+    # recordings: RndMeth Nearest with an input fraction length above twice the output's (ASIC / FPGA, input type,
     # output type); the host pair 14 bits finer is left out: there the host's tie rule and a rounding of the exact
-    # root differ and the verified outputs do not tell them apart
+    # root differ and only zeros are recorded
     SQRT_NEAREST_FINE = {(True, (1, 16, 14), (0, 16, 6)), (True, (0, 16, 15), (0, 16, 4)), (True, (0, 12, 10), (0, 16, 3)),
                          (True, (1, 16, 14), (0, 16, 2)), (True, (0, 10, 5), (0, 5, 2)), (True, (1, 16, 14), (0, 8, 6)),
                          (False, (0, 16, 12), (0, 16, 5))}
@@ -6524,19 +8034,20 @@ class Design:
     PRELOOKUP_ASIC_IN = {(1, 8, 0), (1, 16, 0), (1, 8, 4), (1, 16, 8), (1, 16, 14), (0, 8, 4), (0, 16, 8), (1, 32, 16)}
     PRELOOKUP_BP = {None, (1, 12, 6), (1, 8, 4)}
     PRELOOKUP_FR = {(0, 32, 31), (0, 16, 15), (0, 8, 7)}
-    PRELOOKUP_IN_105 = {(1, 16, 0), (1, 16, 8), (1, 16, 14), (0, 8, 4)}   # (library fraction type)
-    INTERP_TO_105 = {((1, 16, 8), (1, 32, 16)), ((1, 16, 0), (1, 16, 0))}   # Linear / Flat
+    PRELOOKUP_IN_LIBFRAC = {(1, 16, 0), (1, 16, 8), (1, 16, 14), (0, 8, 4)}   # recordings (library fraction type)
+    INTERP_TO_LIBFRAC = {((1, 16, 8), (1, 32, 16)), ((1, 16, 0), (1, 16, 0))}   # recordings, Linear / Flat
     INTERP_TO = {((1, 12, 6), (1, 16, 8)), ((0, 8, 4), (1, 12, 6)), ((1, 8, 4), (1, 8, 4)), ((1, 8, 4), (1, 16, 8)),
                  ((0, 8, 4), (0, 12, 6)), ((0, 8, 4), (1, 16, 10)), ((1, 12, 6), (1, 12, 6)), ((1, 12, 6), (1, 12, 4)),
                  ((0, 16, 8), (1, 12, 6)), ((1, 16, 8), (1, 8, 4)),
-                 ((1, 16, 8), (1, 32, 16)), ((0, 16, 12), (0, 16, 12))}   # (host)
+                 ((1, 16, 8), (1, 32, 16)), ((0, 16, 12), (0, 16, 12))}   # recordings (host)
     INTERP_FLAT = {((1, 12, 6), (1, 16, 8)), ((0, 8, 4), (1, 12, 6)),
-                   ((1, 16, 8), (1, 32, 16)), ((0, 16, 12), (0, 16, 12))}   # (host)
+                   ((1, 16, 8), (1, 32, 16)), ((0, 16, 12), (0, 16, 12))}   # recordings (host)
 
-    # verified Prelookup tuples outside the sets above (input, breakpoint type, fraction type, RndMeth): sfix16_En8
-    # input and breakpoints, ufix16_En15 fraction, Floor and Zero (every step equal)
+    # recorded Prelookup tuples outside the sets above (input, breakpoint type, fraction type, RndMeth): recorded
+    # param_tie_negative_native ptie_prelookup_bp_s16_8_* (sfix16_En8 input and breakpoints, ufix16_En15 fraction,
+    # Floor and Zero; every recorded step equal)
     PRELOOKUP_TUPLES = {((1, 16, 8), (1, 16, 8), (0, 16, 15), "Floor"), ((1, 16, 8), (1, 16, 8), (0, 16, 15), "Zero")}
-    # ... and their verified breakpoint sets
+    # ... and their recorded breakpoint sets (k123 / k385)
     PRELOOKUP_TUPLE_BPS = {(-0.505859375, -0.490234375, -0.478515625, 1.478515625),
                            (-1.529296875, -1.513671875, -1.501953125, 2.501953125)}
 
@@ -6545,7 +8056,7 @@ class Design:
         if ts and (ts[0] == BOOL or not isinstance(ts[0], tuple)):
             raise GraphError("UNSUPPORTED", where, "Prelookup with a boolean or non-fixed-point input is not recorded")
         if p["ExtrapMethod"] != "Clip":
-            # (the library default Linear): PreLookupExtrapMethodError
+            # recordings (the library default Linear): PreLookupExtrapMethodError
             raise GraphError("PORT_TYPE_INVALID", where + ".ExtrapMethod", "Simulink rejects linear extrapolation in a "
                              "fixed-point Prelookup (Simulink:blocks:PreLookupExtrapMethodError); set ExtrapMethod to "
                              "Clip")
@@ -6559,8 +8070,8 @@ class Design:
             raise GraphError("UNSUPPORTED", where + ".FractionDataTypeStr", str(e))
         rec_ = not fc._asic(self.hw) and (xt, bt_, ft_, str(p.get("RndMeth", "Floor")).strip()) in self.PRELOOKUP_TUPLES
         if rec_:
-            # these tuples are verified on the index port only, with four breakpoints: a used fraction port or
-            # another breakpoint count on these tuples is not verified
+            # those recordings observe the index port only, with four breakpoints: an observed fraction port or
+            # another breakpoint count on these tuples is not recorded
             base_ = n.split("\x1d")[0]
             frac_used_ = any(base_ + "\x1df" == y for c in self.names for y in self.src[c])
             bpv_rec_ = fc._lut_text_values(p["BreakpointsData"])
@@ -6588,10 +8099,10 @@ class Design:
                                  % (k, p.get(k), "recorded for this input / breakpoint / fraction type: " +
                                     ", ".join([v] + [r_ for r_ in rnds_ if r_ != v]) if rnds_ else "only %r" % v))
         if not rec_ and (xt not in self.PRELOOKUP_IN or bt_ not in self.PRELOOKUP_BP or ft_ not in self.PRELOOKUP_FR):
-            raise GraphError("UNSUPPORTED", where, "Prelookup with input %s, breakpoints %s, fraction %s is not supported yet "
+            raise GraphError("UNSUPPORTED", where, "Prelookup with input %s, breakpoints %s, fraction %s is not recorded "
                              "(inputs sfix8_En4 / sfix12_En6 / ufix8_En4, and int8 / int16 / sfix16_En8 / sfix16_En14 / ufix16_En8 / "
                              "sfix32_En16 with inherited breakpoints; breakpoints inherited, fixdt(1,12,6) or "
-                             "fixdt(1,8,4); fraction fixdt(0,32,31) / (0,16,15) / (0,8,7) are supported)"
+                             "fixdt(1,8,4); fraction fixdt(0,32,31) / (0,16,15) / (0,8,7)); record it to open it"
                              % (_tstr(xt) if xt else "?", bt_ or "inherited", ft_))
         if fc._asic(self.hw) and not (inh_fr and bt_ is None and xt in self.PRELOOKUP_ASIC_IN):
             # on ASIC recorded with the inherited fraction (the input's word) and
@@ -6604,11 +8115,11 @@ class Design:
         except ValueError as e:
             raise GraphError("BAD_PARAM", where + ".BreakpointsData", str(e))
         bpv_ = fc._vec(p["BreakpointsData"])
-        for j_, v in enumerate(bpv_):   # (as the n-D table): fxpParameterOverflow
+        for j_, v in enumerate(bpv_):   # recordings (as the n-D table): fxpParameterOverflow
             _param_overflow(v, bt_ or xt, where + ".BreakpointsData", "breakpoint", self.pom,
                             getattr(self, "param_notes", None), _elem_where(where + ".BreakpointsData", j_, len(bpv_)))
-        family_105 = xt in self.PRELOOKUP_IN_105 and inh_fr and bt_ is None
-        if len(bq) not in self.PRELOOKUP_NBP and not (family_105 and len(bq) == 17):
+        libfrac_ = xt in self.PRELOOKUP_IN_LIBFRAC and inh_fr and bt_ is None
+        if len(bq) not in self.PRELOOKUP_NBP and not (libfrac_ and len(bq) == 17):
             raise GraphError("UNSUPPORTED", where + ".BreakpointsData", "Prelookup with %d breakpoints is not recorded "
                              "(2 to 5, or 9; 17 with the recorded input types and the inherited types)" % len(bq))
 
@@ -6640,37 +8151,37 @@ class Design:
         ft_ = tuple(self.otype.get(self.src[n][1]) or ())
         meth = p["InterpMethod"]
         combos = self.INTERP_FLAT if meth in ("Flat", "Nearest") else self.INTERP_TO
-        # on ASIC (a 16-bit table with the 16 / 8-bit inherited fraction): both verified
+        # on ASIC (a 16-bit table with the 16 / 8-bit inherited fraction): both recorded
         # table / output pairs, Flat and Linear, equal Simulink with the table type as the intermediate
-        # (fxcore.interp_pl_itype); on the host this stays refused (an unsigned 16-bit table fits no rule)
-        # (both verified 1-D only; 2-D tables are not verified)
-        kp16_ = dims == 1 and fc._asic(self.hw) and (tt_, out_t) in (((0, 16, 12), (0, 16, 12)), ((1, 16, 8), (1, 32, 16)))
-        # (a fixed-point output, host and ASIC / FPGA, every step equal): 1-D, fed by
-        # a Prelookup on its inputs with the library fraction type, tables / outputs INTERP_TO_105, Linear and Flat;
+        # (fxcore.interp_pl_itype); on the host this stays refused (recordings tu16En8 fits no rule)
+        # (both recorded 1-D only -- recordings: 2-D tables passed this opening, 46 / 50 answered, unrecorded)
+        table16_ok_ = dims == 1 and fc._asic(self.hw) and (tt_, out_t) in (((0, 16, 12), (0, 16, 12)), ((1, 16, 8), (1, 32, 16)))
+        # recordings (192 models with a fixed-point output, host and ASIC / FPGA, every step equal): 1-D, fed by
+        # a Prelookup on its inputs with the library fraction type, tables / outputs INTERP_TO_LIBFRAC, Linear and Flat;
         # a signed 16-bit table with a 16 / 8-bit fraction (ASIC) interpolates in the table type (interp_pl_itype)
         pl_src = [self.src[n][2 * d] for d in range(dims)]
-        ok_105 = dims == 1 and meth in ("Flat", "Linear point-slope") and (tt_, out_t) in self.INTERP_TO_105 and \
-            all(tuple(self.otype.get(self.src[k_][0]) or ()) in self.PRELOOKUP_IN_105 and
+        libfrac_ok = dims == 1 and meth in ("Flat", "Linear point-slope") and (tt_, out_t) in self.INTERP_TO_LIBFRAC and \
+            all(tuple(self.otype.get(self.src[k_][0]) or ()) in self.PRELOOKUP_IN_LIBFRAC and
                 str(self.params[k_].get("FractionDataTypeStr")).strip() == fc._INHERIT_RULE for k_ in pl_src)
-        # (host: 16-bit tables x a 16 / 8-bit fraction x three outputs, every
+        # recordings (host, 108 models: 16-bit tables x a 16 / 8-bit fraction x three outputs, every
         # step equal with fxcore.interp_pl_itype and its unsigned falling-segment rule)
         h16_ = dims == 1 and meth == "Linear point-slope" and not fc._asic(self.hw) and \
             tt_ in self.INTERP16_HOST_TABLES and \
             out_t in (tt_, (1, 32, 16), (1, 16, 12)) and ft_ and ft_[1] in (16, 8)
-        kp16_ = kp16_ or h16_
-        if not ok_105 and (meth not in ("Flat", "Nearest", "Linear point-slope") or
+        table16_ok_ = table16_ok_ or h16_
+        if not libfrac_ok and (meth not in ("Flat", "Nearest", "Linear point-slope") or
                            ((tt_, out_t) not in combos and not h16_) or
-                           (tt_[1] == 16 and ft_ and ft_[1] != 32 and not kp16_)):
-            # a 16-bit table with a 16 / 8-bit fraction: a signed 16-bit table fits two intermediate rules (32-bit, or
-            # the table type) or only the table type, an unsigned one neither
+                           (tt_[1] == 16 and ft_ and ft_[1] != 32 and not table16_ok_)):
+            # a 16-bit table with a 16 / 8-bit fraction: recordings ts16En8 fits two intermediate
+            # rules (32-bit, or the table type), recordings s16En10 only the table type, tu16En8 neither
             raise GraphError("UNSUPPORTED", where, "Interpolation Using Prelookup %s with table %s, output %s%s is not "
-                             "supported yet (supported: 10 table / output combinations for Linear "
+                             "recorded (10 table / output combinations for Linear "
                              "point-slope, 2 for Flat / Nearest; a 16-bit table only with the 32-bit fraction, "
-                             "its intermediate type is not settled otherwise)"
+                             "its intermediate type is not settled otherwise); record it to open it"
                              % (meth, tt_, out_t, ", fraction %s" % (ft_,) if ft_ else ""))
-        kp_asic = fc._asic(self.hw) and (tt_, out_t) in {((1, 16, 8), (1, 32, 16)), ((0, 16, 12), (0, 16, 12))}
-        if (fc._asic(self.hw) and not kp_asic and not ok_105) or self._on_cycle(n):
-            # (ASIC: the two verified explicit table / output pairs, and INTERP_TO_105)
+        asic_pair_ok = fc._asic(self.hw) and (tt_, out_t) in {((1, 16, 8), (1, 32, 16)), ((0, 16, 12), (0, 16, 12))}
+        if (fc._asic(self.hw) and not asic_pair_ok and not libfrac_ok) or self._on_cycle(n):
+            # (ASIC: recordings's two explicit table / output pairs; recordings's)
             raise GraphError("UNSUPPORTED", where, "Interpolation Using Prelookup is recorded on the host, outside loops "
                              "(on ASIC / FPGA only fixdt(1,16,8) -> fixdt(1,32,16) and fixdt(0,16,12) -> "
                              "fixdt(0,16,12); int16 -> int16 after a Prelookup on the recorded input types)")
@@ -6683,7 +8194,7 @@ class Design:
                 # negative table values: recorded with a signed fixdt(1,16,8) table into fixdt(1,32,16)
                 # (host, Linear point-slope and Flat)
                 neg_ok_ = (tt_, out_t) in {((1, 16, 8), (1, 32, 16))} or (h16_ and tt_[0] == 1)
-                if len(vals) < 2 or (any(v < 0 for v in vals) and not neg_ok_ and not ok_105):   # (signed)
+                if len(vals) < 2 or (any(v < 0 for v in vals) and not neg_ok_ and not libfrac_ok):   # (signed)
                     raise ValueError("a table of at least two non-negative values is recorded (negative values only "
                                      "with a fixdt(1,16,8) table into fixdt(1,32,16))")
             else:
@@ -6707,8 +8218,10 @@ class Design:
             _param_overflow(v, tt_, where + ".Table", "table value", self.pom, getattr(self, "param_notes", None),
                             _elem_where(where + ".Table", j_, len(tv_)))
 
-    # the verified span of the dimension-by-dimension rule (fxcore._blk_lutnd_dims), including the inherited table
-    # type, int8 / fixdt(1,12,6) tables and the Ceiling / Convergent / Round roundings
+    # the recorded span of the dimension-by-dimension
+    # rule (fxcore._blk_lutnd_dims; there is the axis list)
+    # a native sweep (600 3-D designs, every answered one equal) adds 18 input types, the inherited table type,
+    # int8 / fixdt(1,12,6) tables, four output types and the Ceiling / Convergent / Round roundings
     LUTND_DIMS_IN = {(0, 16, 8), (0, 8, 4), (1, 12, 6), (1, 16, 0), (1, 16, 8), (1, 8, 4),
                      (0, 12, 6), (0, 16, 0), (1, 16, 15), (1, 10, 3), (0, 10, 5), (1, 8, 0), (0, 8, 8), (1, 8, 7),
                      (1, 14, 10), (0, 14, 2), (1, 16, 12), (0, 16, 14), (1, 12, 0), (0, 12, 12), (1, 32, 16),
@@ -6721,7 +8234,8 @@ class Design:
     LUTND_LINEAR_TABLES = {(1, 8, 0), (1, 12, 6), (1, 16, 8), (1, 16, 14)}
     LUTND_DIMS_IT = {"Inherit: Inherit via internal rule", "Inherit: Same as output", "fixdt(1,32,16)"}
 
-    # the verified span of the 3-D internal-rule Linear rule with an unsigned table: the slope term is rounded as a magnitude (ref/fxcore.py _blk_lutnd_dims)
+    # main's recorded span of the 3-D internal-rule Linear rule with an unsigned table (recordings l3_030 / 054 /
+    # 070 / 094, mincex_0 / 1): the slope term is rounded as a magnitude (ref/fxcore.py _blk_lutnd_dims)
     LUTND_U_TABLE = ("fixdt(0,16,12)",)
     LUTND_U_IN = {(0, 8, 4), (1, 12, 6), (1, 16, 0)}
 
@@ -6740,8 +8254,8 @@ class Design:
             return "saturation on with RndMeth %s (recorded: Floor)" % rm_
         if fc._asic(self.hw):
             return "ASIC / FPGA (recorded: x86-64)"
-        # the verified designs fix the input type, rounding, saturation and output type together (no axis is
-        # verified crossed with another): (input of every dimension, RndMeth, saturation, output type)
+        # main's recorded designs fix the input type, rounding, saturation and output type together (no axis is
+        # recorded crossed with another): (input of every dimension, RndMeth, saturation, output type)
         out_text = str(p.get("OutDataTypeStr", fc._SAME_FIRST)).strip()
         out_t = tuple(ts[0]) if out_text == fc._SAME_FIRST else fc._named_type(out_text)
         key = (tuple(ts[0]), rm_, str(p.get("SaturateOnIntegerOverflow", "off")).strip(), out_t)
@@ -6756,12 +8270,609 @@ class Design:
                                 ((1, 12, 6), "Zero", "off", (1, 32, 20)), ((1, 16, 0), "Zero", "off", (1, 32, 20)),
                                 ((1, 16, 0), "Floor", "on", (1, 16, 8))])
 
+    # native grid a recording / _2 (a recording; 600 3-D designs, internal-rule intermediate,
+    # homogeneous inputs of 6-20 bits on ASIC / FPGA and 6-16 bits on the host, inherited breakpoints, random
+    # breakpoints and table words; the recordings / _2): the dimension-by-dimension rule
+    # (fxcore._blk_lutnd_dims) equals Simulink on every design on ASIC / FPGA (219 of 219, tables 6 to 32 bits) and on
+    # every host design with a table of at most 16 bits that it answers (196; the 64 others are host unsigned tables
+    # under 16 bits, where the rule refuses falling pairs itself - kept outside this span); host tables wider than
+    # 16 bits differ on 30 of 121 designs and stay outside this span
+    LUTND_GRID_VARIED = frozenset(["NumberOfTableDimensions", "ExtrapMethod", "InterpMethod", "OutDataTypeStr",
+                                   "TableDataTypeStr", "IntermediateResultsDataTypeStr", "RndMeth",
+                                   "SaturateOnIntegerOverflow", "UseLastTableValue", "Table",
+                                   "BreakpointsForDimension1", "BreakpointsForDimension2", "BreakpointsForDimension3"])
+    LUTND_GRID_FIXED = {"BreakpointsSpecification": "Explicit values", "FractionDataTypeStr": fc._INHERIT_RULE,
+                        "InternalRulePriority": "Speed",
+                        "BreakpointsForDimension1DataTypeStr": "Inherit: Same as corresponding input",
+                        "BreakpointsForDimension2DataTypeStr": "Inherit: Same as corresponding input",
+                        "BreakpointsForDimension3DataTypeStr": "Inherit: Same as corresponding input"}
+
+    def _lutnd_grid_type(self, text, inherit, inherited):
+        """The resolved type of an inherited or fixdt(...) type text inside the grid's span, else None."""
+        text = str(text).strip()
+        if text == inherit:
+            return inherited
+        m = re.fullmatch(r"fixdt\(\s*([01])\s*,\s*(\d+)\s*,\s*(-?\d+)\s*\)", text)
+        if not m:
+            return None
+        t = tuple(int(g) for g in m.groups())
+        return t if 6 <= t[1] <= 32 and -3 <= t[2] <= t[1] + 3 else None
+
+    def _lut2d_nd_grid(self, n, p, ts):
+        """A 2-D Lookup Table inside the span of the native grid LUT12_1..3, where the n-D dimension-by-dimension
+        rule equals Simulink: Linear point-slope, both inputs of one fixed-point type, inherited breakpoints, the
+        intermediate type the internal rule (ASIC / FPGA: inputs 6-20 bits, tables 6-32 bits, 114 / 114; host: inputs
+        and tables of at most 16 bits, not an unsigned table under 16 bits, 88 / 88) or 'Same as output' (host, an
+        output of 16-32 bits, table values inside an intermediate word that is not 8 / 16 / 32 bits, 109 / 109);
+        literal spellings as recorded (single spaces, the table a matrix '[a b; c d]' with one row per dimension-1
+        breakpoint)."""
+        irs = str(p.get("IntermediateResultsDataTypeStr", "Inherit: Same as output")).strip()
+        same_out = irs == "Inherit: Same as output"
+        asic = fc._asic(self.hw)
+        if irs not in (fc._INHERIT_RULE, "Inherit: Same as output") or (same_out and asic) or self.multirate or \
+                str(p.get("ExtrapMethod", "Clip")) != "Clip" or self._on_cycle(n):
+            return False
+        if len(ts) < 2 or not all(isinstance(t, tuple) for t in ts[:2]) or tuple(ts[0]) != tuple(ts[1]):
+            return False
+        t_in = tuple(ts[0])
+        if not (6 <= t_in[1] <= (20 if asic or same_out else 16) and -3 <= t_in[2] <= t_in[1] + 3):
+            return False
+        varied = {"ExtrapMethod", "InterpMethod", "OutDataTypeStr", "TableDataTypeStr", "IntermediateResultsDataTypeStr",
+                  "RndMeth", "SaturateOnIntegerOverflow", "UseLastTableValue", "Table", "BreakpointsForDimension1",
+                  "BreakpointsForDimension2"}
+        fixed = {"BreakpointsSpecification": "Explicit values", "FractionDataTypeStr": fc._INHERIT_RULE,
+                 "InternalRulePriority": "Speed", "BreakpointsForDimension1DataTypeStr": "Inherit: Same as corresponding input",
+                 "BreakpointsForDimension2DataTypeStr": "Inherit: Same as corresponding input"}
+        for k, v in p.items():
+            if k.startswith("_") or k in varied:
+                continue
+            if k in fixed:
+                if str(v).strip() != fixed[k]:
+                    return False
+            elif not re.fullmatch(r"BreakpointsForDimension\d+(FirstPoint|Spacing|Source)?", k):
+                return False
+        ot = self._lutnd_grid_type(p.get("OutDataTypeStr", fc._SAME_FIRST), fc._SAME_FIRST, t_in)
+        tt = self._lutnd_grid_type(p.get("TableDataTypeStr", "Inherit: Same as output"), "Inherit: Same as output", ot) \
+            if ot is not None else None
+        if ot is None or tt is None:
+            return False
+        if same_out:
+            if ot[1] < 16:
+                return False
+        elif not asic and (tt[1] > 16 or (tt[0] == 0 and tt[1] < 16)):
+            return False
+        num = r"-?\d+(?:\.\d+)?(?:e[-+]?\d+)?"
+        vec = r"\[%s(?: %s)*\]" % (num, num)
+        b1, b2 = str(p.get("BreakpointsForDimension1", "")), str(p.get("BreakpointsForDimension2", ""))
+        tab = str(p.get("Table", ""))
+        if not re.fullmatch(vec, b1) or not re.fullmatch(vec, b2) or \
+                not re.fullmatch(r"\[%s(?: %s)*(?:; %s(?: %s)*)*\]" % (num, num, num, num), tab):
+            return False
+        rows_ = [r.split() for r in tab[1:-1].split("; ")]
+        n1, n2 = len(b1[1:-1].split()), len(b2[1:-1].split())
+        if len(rows_) != n1 or any(len(r) != n2 for r in rows_) or not (2 <= n1 <= 6 and 2 <= n2 <= 6):
+            return False
+        if same_out and ot[1] not in (8, 16, 32):
+            lo = Fraction(-(1 << (ot[1] - 1)) if ot[0] else 0) / (Fraction(2) ** ot[2])
+            hi = Fraction((1 << (ot[1] - ot[0])) - 1) / (Fraction(2) ** ot[2])
+            if any(not lo <= Fraction(fc._quant_param(float(v), *tt), 1) / (Fraction(2) ** tt[2]) <= hi
+                   for r in rows_ for v in r):
+                return False
+        return str(p.get("RndMeth", "Floor")) in ("Floor", "Ceiling", "Convergent", "Nearest", "Round", "Simplest", "Zero")
+
+    def _dti_rst_why_clocked(self, n, p, ts):
+        """_dti_rst_why, plus the clock axis of the explicit-output Backward Euler cells that be1 opened (be4b, isolated,
+        unsigned): those 67 the recordings / _CHECK_1 designs all have every input a root Inport writing SampleTime 1; with
+        any other clock the cell stays outside (the parent's own refusal text then applies)"""
+        why = _dti_rst_why(p, ts, self.hw)
+        if why is None and str(p.get("IntegratorMethod", "")).strip() in (
+                "Integration: Backward Euler", "Accumulation: Backward Euler") and \
+                str(p.get("OutDataTypeStr", "")).strip().startswith("fixdt"):
+            srcs_ = list(self.src.get(n) or [])
+            if not srcs_ or any(x is None or self.btype.get(x) != "Inport"
+                                or str(self.params.get(x, {}).get("SampleTime", "")).strip() != "1" for x in srcs_):
+                return "an explicit-output Backward Euler input clock other than root Inports of SampleTime 1"
+        return why
+
+    def _dti_pow2_inside(self, n, p, ts):
+        """ a Backward Euler or Trapezoidal integrator (Integration or
+        Accumulation) the parent refuses only because its input type or its written output type is not in its lists: the
+        steps are those of ref/fxcore.py _blk_dti. Native: 409 public designs (dti_be_trap_grid, dti_reset_grid,
+        the recordings / _CHECK_1), every word equal. Span: gain 0.125 / 0.25 / 0.5 / 1 / 2, input fixdt of 4 to 32 bits with
+        fraction 0 .. word, output by the internal rule or a written fixdt of 8 to 32 bits with fraction 0 .. word, no
+        output limits, no state / saturation port, every rounding, saturation on / off, every reset mode (boolean / int8 /
+        uint8), internal or external initial condition, host or ASIC / FPGA, outside feedback loops.
+        ONE RATE, as recorded: sample time 1 everywhere -- the integrator WRITTEN at 1 with root Inports that write none, or every
+        root Inport at 1 -- and no block with another sample time; a design at another period keeps the parent's answer
+        (without this a period of 2 was once answered wrongly).
+        Only for fxgraph's simulation and the export built on it (slope_ok): the other tools keep their refusal."""
+        if not getattr(self, "slope_ok", False) or self.multirate or not getattr(self, "period1", False) or \
+                self._on_cycle(n) or fc.dti_method(p) not in ("BE", "TR"):
+            return False
+        if fixed_step(self.hw) not in (None, 1):   # a base step other than 1: no record
+            return False
+        if Fraction(str(p.get("_DtiT", "1"))) != 1 or str(p.get("IntegratorMethod", "")).split(":")[0] not in (
+                "Integration", "Accumulation"):
+            return False
+        def clock(x):
+            return str(self.params[x].get("SampleTime", "")).strip()
+        ports = [x for x in self.names if self.btype[x] == "Inport"]
+        srcs = list(self.src.get(n) or [])
+        if not srcs or any(x is None or self.btype.get(x) != "Inport" for x in srcs) or \
+                any(clock(x) not in ("", "-1", "1") for x in self.names) or \
+                not (all(clock(x) == "1" for x in ports) or
+                     (clock(n) == "1" and "SampleTime" not in getattr(self, "assumed_defaults", {}).get(n, {}) and
+                      all(clock(x) in ("", "-1") for x in ports))):
+            return False
+        for k, v in (("LimitOutput", "off"), ("ShowStatePort", "off"), ("ShowSaturationPort", "off"),
+                     ("IgnoreLimit", "off"), ("OutMin", "[]"), ("OutMax", "[]")):
+            if str(p.get(k, v)).strip() != v:
+                return False
+        if str(p.get("RndMeth", "Floor")).strip() not in ("Floor", "Ceiling", "Zero", "Nearest", "Round", "Convergent",
+                                                          "Simplest") or \
+                str(p.get("SaturateOnIntegerOverflow", "off")).strip() not in ("on", "off"):
+            return False
+        try:
+            if float(str(p.get("gainval", "1.0")).strip()) not in (0.125, 0.25, 0.5, 1.0, 2.0):
+                return False
+            ic = float(str(p.get("InitialCondition", "0")).strip())
+        except ValueError:
+            return False
+        it = ts[0] if ts else None
+        if not isinstance(it, tuple) or len(it) != 3 or not (4 <= it[1] <= 32 and 0 <= it[2] <= it[1]):
+            return False
+        text = str(p["OutDataTypeStr"]).strip()
+        if text != fc._INHERIT_RULE:
+            ot = fc._named_type(text)
+            if not isinstance(ot, tuple) or not (8 <= ot[1] <= 32 and 0 <= ot[2] <= ot[1]) or \
+                    fc.dti_explicit_refusal(p, tuple(it)):
+                return False
+        s, w, f, slope = fc._dti_type(p, tuple(it))
+        if slope != Fraction(2) ** (-f):
+            return False
+        k = 1
+        if p["ExternalReset"] != "none":
+            if p["ExternalReset"] not in ("rising", "falling", "either", "level", "sampled level") or len(ts) <= k or \
+                    ts[k] not in (BOOL, (1, 8, 0), (0, 8, 0)):
+                return False
+            k += 1
+        if p["InitialConditionSource"] == "external":
+            return len(ts) == k + 1 and isinstance(ts[k], tuple) and tuple(ts[k]) == (s, w, f)
+        lo, hi = (-(1 << (w - 1)), (1 << (w - 1)) - 1) if s else (0, (1 << w) - 1)
+        return p["InitialConditionSource"] == "internal" and len(ts) == k and lo <= Fraction(ic) / slope <= hi
+
+    def _dti_gain_common(self, n, p, ts):
+        """What _dti_gain_inside and _dti_slope_inside share: the tool, one rate at period 1, the clocks as recorded, no
+        limits or extra ports, the rounding and saturation settings."""
+        if not getattr(self, "slope_ok", False) or self.multirate or not getattr(self, "period1", False) or \
+                self._on_cycle(n) or fixed_step(self.hw) not in (None, 1) or \
+                Fraction(str(p.get("_DtiT", "1"))) != 1:
+            return False
+
+        def clock(x):
+            return str(self.params[x].get("SampleTime", "")).strip()
+        ports = [x for x in self.names if self.btype[x] == "Inport"]
+        srcs = list(self.src.get(n) or [])
+        if not srcs or any(x is None or self.btype.get(x) != "Inport" for x in srcs) or \
+                any(clock(x) not in ("", "-1", "1") for x in self.names) or \
+                not (all(clock(x) == "1" for x in ports) or
+                     (clock(n) == "1" and "SampleTime" not in getattr(self, "assumed_defaults", {}).get(n, {}) and
+                      all(clock(x) in ("", "-1") for x in ports))):
+            return False
+        for k, v in (("LimitOutput", "off"), ("ShowStatePort", "off"), ("ShowSaturationPort", "off"),
+                     ("IgnoreLimit", "off"), ("OutMin", "[]"), ("OutMax", "[]")):
+            if str(p.get(k, v)).strip() != v:
+                return False
+        if str(p.get("RndMeth", "Floor")).strip() not in ("Floor", "Ceiling", "Zero", "Nearest", "Round", "Convergent",
+                                                          "Simplest") or \
+                str(p.get("SaturateOnIntegerOverflow", "off")).strip() not in ("on", "off"):
+            return False
+        return True
+
+    def _dti_slope_inside(self, n, p, ts):
+        """ a Discrete-Time Integrator (Forward / Backward Euler,
+        Trapezoidal; Integration or Accumulation) with the INTERNAL-RULE output and a gain that is not a power of two, straight
+        into root Outports: the output has the slope type input slope * K (K / 2 for Trapezoidal) and the stored integers are
+        those of gain 1 (ref/fxcore.py _blk_dti). By types, settings and ranges only: gain 0.01 .. 10, input fixdt of 4 to 32
+        bits with fraction 0 .. word, no output limits, no state / saturation port, every rounding, saturation on / off,
+        every reset mode (boolean / int8 / uint8), internal initial condition inside the type, host or ASIC / FPGA, outside
+        feedback loops, straight from root Inports, one rate at period 1 as _dti_gain_inside has it."""
+        if str(p["OutDataTypeStr"]).strip() != fc._INHERIT_RULE or p["InitialConditionSource"] != "internal" or \
+                self._dti_downstream(n) != "root":
+            return False
+        if not self._dti_gain_common(n, p, ts):
+            return False
+        try:
+            gv = float(str(p.get("gainval", "1.0")).strip())
+            ic = Fraction(float(str(p.get("InitialCondition", "0")).strip()))
+            K = fc.dti_gain(p)
+        except (ValueError, OverflowError):
+            return False
+        it = ts[0]
+        if not 0.01 <= gv <= 10 or not (K.numerator & (K.numerator - 1) or K.denominator & (K.denominator - 1)) or \
+                not isinstance(it, tuple) or len(it) != 3 or not (4 <= it[1] <= 32 and 0 <= it[2] <= it[1]):
+            return False
+        k = 1
+        if p["ExternalReset"] != "none":
+            if p["ExternalReset"] not in ("rising", "falling", "either", "level", "sampled level") or len(ts) <= k or \
+                    ts[k] not in (BOOL, (1, 8, 0), (0, 8, 0)):
+                return False
+            k += 1
+        s, w, _f, slope = fc._dti_type(p, tuple(it))
+        lo, hi = (-(1 << (w - 1)), (1 << (w - 1)) - 1) if s else (0, (1 << w) - 1)
+        # an initial value on a half step, where exact and double division round apart:
+        # refused, no public record decides which one Simulink takes
+        if fc._round_quot((ic / slope).numerator, (ic / slope).denominator, "Nearest") != fc._round_quot(
+                *Fraction(float(ic) / float(slope)).as_integer_ratio(), "Nearest"):
+            return False
+        return len(ts) == k and lo <= ic / slope <= hi
+
+    def _dti_gain_inside(self, n, p, ts):
+        """ a Discrete-Time Integrator (Forward / Backward Euler,
+        Trapezoidal; Integration or Accumulation) with a WRITTEN output type and a gain that is not a power of two, answered with
+        the constant of ref/fxcore.py dti_word_gain. By types, settings and ranges only: gain 0.01 .. 10, the constant's word 2 ..
+        32 bits, input fixdt of 4 to 32 bits with fraction 0 .. word, output fixdt of 8 to 32 bits with fraction 0 .. word,
+        no output limits, no state / saturation port, every rounding, saturation on / off (output coarser than the input with
+        saturation and Ceiling / Zero / Convergent stays refused, fc.dti_explicit_refusal), every reset mode (boolean / int8 /
+        uint8), internal or external initial condition, host or ASIC / FPGA, outside feedback loops, straight from root Inports.
+        ONE RATE: sample time 1, written on the integrator with root Inports that write none, or on every root Inport.
+        Only for fxgraph's simulation and the export built on it (slope_ok): the other tools keep their refusal."""
+        if not self._dti_gain_common(n, p, ts):
+            return False
+        it = ts[0] if ts else None
+        ot = fc._named_type(str(p["OutDataTypeStr"]).strip())
+        if not isinstance(it, tuple) or len(it) != 3 or not (4 <= it[1] <= 32 and 0 <= it[2] <= it[1]) or \
+                not isinstance(ot, tuple) or not (8 <= ot[1] <= 32 and 0 <= ot[2] <= ot[1]):
+            return False
+        try:
+            gv = float(str(p.get("gainval", "1.0")).strip())
+            ic = float(str(p.get("InitialCondition", "0")).strip())
+            K = fc.dti_gain(p)
+        except (ValueError, OverflowError):
+            return False
+        if not 0.01 <= gv <= 10 or not (K.numerator & (K.numerator - 1) or K.denominator & (K.denominator - 1)) or \
+                not 2 <= fc.dti_word_gain(p, tuple(it))[2] <= 32 or \
+                fc.dti_explicit_refusal(dict(p, _DtiGain="1"), tuple(it)):
+            return False
+        s, w, f = ot
+        k = 1
+        if p["ExternalReset"] != "none":
+            if p["ExternalReset"] not in ("rising", "falling", "either", "level", "sampled level") or len(ts) <= k or \
+                    ts[k] not in (BOOL, (1, 8, 0), (0, 8, 0)):
+                return False
+            k += 1
+        if p["InitialConditionSource"] == "external":
+            return len(ts) == k + 1 and isinstance(ts[k], tuple) and tuple(ts[k]) == (s, w, f)
+        lo, hi = (-(1 << (w - 1)), (1 << (w - 1)) - 1) if s else (0, (1 << w) - 1)
+        return p["InitialConditionSource"] == "internal" and len(ts) == k and \
+            lo <= Fraction(ic) * Fraction(2) ** f <= hi
+
+    def _dti_fe_ext_grid(self, n, p, ts):
+        """native grid DTIR_1..3: a Forward Euler Discrete-Time Integrator with an external
+        reset and / or an external initial condition equals the engine's rule on every recorded design Simulink runs
+        (632 / 632: every reset mode, boolean / int8 / uint8 resets, external initial conditions, host and ASIC /
+        FPGA): inputs fixed point of 4-24 bits (fraction 0 .. word - sign), gain 1 / 0.5 / 0.25 / 2 / 0.125, output
+        the internal rule or an explicit signed type at least two bits wider than the input with its fraction, no
+        output limits, sample time 1, outside feedback loops."""
+        # native grid DBE_1..4: Accumulation: Forward Euler likewise (56 / 56 recorded
+        # designs with an external reset / initial condition equal)
+        if fc.dti_method(p) != "FE" or str(p.get("IntegratorMethod", "")).split(":")[0] not in ("Integration",
+                                                                                                "Accumulation"):
+            return False
+        if p["ExternalReset"] == "none" and p["InitialConditionSource"] == "internal":
+            return False
+        if p.get("LimitOutput", "off") != "off" or self._on_cycle(n) or self.multirate or \
+                str(p.get("SampleTime", "1")).strip() not in ("1", "-1"):
+            return False
+        if not ts or not isinstance(ts[0], tuple) or len(ts[0]) != 3:
+            return False
+        s_, w_, f_ = ts[0]
+        if not (4 <= w_ <= 24 and 0 <= f_ <= w_ - s_):
+            return False
+        try:
+            gv_ = float(str(p.get("gainval", "1.0")).strip())
+        except ValueError:
+            return False
+        if gv_ not in (1.0, 0.5, 0.25, 2.0, 0.125):
+            return False
+        ot_ = str(p["OutDataTypeStr"]).strip()
+        if ot_ != fc._INHERIT_RULE:
+            t_ = fc._named_type(ot_)
+            if not (isinstance(t_, tuple) and t_[0] == 1 and max(w_ + 2, 8) <= t_[1] <= 32 and t_[2] == f_):
+                return False
+        return str(p.get("RndMeth", "Floor")) in ("Floor", "Ceiling", "Convergent", "Nearest", "Round", "Simplest", "Zero")
+
+    def _dti_bt_grid(self, n, p, ts):
+        """native grid DBE_1..4: a Backward Euler or Trapezoidal Discrete-Time Integrator
+        (Integration or Accumulation) with the internal-rule output equals the engine's rule on every recorded design
+        Simulink runs - with no reset, and with an external reset of every mode (boolean / int8 / uint8 reset): on a
+        trigger the state becomes the initial condition before the step's update (Backward Euler y = x = IC + h,
+        Trapezoidal y = IC + h, x = y + h). Span: inputs fixed point of 4-24 bits (fraction 0 .. word - sign), gain
+        1 / 0.5 / 0.25 / 2 / 0.125 / 3 / 1.5 / 0.1 / 0.75, internal initial condition, no output limits, sample time
+        1, outside feedback loops, every rounding, saturation on / off, host and ASIC / FPGA."""
+        if fc.dti_method(p) not in ("BE", "TR") or str(p.get("IntegratorMethod", "")).split(":")[0] not in (
+                "Integration", "Accumulation"):
+            return False
+        if str(p["OutDataTypeStr"]).strip() != fc._INHERIT_RULE or p["InitialConditionSource"] != "internal":
+            return False
+        if p.get("LimitOutput", "off") != "off" or self._on_cycle(n) or self.multirate or \
+                str(p.get("SampleTime", "1")).strip() != "1":
+            return False
+        if not ts or not isinstance(ts[0], tuple) or len(ts[0]) != 3:
+            return False
+        s_, w_, f_ = ts[0]
+        if not (4 <= w_ <= 24 and 0 <= f_ <= w_ - s_):
+            return False
+        if p["ExternalReset"] != "none" and (len(ts) < 2 or ts[1] not in (BOOL, (1, 8, 0), (0, 8, 0))):
+            return False
+        try:
+            gv_ = float(str(p.get("gainval", "1.0")).strip())
+        except ValueError:
+            return False
+        if gv_ not in (1.0, 0.5, 0.25, 2.0, 0.125, 3.0, 1.5, 0.1, 0.75):
+            return False
+        return str(p.get("RndMeth", "Floor")) in ("Floor", "Ceiling", "Convergent", "Nearest", "Round", "Simplest",
+                                                  "Zero") and str(p.get("SaturateOnIntegerOverflow", "off")) in ("on", "off")
+
+    def _lutnd_internal_grid(self, n, p, ts, asic_wide=False):
+        irs = str(p.get("IntermediateResultsDataTypeStr", "Inherit: Same as output")).strip()
+        same_out = irs == "Inherit: Same as output"
+        if str(p.get("InterpMethod")) != "Linear point-slope" or irs not in (fc._INHERIT_RULE, "Inherit: Same as output") or \
+                str(p.get("ExtrapMethod", "Clip")) != "Clip" or self.multirate:
+            return False
+        if len(ts) != 3 or not all(isinstance(t, tuple) and t == ts[0] for t in ts):
+            return False
+        t_in = tuple(ts[0])
+        if not (6 <= t_in[1] <= (20 if fc._asic(self.hw) or same_out else 16) and -3 <= t_in[2] <= t_in[1] + 3):
+            return False   # (host inputs wider than 16 bits: the recordings found 2 of 8 unsigned 18-bit designs off)
+        for k, v in p.items():
+            if k.startswith("_") or k in self.LUTND_GRID_VARIED:
+                continue
+            if k in self.LUTND_GRID_FIXED:
+                if str(v).strip() != self.LUTND_GRID_FIXED[k]:
+                    return False
+            elif not (k.startswith("BreakpointsForDimension") and k[23:].isdigit()) and \
+                    not re.fullmatch(r"BreakpointsForDimension\d+(DataTypeStr|FirstPoint|Spacing|Min|Max)", k):
+                return False
+        ot = self._lutnd_grid_type(p.get("OutDataTypeStr", fc._SAME_FIRST), fc._SAME_FIRST, t_in)
+        tt = self._lutnd_grid_type(p.get("TableDataTypeStr", "Inherit: Same as output"), "Inherit: Same as output", ot) \
+            if ot is not None else None
+        if ot is None or tt is None:
+            return False
+        if same_out and fc._asic(self.hw):
+            # 'Same as output' on ASIC / FPGA (native grid LUT3S_1..4): the same-output rule (fxcore._blk_lutnd_same)
+            # with the ASIC fraction width max(Wt + Fo - Ft, Wo) equals Simulink on every recorded design with a signed
+            # output under 32 bits (215 / 215); unsigned outputs (11 of 167 differ), 32-bit outputs (16 of 23 differ)
+            # and negative fraction lengths stay outside
+            # (the fraction width max(Wt + Fo - Ft, Wo) above 31 bits: 2 of 8 recorded designs differ - outside)
+            frac_bits = max(tt[1] + ot[2] - tt[2], ot[1])
+            if asic_wide:
+                # of the types left outside here, the recorded configurations only,
+                # by fxcore._blk_lutnd_same_asic and the C instruction LUTS: outputs under 32 bits, 181 recorded designs
+                # and outputs of 32 bits by the C instruction LUTE: 24 recorded configurations; what that form
+                # needs whatever is recorded: a fraction below one cannot round to one, and no unsigned saturating step
+                # with one type of table and output
+                saturates = str(p.get("SaturateOnIntegerOverflow", "off")).strip()
+                known = json.dumps([t_in, ot, tt, str(p.get("RndMeth", "Floor")).strip(), saturates,
+                                    str(p.get("UseLastTableValue", "on")).strip()])
+                if ot[1] == 32:
+                    return t_in[1] <= frac_bits and not (ot[0] == 0 and saturates == "on" and tuple(tt) == tuple(ot)) and \
+                        known in _lutnd_same_asic32_domain() and self._lutnd_grid_spelled(n, p)
+                return known in _lutnd_same_asic_domain() and self._lutnd_grid_spelled(n, p)
+            return ot[0] == 1 and ot[1] < 32 and ot[2] >= 0 and tt[2] >= 0 and frac_bits <= 31 and \
+                self._lutnd_grid_spelled(n, p)
+        if same_out:
+            # 'Same as output' on the host (native grid LUT3S_1..4): the rule (fxcore._lutnd_dims_linear_e) equals
+            # Simulink on every recorded design with an output (= intermediate) word of 16 bits or more; narrower
+            # outputs differ by one LSB on 7 of 169 designs
+            if ot[1] < 16 and t_in[0] != 1:
+                # signed inputs: the fraction precision is max(Wt + Fo - Ft, Wo) without the
+                # raise that all-unsigned breakpoints get, and every public design equals Simulink; the eight public
+                # designs that differ all have unsigned inputs
+                return False
+            if ot[1] not in (8, 16, 32):   # the rule's own limit: a table value outside such an intermediate word
+                lo = Fraction(-(1 << (ot[1] - 1)) if ot[0] else 0) / (Fraction(2) ** ot[2])
+                hi = Fraction((1 << (ot[1] - ot[0])) - 1) / (Fraction(2) ** ot[2])
+                try:
+                    vals, _ = fc.lutnd_table(p["Table"])
+                except (ValueError, KeyError):
+                    return False
+                if any(not lo <= Fraction(fc._quant_param(v, *tt), 1) / (Fraction(2) ** tt[2]) <= hi for v in vals.values()):
+                    return False
+        elif not fc._asic(self.hw) and (tt[1] > 16 or (tt[0] == 0 and tt[1] < 16)):
+            return False   # (host unsigned tables under 16 bits: the rule refuses falling pairs there itself)
+        if str(p.get("RndMeth", "Floor")) not in ("Floor", "Ceiling", "Convergent", "Nearest", "Round", "Simplest", "Zero"):
+            return False
+        return self._lutnd_grid_spelled(n, p)
+
+    def _lutnd_grid_spelled(self, n, p):
+        # only the literal spellings the grids recorded: numbers separated by single spaces in brackets, the table as
+        # reshape([...], [a b c]) (other spellings - '+' between values, line breaks, doubled spaces - keep their
+        # earlier handling)
+        num = r"-?\d+(?:\.\d+)?(?:e[-+]?\d+)?"
+        vec = r"\[%s(?: %s)*\]" % (num, num)
+        if not all(re.fullmatch(vec, str(p.get("BreakpointsForDimension%d" % d_, ""))) for d_ in (1, 2, 3)) or \
+                not re.fullmatch(r"reshape\(%s, ?\[\d \d \d\]\)" % vec, str(p.get("Table", ""))):
+            return False
+        try:
+            _table, shape = fc.lutnd_table(p["Table"])
+            counts = [len(fc._vec(p["BreakpointsForDimension%d" % d_])) for d_ in (1, 2, 3)]
+        except (ValueError, KeyError):
+            return False
+        # (the breakpoint text is read before this check: '[a b+c]' arrives as two numbers; a count that does not
+        # match the table keeps its earlier handling)
+        return len(shape) == 3 and all(2 <= d_ <= 5 for d_ in shape) and counts == list(shape) and \
+            not self._on_cycle(n)
+
+    def _lutnd_u17_inside(self, n, ts):
+        """ condition U17: host, 3 dims, Linear point-slope, Clip,
+        internal-rule intermediate, inherited fraction and breakpoint types, Speed, explicit breakpoints, binary search,
+        no out-of-range diagnostic, three inputs of ONE fixed-point type, resolved table UNSIGNED with 17 <= Wt <= 31
+        and 0 <= Ft <= Wt, resolved exit fixed point of at most 32 bits, any of the 7 RndMeth, saturation and
+        UseLastTableValue on / off."""
+        p = self.params[n]
+        try:
+            if fc._asic(self.hw) or str(p.get("NumberOfTableDimensions", "")).strip() != "3" or len(ts) < 3:
+                return False
+            want = {"InterpMethod": "Linear point-slope", "ExtrapMethod": "Clip", "InternalRulePriority": "Speed",
+                    "FractionDataTypeStr": fc._INHERIT_RULE, "BreakpointsSpecification": "Explicit values",
+                    "IndexSearchMethod": "Binary search", "DiagnosticForOutOfRangeInput": "None"}
+            dflt = DEFAULTS.get("LookupND", {})
+            for k, v in want.items():
+                if str(p.get(k, dflt.get(k, v))).strip() != v:
+                    return False
+            if str(p.get("IntermediateResultsDataTypeStr", "")).strip() != fc._INHERIT_RULE:
+                return False
+            for d in (1, 2, 3):
+                if str(p.get("BreakpointsForDimension%dDataTypeStr" % d, "Inherit: Same as corresponding input")).strip() != \
+                        "Inherit: Same as corresponding input":
+                    return False
+            if str(p.get("RndMeth", "Floor")).strip() not in ("Floor", "Ceiling", "Zero", "Nearest", "Round", "Convergent", "Simplest"):
+                return False
+            if str(p.get("SaturateOnIntegerOverflow", "off")).strip() not in ("on", "off") or \
+                    str(p.get("UseLastTableValue", "off")).strip() not in ("on", "off"):
+                return False
+            t0 = ts[0]
+            if not all(isinstance(t, tuple) and tuple(t) == tuple(t0) for t in ts[:3]):
+                return False
+            out_text = str(p.get("OutDataTypeStr", fc._SAME_FIRST)).strip()
+            out_t = tuple(t0) if out_text == fc._SAME_FIRST else fc._named_type(out_text)
+            tt_text = str(p.get("TableDataTypeStr", "Inherit: Same as output")).strip()
+            tt = out_t if tt_text == "Inherit: Same as output" else fc._named_type(tt_text)
+            if not (isinstance(tt, tuple) and tt[0] == 0 and 17 <= tt[1] <= 31 and 0 <= tt[2] <= tt[1] and
+                    isinstance(out_t, tuple) and 1 <= out_t[1] <= 32):
+                return False
+            # C1: inputs of at most 32 bits, every Table value inside the resolved table type
+            # (the engine's parameter-overflow rule); otherwise the parent's own path
+            if any(t[1] > 32 for t in ts[:3]):
+                return False
+            vals, _shape = fc.lutnd_table(p["Table"])
+            hi = (1 << tt[1]) - 1
+            return all(-1 < Fraction(v) * Fraction(2) ** tt[2] <= hi + 1
+                       for v in (vals.values() if isinstance(vals, dict) else vals))
+        except (ValueError, TypeError, KeyError):
+            return False
+
+    def _lutnd_w32_outside(self, p, ts, table_t, out_t, table_text):
+        """None inside the span of the signed 32-bit host table form (ref/fxcore.py lutnd_w32_host; public recordings
+        lut_nd3_grid, frozen by ): three homogeneous inputs of 6..20 bits (either sign, fraction
+        0..wl + 2), table fixdt(1,32,Ft) with Ft 11..23 given explicitly or inherited 'Same as output', an explicit
+        fixdt output of 6..32 bits with fraction 0..wl; else the first axis outside, as text."""
+        if len(ts) < 3 or not all(isinstance(t, tuple) and tuple(t) == tuple(ts[0]) for t in ts[:3]):
+            return "a signed 32-bit table on the host is answered with three inputs of one type only"
+        s_, w_, f_ = ts[0]
+        if not (6 <= w_ <= 20 and 0 <= f_ <= w_ + 2):
+            return "input type %s with a signed 32-bit host table (recorded: 6..20 bits, fraction 0..wl+2)" % _tstr(ts[0])
+        if not 11 <= table_t[2] <= 23:
+            return "table type %s on the host (recorded signed 32-bit tables: fraction 11..23)" % _tstr(table_t)
+        ot_text = str(p.get("OutDataTypeStr", fc._SAME_FIRST)).strip()
+        if ot_text == fc._SAME_FIRST or not isinstance(out_t, tuple) or not (6 <= out_t[1] <= 32 and
+                                                                              0 <= out_t[2] <= out_t[1]):
+            return "output type %s with a signed 32-bit host table (recorded: fixdt of 6..32 bits, fraction 0..wl)" \
+                % ot_text
+        return None
+
+    def _lutnd_mixed_inside(self, n, ts):
+        """ three fixed-point inputs that are NOT all of one type,
+        InputSameDT off, on the x86-64 host or ASIC / FPGA: 3-D, Linear point-slope, Clip, internal-rule intermediate, Speed,
+        breakpoint types inherited, spelled as the grids; inputs of 6 to 20 or 32 bits, a table of 6 to 16 bits, an output
+        of 6 to 32 bits, every fraction 0 .. word. The rule is that of three equal inputs, each breakpoint list in its own
+        input's type; on the host the fraction has 16 bits at least only where ALL inputs are unsigned and of at most 16
+        bits. Native: 295 designs of LUT3MIX_1 / _CHECK_1, LUT3F3_1, LROX_2 and lookup_round1_variants, 106 of them held
+        back while the rule was tried."""
+        p = self.params[n]
+        asic = fc._asic(self.hw)
+        if self.multirate or len(ts) != 3 or not (asic or self.words == [8, 16, 32]) or \
+                str(p.get("InputSameDT", "on")).strip() != "off" or \
+                str(p.get("NumberOfTableDimensions", "")).strip() != "3" or \
+                str(p.get("InterpMethod", "Linear point-slope")).strip() != "Linear point-slope" or \
+                str(p.get("ExtrapMethod", "Clip")).strip() != "Clip" or \
+                str(p.get("IntermediateResultsDataTypeStr", "Inherit: Same as output")).strip() != fc._INHERIT_RULE:
+            return False
+        fixed = dict(self.LUTND_GRID_FIXED, IndexSearchMethod="Binary search", DiagnosticForOutOfRangeInput="None")
+        for k, v in p.items():
+            if k.startswith("_") or k in self.LUTND_GRID_VARIED or k == "InputSameDT":
+                continue
+            if k in fixed:
+                if str(v).strip() != fixed[k]:
+                    return False
+            elif not (k.startswith("BreakpointsForDimension") and k[23:].isdigit()) and \
+                    not re.fullmatch(r"BreakpointsForDimension\d+(DataTypeStr|FirstPoint|Spacing|Min|Max)", k):
+                return False
+        if any(not isinstance(t, tuple) for t in ts) or len({tuple(t) for t in ts}) == 1:
+            return False
+        ot_ = str(p.get("OutDataTypeStr", fc._SAME_FIRST)).strip()
+        ot = tuple(ts[0]) if ot_ == fc._SAME_FIRST else fc._named_type(ot_)
+        tt_ = str(p.get("TableDataTypeStr", "Inherit: Same as output")).strip()
+        tt = ot if tt_ == "Inherit: Same as output" else fc._named_type(tt_)
+        if not (isinstance(ot, tuple) and isinstance(tt, tuple)) or \
+                any(not 0 <= t[2] <= t[1] for t in list(ts) + [ot, tt]) or \
+                any(not 4 <= t[1] <= 32 for t in ts) or not 6 <= ot[1] <= 32 or \
+                not 6 <= tt[1] <= (32 if asic else 31 if tt[0] else 16) or \
+                asic and tt[1] <= 16 and any(not (6 <= t[1] <= 20 or t[1] == 32) for t in ts):
+            return False
+        if str(p.get("RndMeth", "Floor")).strip() not in ("Floor", "Ceiling", "Zero", "Nearest", "Round", "Convergent",
+                                                          "Simplest") or \
+                str(p.get("SaturateOnIntegerOverflow", "off")).strip() not in ("on", "off") or \
+                str(p.get("UseLastTableValue", "off")).strip() not in ("on", "off"):
+            return False
+        return self._lutnd_grid_spelled(n, p)
+
+    def _lutnd_speed_inside(self, n, ts):
+        """ host, 3-D, Linear point-slope, internal-rule
+        intermediate, Speed, everything else inherited and spelled as in the grids; three inputs of ONE type of 6 to 20
+        bits, a resolved table that is signed of 6 to 31 bits or unsigned of 6 to 16 bits, an output of 6 to 32 bits; every
+        fraction 0 .. word. Native: 127 public designs of lut_nd3_grid
+        and 40 unseen ones of the check set. Also three inputs of different types: _lutnd_mixed_inside."""
+        if self._lutnd_mixed_inside(n, ts):
+            return True
+        p = self.params[n]
+        if fc._asic(self.hw) or self.words != [8, 16, 32] or str(p.get("NumberOfTableDimensions", "")).strip() != "3" or \
+                len(ts) < 3 or str(p.get("InterpMethod", "Linear point-slope")).strip() != "Linear point-slope" or \
+                str(p.get("IntermediateResultsDataTypeStr", "Inherit: Same as output")).strip() != fc._INHERIT_RULE or \
+                str(p.get("ExtrapMethod", "Clip")).strip() != "Clip" or self.multirate:
+            return False
+        # every other setting as recorded; this gate answers before the list of _lutnd_dims_outside is read
+        fixed = dict(self.LUTND_GRID_FIXED, IndexSearchMethod="Binary search", DiagnosticForOutOfRangeInput="None")
+        for k, v in p.items():
+            if k.startswith("_") or k in self.LUTND_GRID_VARIED or k == "InputSameDT":
+                continue
+            if k in fixed:
+                if str(v).strip() != fixed[k]:
+                    return False
+            elif not (k.startswith("BreakpointsForDimension") and k[23:].isdigit()) and \
+                    not re.fullmatch(r"BreakpointsForDimension\d+(DataTypeStr|FirstPoint|Spacing|Min|Max)", k):
+                return False
+        x = ts[0]
+        if not isinstance(x, tuple) or any(not isinstance(t, tuple) or tuple(t) != tuple(x) for t in ts[:3]):
+            return False
+        ot_ = str(p.get("OutDataTypeStr", fc._SAME_FIRST)).strip()
+        ot = tuple(x) if ot_ == fc._SAME_FIRST else fc._named_type(ot_)
+        tt_ = str(p.get("TableDataTypeStr", "Inherit: Same as output")).strip()
+        tt = ot if tt_ == "Inherit: Same as output" else fc._named_type(tt_)
+        if not (isinstance(ot, tuple) and isinstance(tt, tuple)) or any(not 0 <= t[2] <= t[1] for t in (x, ot, tt)):
+            return False
+        if not (6 <= x[1] <= 20 and 6 <= ot[1] <= 32 and 6 <= tt[1] <= (31 if tt[0] else 16)):
+            return False
+        if str(p.get("RndMeth", "Floor")).strip() not in ("Floor", "Ceiling", "Zero", "Nearest", "Round", "Convergent",
+                                                          "Simplest") or \
+                str(p.get("SaturateOnIntegerOverflow", "off")).strip() not in ("on", "off") or \
+                str(p.get("UseLastTableValue", "on")).strip() not in ("on", "off"):
+            return False
+        return self._lutnd_grid_spelled(n, p)
+
     def _lutnd_dims_outside(self, n, ts):
         """The first axis of a LookupND outside the recorded span of the dimension-by-dimension rule, or None."""
+        if self._lutnd_speed_inside(n, ts):
+            return None
+        if self._lutnd_u17_inside(n, ts):
+            return None
         p = self.params[n]
         dims = int(str(p["NumberOfTableDimensions"]).strip())
         if dims != 3:
             return "%d dimensions (recorded: 3)" % dims
+        if self._lutnd_internal_grid(n, p, ts):
+            return None
         internal_linear = p["InterpMethod"] == "Linear point-slope" and \
             str(p.get("IntermediateResultsDataTypeStr", "Inherit: Same as output")).strip() == fc._INHERIT_RULE
         width_sweep = False
@@ -6776,7 +8887,12 @@ class Design:
             if not isinstance(table_t, tuple):
                 return "internal-rule linear interpolation requires a fixed-point table"
             max_width = 32 if fc._asic(self.hw) else 31
-            # an unsigned table: the verified span (_lutnd_unsigned_outside; magnitude slope term), or the span
+            w32_why = self._lutnd_w32_outside(p, ts, table_t, out_t, table_text) \
+                if fc.lutnd_w32_host(table_t, fc._asic(self.hw)) else "n/a"
+            if w32_why is None:
+                max_width = 32
+            # outside that span the refusal below keeps the place and the words it had
+            # an unsigned table: main's recorded span (_lutnd_unsigned_outside; magnitude slope term), or the span
             # recorded before the resolved-table rule (written table / output / intermediate types and input types of
             # the recorded lists below); on the host a step that interpolates a falling pair with a fraction above 0
             # stops the run (ref/fxcore.py LUTND_U_FALL_MSG)
@@ -6788,8 +8904,8 @@ class Design:
                 raise GraphError("UNSUPPORTED", "design.blocks." + n + ".TableDataTypeStr",
                                  "3-D internal-rule linear interpolation with resolved table %s: the supported signed "
                                  "table word lengths are 6 through %d" % (_tstr(table_t), max_width))
-            # a cross verified for every width; the other verified inputs keep the earlier type combinations
-            width_sweep = (not unsigned_span and table_t[2] == table_t[1] // 2 and len(ts) == 3 and all(t == ts[0] for t in ts)
+            # a cross recorded for every width; the other recorded inputs keep the earlier type combinations
+            width_sweep = w32_why is None or (not unsigned_span and table_t[2] == table_t[1] // 2 and len(ts) == 3 and all(t == ts[0] for t in ts)
                            and tuple(ts[0]) in (table_t, (1, 16, 8)) and out_t in (table_t, (1, 32, 20)))
             if not width_sweep:
                 if out_t != tuple(ts[0]) and out_t not in self.LUTND_LINEAR_OUTPUTS:
@@ -6798,15 +8914,15 @@ class Design:
                     return "the resolved table / output pair %s / %s is outside the recorded linear pairs" % (
                         _tstr(table_t), _tstr(out_t))
         # input types: any fixed-point type of 6 to 32 bits for Flat / Nearest and for linear interpolation with an
-        # explicit / 'Same as output' intermediate type (verified over the input-type space); internal-rule linear
-        # keeps the verified list
+        # explicit / 'Same as output' intermediate type (a native sweep of 400 designs over the input-type space,
+        # every answered design equal); internal-rule linear keeps the recorded list
         free_in = not internal_linear and all(isinstance(t, tuple) and 6 <= t[1] <= 32 for t in ts[:dims])
         if free_in and dims == 3 and all(tuple(t) == (1, 10, 8) for t in ts[:3]) and any(
                 str(p.get(k, v)).strip() != v for k, v in (
                     ("InterpMethod", "Linear point-slope"), ("RndMeth", "Simplest"),
                     ("SaturateOnIntegerOverflow", "off"), ("UseLastTableValue", "off"),
                     ("OutDataTypeStr", fc._SAME_FIRST), ("IntermediateResultsDataTypeStr", "Inherit: Same as output"))):
-            # three sfix10_En8 inputs: the same-output span verified for them names its own limits; the input-type
+            # three sfix10_En8 inputs: the same-output span recorded for them names its own limits; the input-type
             # sweep adds only library-default parameters there (other settings keep that span's refusal)
             free_in = False
         if not width_sweep and not free_in and any(not isinstance(t, tuple) or tuple(t) not in self.LUTND_DIMS_IN
@@ -6833,19 +8949,35 @@ class Design:
             if v_ not in rec_ and (unsigned_span or not internal_linear):   # (internal-rule linear, signed: judged
                 # on resolved types above)
                 return "%s %s (recorded: %s)" % (what_, v_, " / ".join(sorted(rec_)))
+        # table and exit were recorded each for itself, never together: where the fraction this rule takes
+        # (32 less the longest of table, intermediate and input container) is another than 32 less the intermediate's
+        # container (less what the table is finer than the exit), at most 32 less the widest input's, which the
+        # one-dimensional records ask for: refused here; the rule for 'Same as output' above this check may answer it
+        if p["InterpMethod"] == "Linear point-slope" and not fc._asic(self.hw) and not internal_linear and \
+                it_ == "Inherit: Same as output" and ot_ == fc._SAME_FIRST and \
+                6 <= ts[0][1] <= 15 and all(t[0] == 0 and 6 <= t[1] <= 32 for t in ts[:dims]) and not tt_.startswith("Inherit") and \
+                (fc._named_type(tt_) or (0,))[0] == 1:
+            tb_, i_ = fc._named_type(tt_), tuple(ts[0])
+            c_, in_ = (8 if i_[1] <= 8 else 16), fc._container32(max(t[1] for t in ts[:dims]), (8, 16, 32))
+            own_, s_ = tb_[1] + i_[2] - tb_[2], i_[2] - tb_[2]
+            if tb_[1] + i_[1] <= 28 and max(own_, i_[1], 32 - max(tb_[1], c_, in_)) != \
+                    max(own_, i_[1], min(32 - in_, 32 - c_ + min(0, s_))):
+                return "table type %s with the output %s of the first input, unsigned inputs: %s" % (
+                    tt_, _tstr(i_), LUTND_APART)
         if p["InterpMethod"] == "Linear point-slope" and tt_.replace(" ", "").startswith("fixdt(0,"):
-            # with an unsigned table, Linear differed by 1 LSB in some answered designs. The magnitude rounding of
-            # the slope term (fxcore._blk_lutnd_dims) fits every verified internal-rule design with the unsigned
-            # table, opened only on that span
+            # native tests: with an unsigned table, Linear differed by
+            # 1 LSB in 4 of 46 answered designs (Simplest x3, Floor x1). The magnitude rounding of the slope term
+            # (fxcore._blk_lutnd_dims) fits every recorded internal-rule design with the unsigned table (main's
+            # recordings), opened only on that span
             why_ = self._lutnd_unsigned_outside(p, ts[:dims], tt_, it_)
             if why_:
-                return "linear interpolation with the unsigned table type %s (not verified against MATLAB: %s)" \
+                return "linear interpolation with the unsigned table type %s (not settled by the recordings: %s)" \
                     % (tt_, why_)
         if p["InterpMethod"] == "Linear point-slope" and tt_ == "double":
             return "linear interpolation with the table type double (recorded: a fixed-point table)"
         if p["InterpMethod"] == "Linear point-slope" and it_ != fc._INHERIT_RULE:
             # the explicit / 'Same as output' intermediate type: recorded on the host; a table value outside a
-            # declared intermediate word that is not 8 / 16 / 32 bits is not settled (most such designs differ)
+            # declared intermediate word that is not 8 / 16 / 32 bits is not settled (10 of 17 recorded designs differ)
             if fc._asic(self.hw):
                 return "linear interpolation with the intermediate type %s on ASIC / FPGA (recorded on the host)" % it_
             try:
@@ -6860,8 +8992,8 @@ class Design:
                 ot__ if tt_ == "Inherit: Same as output" else (fc._named_type(tt_) if tt_ != "double" else None))
             if isinstance(tt__, tuple) and tt__[0] == 0 and tt__[1] not in (8, 16, 32) and \
                     any(tuple(t) not in self.LUTND_DIMS_IN for t in ts[:dims]):
-                # with an input type outside LUTND_DIMS_IN, an unsigned table of a word that is not 8 / 16 / 32 bits
-                # can differ -- refused
+                # a native sweep over 400 input types: with an input type outside the earlier recorded list, an
+                # unsigned table of a word that is not 8 / 16 / 32 bits differs (1 recorded design) -- refused
                 return "linear interpolation with the unsigned %d-bit table type %s (recorded: 8 / 16 / 32 bits)" \
                     % (tt__[1], _tstr(tt__))
             if itd_[1] not in (8, 16, 32):
@@ -6869,7 +9001,7 @@ class Design:
                 hi_ = Fraction((1 << (itd_[1] - itd_[0])) - 1, 1 << itd_[2]) if itd_[2] >= 0 else None
                 if lo_ is None or any(not lo_ <= Fraction(v) <= hi_ for v in table_.values()):
                     return ("linear interpolation with a table value outside the intermediate type %s, whose word is "
-                            "not 8, 16 or 32 bits (not verified against MATLAB)" % _tstr(itd_))
+                            "not 8, 16 or 32 bits (not settled by the recordings)" % _tstr(itd_))
         try:
             table, shape = fc.lutnd_table(p["Table"])
         except ValueError as e:
@@ -6880,104 +9012,108 @@ class Design:
             return "a feedback loop through the table"
         return None
 
-    # further recorded LookupND tuples that the rule above does not cover (the tuples below, double tables, 32-bit
-    # intermediates, 8 / 12-bit internal-rule tables, mixed recorded input types of the double-table tuples), each
-    # verified against Simulink; they are admitted on exactly those keys (_lutnd_main_recorded) and computed by this
-    # engine's dimension-by-dimension rule, or by dedicated kernels where that rule has no form (ref/fxcore.py _lutnd_double_linear / _double_fixed_it_linear /
-    # _wide_linear on ASIC/FPGA).
-    # verified LookupND tuples outside the span above, every step equal to
+    # the recorded LookupND tuples of an earlier version
+    # (C4 tuples, double tables, 32-bit intermediates, 8 / 12-bit internal-rule tables, mixed recorded input types of
+    # the double-table tuples). Each recorded design of these tuples equals Simulink on main; they are admitted on
+    # exactly those keys (_lutnd_main_recorded) and computed by this line's dimension-by-dimension rule, or by
+    # main's kernels where that rule has no form (ref/fxcore.py _lutnd_double_linear / _double_fixed_it_linear /
+    # _wide_linear on ASIC/FPGA). main's Same-as-output SO tuples are not ported (this line keeps its own span).
+    # a recording C: recorded LookupND tuples outside the span above, every step equal to
     # the dimension-by-dimension rule; none crossed with a second value of another axis, so each is opened on its
     # tuple (dims, points per dimension, input type of every dimension, table, output and intermediate type after
-    # inheritance, RndMeth): inputs sfix16_En10 / En12, 6 x 9 x 3 points, four dimensions (internal rule); the
-    # intermediate type 'Same as output' with table = output = intermediate = sfix16_En8 (library default strings or
-    # written out) under Floor / Simplest / Nearest / Zero. A uint8 table and output differs under every form tried --
-    # refused; so are 'Same as output' designs with table != output, which no form fits
-    LUTND_MAIN_C4_TUPLES = frozenset([
-        (3, (3, 3, 3), (1, 16, 10), (1, 16, 8), (1, 16, 8), "internal", "Floor"),
-        (3, (3, 3, 3), (1, 16, 12), (1, 16, 8), (1, 16, 8), "internal", "Floor"),
-        (3, (6, 9, 3), (1, 16, 8), (1, 16, 8), (1, 16, 8), "internal", "Floor"),
-        (4, (2, 2, 2, 2), (1, 16, 8), (1, 16, 8), (1, 16, 8), "internal", "Floor"),
+    # inheritance, RndMeth): C6 / C7 inputs sfix16_En10 / En12, C8 6 x 9 x 3 points, C10 four dimensions (internal
+    # rule); C1..C5 the intermediate type 'Same as output' with table = output = intermediate = sfix16_En8 (library
+    # default strings or written out) under Floor / Simplest / Nearest / Zero. C9 (uint8 table and output) differs
+    # under every form tried -- refused; so are the earlier 'Same as output' designs with table != output
+    # (lut_families_124_native f4_l3_036 / 044 / 068, lut_g1235_native l3_004 / 044 / 068 ...), which no form fits
+    LUTND_UNCROSSED_TUPLES = frozenset([
+        (3, (3, 3, 3), (1, 16, 10), (1, 16, 8), (1, 16, 8), "internal", "Floor"),    # C6
+        (3, (3, 3, 3), (1, 16, 12), (1, 16, 8), (1, 16, 8), "internal", "Floor"),    # C7
+        (3, (6, 9, 3), (1, 16, 8), (1, 16, 8), (1, 16, 8), "internal", "Floor"),     # C8
+        (4, (2, 2, 2, 2), (1, 16, 8), (1, 16, 8), (1, 16, 8), "internal", "Floor"),  # C10
     ] + [(3, (3, 3, 3), (1, 16, 8), (1, 16, 8), (1, 16, 8), "same_out", r) for r in ("Floor", "Simplest", "Nearest", "Zero")])
 
-    # n-D Linear outside the tuples above, verified on every step: the
+    # n-D Linear outside the tuples above, scored on every recorded step (a recording): the
     # intermediate type 'Same as output' with a fixed-point table and an output of at most 16 bits (fxcore.
     # _lutnd_same_out_linear), and a double table with the internal-rule intermediate (fxcore._lutnd_double_linear).
-    # No axis value was verified crossed in a 2 x 2 beyond its tuple, so each is opened on its tuple (table type, output
-    # type after inheritance, RndMeth, saturation, UseLastTableValue, ASIC) together with the verified input type of each
-    # dimension: one tuple with another combination of verified input types was 1-3 LSB off on some steps. A 32-bit
-    # 'Same as output' / explicit intermediate, a double table with 'Same as output', 8 / 12-bit and uint8 tables with
-    # the internal rule: the tuples below.
-    # the verified n-D input types (the mixed-input generalisation of the double-table tuples; LUTND_DIMS_IN is wider)
+    # No axis value was recorded crossed in a 2 x 2 beyond its tuple, so each is opened on its tuple (table type, output
+    # type after inheritance, RndMeth, saturation, UseLastTableValue, ASIC) together with the recorded input type of each
+    # dimension: one recorded tuple was found with
+    # another combination of recorded input types 1-3 LSB off on 13 of 256 steps. A 32-bit 'Same as output' / explicit intermediate, a double
+    # table with 'Same as output', 8 / 12-bit and uint8 tables with the internal rule: the tuples below
+    # main's recorded n-D input types (the mixed-input generalisation of the double-table tuples; this line's own
+    # LUTND_DIMS_IN is wider)
     LUTND_MAIN_DIMS_IN = frozenset([(0, 16, 8), (0, 8, 4), (1, 12, 6), (1, 16, 0), (1, 16, 8), (1, 8, 4)])
     LUTND_MAIN_DBL_TUPLES = frozenset([
-        (((1, 16, 8), (1, 8, 4), (1, 8, 4)), (1, 16, 8), "Nearest", "on", "off", False),
-        (((1, 16, 8), (1, 8, 4), (1, 16, 0)), (1, 16, 8), "Nearest", "off", "off", True),     # (ASIC)
-        (((0, 16, 8), (0, 16, 8), (1, 12, 6)), (1, 16, 8), "Nearest", "on", "on", False),
-        (((1, 8, 4), (1, 16, 0), (1, 8, 4)), (1, 32, 20), "Zero", "off", "off", False),
-        (((0, 8, 4), (1, 12, 6), (1, 8, 4)), (1, 32, 20), "Zero", "on", "off", False),
+        (((1, 16, 8), (1, 8, 4), (1, 8, 4)), (1, 16, 8), "Nearest", "on", "off", False),     # g235 l3_007
+        (((1, 16, 8), (1, 8, 4), (1, 16, 0)), (1, 16, 8), "Nearest", "off", "off", True),     # l3_031 (ASIC)
+        (((0, 16, 8), (0, 16, 8), (1, 12, 6)), (1, 16, 8), "Nearest", "on", "on", False),      # l3_055
+        (((1, 8, 4), (1, 16, 0), (1, 8, 4)), (1, 32, 20), "Zero", "off", "off", False),      # l3_071
+        (((0, 8, 4), (1, 12, 6), (1, 8, 4)), (1, 32, 20), "Zero", "on", "off", False),       # l3_095
     ])
 
-    # 3-D Linear forms opened (verified with the 3-D designs above): a 32-bit intermediate ('Same as output' with a 32-bit output, or an explicit
+    # 3-D Linear forms opened (a recording; a recording R1_*, scored with the
+    # earlier recorded 3-D designs): a 32-bit intermediate ('Same as output' with a 32-bit output, or an explicit
     # fixdt(1,32,16)) with a fixed-point table (fxcore._lutnd_wide_linear), a double table with a fixed-point
     # intermediate (fxcore._lutnd_double_fixed_it_linear), 8 / 12-bit tables with the internal rule (fxcore.
     # lutnd_internal_it). The fraction bits of the 32-bit form depend on each dimension's input type and no axis value
-    # was verified crossed in a 2 x 2 beyond its tuple, so each is opened on its whole verified tuple: (input types of
+    # was recorded crossed in a 2 x 2 beyond its tuple, so each is opened on its whole recorded tuple: (input types of
     # dimensions 1..3, table type, intermediate ('same_out' / 'internal' / the explicit type), output type after
     # inheritance, RndMeth, saturation, UseLastTableValue, ASIC)
     LUTND_MAIN_WIDE_TUPLES = frozenset([
-        (((0, 16, 8), (0, 16, 8), (0, 16, 8)), (1, 16, 14), 'same_out', (1, 32, 20), 'Floor', 'off', 'off', False),
-        (((0, 16, 8), (0, 16, 8), (0, 16, 8)), (1, 16, 14), 'same_out', (1, 32, 20), 'Nearest', 'off', 'off', False),
-        (((0, 16, 8), (0, 16, 8), (0, 16, 8)), (1, 16, 14), 'same_out', (1, 32, 20), 'Zero', 'off', 'off', False),
-        (((0, 16, 8), (0, 16, 8), (0, 16, 8)), (1, 16, 14), (1, 32, 16), (0, 16, 8), 'Floor', 'on', 'on', False),
-        (((0, 16, 8), (0, 16, 8), (0, 16, 8)), (1, 16, 14), (1, 32, 16), (0, 16, 8), 'Simplest', 'on', 'on', False),
-        (((0, 16, 8), (0, 16, 8), (0, 16, 8)), (1, 16, 14), (1, 32, 16), (0, 16, 8), 'Zero', 'on', 'on', False),
-        (((0, 8, 4), (0, 8, 4), (0, 8, 4)), (0, 16, 12), 'same_out', (1, 32, 20), 'Zero', 'on', 'off', True),
-        (((0, 8, 4), (0, 8, 4), (0, 8, 4)), (0, 16, 12), (1, 32, 16), (0, 8, 4), 'Simplest', 'on', 'on', False),
-        (((0, 8, 4), (1, 16, 0), (1, 16, 8)), (1, 16, 8), 'same_out', (1, 32, 20), 'Zero', 'on', 'off', False),
-        (((0, 8, 4), (1, 8, 4), (1, 16, 8)), (1, 16, 8), (1, 32, 16), (0, 8, 4), 'Simplest', 'off', 'on', False),
-        (((1, 12, 6), (1, 12, 6), (1, 12, 6)), (1, 16, 14), 'same_out', (1, 32, 20), 'Floor', 'on', 'off', False),
-        (((1, 12, 6), (1, 12, 6), (1, 12, 6)), (1, 16, 14), 'same_out', (1, 32, 20), 'Nearest', 'on', 'off', False),
-        (((1, 12, 6), (1, 12, 6), (1, 12, 6)), (1, 16, 14), 'same_out', (1, 32, 20), 'Zero', 'on', 'off', False),
-        (((1, 12, 6), (1, 12, 6), (1, 12, 6)), (1, 16, 14), (1, 32, 16), (1, 32, 20), 'Nearest', 'off', 'on', False),
-        (((1, 16, 0), (1, 16, 0), (0, 8, 4)), (1, 16, 8), (1, 32, 16), (1, 16, 0), 'Simplest', 'on', 'on', False),
-        (((1, 16, 0), (1, 16, 0), (1, 16, 0)), (0, 16, 12), (1, 32, 16), (1, 16, 8), 'Nearest', 'on', 'on', False),
-        (((1, 16, 0), (1, 8, 4), (1, 16, 0)), (1, 16, 8), 'same_out', (1, 32, 20), 'Zero', 'on', 'off', True),
-        (((1, 16, 8), (1, 16, 8), (1, 16, 8)), (0, 16, 12), 'same_out', (1, 32, 20), 'Zero', 'off', 'off', False),
-        (((1, 16, 8), (1, 16, 8), (1, 16, 8)), (1, 16, 14), 'same_out', (1, 32, 20), 'Floor', 'off', 'off', False),
-        (((1, 16, 8), (1, 16, 8), (1, 16, 8)), (1, 16, 14), 'same_out', (1, 32, 20), 'Nearest', 'off', 'off', False),
-        (((1, 16, 8), (1, 16, 8), (1, 16, 8)), (1, 16, 14), 'same_out', (1, 32, 20), 'Zero', 'on', 'off', False),
-        (((1, 16, 8), (1, 16, 8), (1, 16, 8)), (1, 16, 14), (1, 32, 16), (0, 16, 8), 'Floor', 'on', 'on', False),
-        (((1, 16, 8), (1, 16, 8), (1, 16, 8)), (1, 16, 8), (1, 32, 16), (1, 16, 8), 'Floor', 'on', 'on', False),
-        (((1, 8, 4), (0, 16, 8), (0, 16, 8)), (1, 16, 8), 'same_out', (1, 32, 20), 'Zero', 'off', 'on', False),
-        (((1, 8, 4), (1, 16, 0), (1, 16, 8)), (1, 16, 8), (1, 32, 16), (1, 16, 8), 'Floor', 'on', 'on', True),
-        (((1, 8, 4), (1, 8, 4), (1, 8, 4)), (0, 16, 12), (1, 32, 16), (1, 8, 4), 'Simplest', 'off', 'on', False),
-        (((1, 8, 4), (1, 8, 4), (1, 8, 4)), (1, 12, 8), 'same_out', (1, 32, 24), 'Nearest', 'off', 'off', False),
-        (((1, 8, 4), (1, 8, 4), (1, 8, 4)), (1, 16, 14), (1, 32, 16), (1, 8, 4), 'Simplest', 'off', 'on', True),
+        (((0, 16, 8), (0, 16, 8), (0, 16, 8)), (1, 16, 14), 'same_out', (1, 32, 20), 'Floor', 'off', 'off', False),  # f4_l3_044_Floor
+        (((0, 16, 8), (0, 16, 8), (0, 16, 8)), (1, 16, 14), 'same_out', (1, 32, 20), 'Nearest', 'off', 'off', False),  # l3_044
+        (((0, 16, 8), (0, 16, 8), (0, 16, 8)), (1, 16, 14), 'same_out', (1, 32, 20), 'Zero', 'off', 'off', False),  # f4_l3_044_Zero
+        (((0, 16, 8), (0, 16, 8), (0, 16, 8)), (1, 16, 14), (1, 32, 16), (0, 16, 8), 'Floor', 'on', 'on', False),  # f4_l3_036_Floor
+        (((0, 16, 8), (0, 16, 8), (0, 16, 8)), (1, 16, 14), (1, 32, 16), (0, 16, 8), 'Simplest', 'on', 'on', False),  # l3_036
+        (((0, 16, 8), (0, 16, 8), (0, 16, 8)), (1, 16, 14), (1, 32, 16), (0, 16, 8), 'Zero', 'on', 'on', False),  # f4_l3_036_Zero
+        (((0, 8, 4), (0, 8, 4), (0, 8, 4)), (0, 16, 12), 'same_out', (1, 32, 20), 'Zero', 'on', 'off', True),  # l3_046
+        (((0, 8, 4), (0, 8, 4), (0, 8, 4)), (0, 16, 12), (1, 32, 16), (0, 8, 4), 'Simplest', 'on', 'on', False),  # l3_038
+        (((0, 8, 4), (1, 16, 0), (1, 16, 8)), (1, 16, 8), 'same_out', (1, 32, 20), 'Zero', 'on', 'off', False),  # l3_069
+        (((0, 8, 4), (1, 8, 4), (1, 16, 8)), (1, 16, 8), (1, 32, 16), (0, 8, 4), 'Simplest', 'off', 'on', False),  # l3_061
+        (((1, 12, 6), (1, 12, 6), (1, 12, 6)), (1, 16, 14), 'same_out', (1, 32, 20), 'Floor', 'on', 'off', False),  # f4_l3_068_Floor
+        (((1, 12, 6), (1, 12, 6), (1, 12, 6)), (1, 16, 14), 'same_out', (1, 32, 20), 'Nearest', 'on', 'off', False),  # l3_068
+        (((1, 12, 6), (1, 12, 6), (1, 12, 6)), (1, 16, 14), 'same_out', (1, 32, 20), 'Zero', 'on', 'off', False),  # f4_l3_068_Zero
+        (((1, 12, 6), (1, 12, 6), (1, 12, 6)), (1, 16, 14), (1, 32, 16), (1, 32, 20), 'Nearest', 'off', 'on', False),  # l3_020
+        (((1, 16, 0), (1, 16, 0), (0, 8, 4)), (1, 16, 8), (1, 32, 16), (1, 16, 0), 'Simplest', 'on', 'on', False),  # l3_037
+        (((1, 16, 0), (1, 16, 0), (1, 16, 0)), (0, 16, 12), (1, 32, 16), (1, 16, 8), 'Nearest', 'on', 'on', False),  # l3_078
+        (((1, 16, 0), (1, 8, 4), (1, 16, 0)), (1, 16, 8), 'same_out', (1, 32, 20), 'Zero', 'on', 'off', True),  # l3_045
+        (((1, 16, 8), (1, 16, 8), (1, 16, 8)), (0, 16, 12), 'same_out', (1, 32, 20), 'Zero', 'off', 'off', False),  # l3_022
+        (((1, 16, 8), (1, 16, 8), (1, 16, 8)), (1, 16, 14), 'same_out', (1, 32, 20), 'Floor', 'off', 'off', False),  # R1_P1
+        (((1, 16, 8), (1, 16, 8), (1, 16, 8)), (1, 16, 14), 'same_out', (1, 32, 20), 'Nearest', 'off', 'off', False),  # R1_P2
+        (((1, 16, 8), (1, 16, 8), (1, 16, 8)), (1, 16, 14), 'same_out', (1, 32, 20), 'Zero', 'on', 'off', False),  # R1_P3
+        (((1, 16, 8), (1, 16, 8), (1, 16, 8)), (1, 16, 14), (1, 32, 16), (0, 16, 8), 'Floor', 'on', 'on', False),  # R1_P5
+        (((1, 16, 8), (1, 16, 8), (1, 16, 8)), (1, 16, 8), (1, 32, 16), (1, 16, 8), 'Floor', 'on', 'on', False),  # R1_P4
+        (((1, 8, 4), (0, 16, 8), (0, 16, 8)), (1, 16, 8), 'same_out', (1, 32, 20), 'Zero', 'off', 'on', False),  # l3_021
+        (((1, 8, 4), (1, 16, 0), (1, 16, 8)), (1, 16, 8), (1, 32, 16), (1, 16, 8), 'Floor', 'on', 'on', True),  # l3_077
+        (((1, 8, 4), (1, 8, 4), (1, 8, 4)), (0, 16, 12), (1, 32, 16), (1, 8, 4), 'Simplest', 'off', 'on', False),  # l3_014 / l3_062
+        (((1, 8, 4), (1, 8, 4), (1, 8, 4)), (1, 12, 8), 'same_out', (1, 32, 24), 'Nearest', 'off', 'off', False),  # f4_W4d
+        (((1, 8, 4), (1, 8, 4), (1, 8, 4)), (1, 16, 14), (1, 32, 16), (1, 8, 4), 'Simplest', 'off', 'on', True),  # l3_060
     ])
     LUTND_MAIN_DSO_TUPLES = frozenset([
-        (((0, 16, 8), (0, 16, 8), (1, 16, 8)), 'double', 'same_out', (1, 32, 20), 'Zero', 'off', 'off', False),
-        (((0, 16, 8), (1, 16, 8), (1, 16, 0)), 'double', (1, 32, 16), (1, 16, 8), 'Nearest', 'on', 'on', False),
-        (((0, 16, 8), (1, 8, 4), (0, 16, 8)), 'double', 'same_out', (1, 32, 20), 'Zero', 'on', 'off', False),
-        (((0, 8, 4), (1, 16, 8), (1, 8, 4)), 'double', 'same_out', (0, 8, 4), 'Floor', 'on', 'on', False),
-        (((0, 8, 4), (1, 8, 4), (1, 12, 6)), 'double', 'same_out', (0, 8, 4), 'Floor', 'on', 'on', False),
-        (((1, 16, 0), (0, 8, 4), (1, 16, 0)), 'double', 'same_out', (1, 16, 0), 'Floor', 'on', 'on', False),
-        (((1, 16, 0), (1, 16, 0), (1, 8, 4)), 'double', 'same_out', (1, 16, 0), 'Floor', 'off', 'on', True),
-        (((1, 16, 8), (1, 16, 8), (1, 16, 8)), 'double', 'same_out', (0, 8, 4), 'Floor', 'on', 'off', False),
-        (((1, 16, 8), (1, 16, 8), (1, 16, 8)), 'double', 'same_out', (1, 32, 20), 'Floor', 'off', 'off', False),
-        (((1, 16, 8), (1, 16, 8), (1, 16, 8)), 'double', 'same_out', (1, 32, 20), 'Zero', 'on', 'off', False),
+        (((0, 16, 8), (0, 16, 8), (1, 16, 8)), 'double', 'same_out', (1, 32, 20), 'Zero', 'off', 'off', False),  # l3_023
+        (((0, 16, 8), (1, 16, 8), (1, 16, 0)), 'double', (1, 32, 16), (1, 16, 8), 'Nearest', 'on', 'on', False),  # l3_079
+        (((0, 16, 8), (1, 8, 4), (0, 16, 8)), 'double', 'same_out', (1, 32, 20), 'Zero', 'on', 'off', False),  # l3_047
+        (((0, 8, 4), (1, 16, 8), (1, 8, 4)), 'double', 'same_out', (0, 8, 4), 'Floor', 'on', 'on', False),  # l3_015
+        (((0, 8, 4), (1, 8, 4), (1, 12, 6)), 'double', 'same_out', (0, 8, 4), 'Floor', 'on', 'on', False),  # l3_087
+        (((1, 16, 0), (0, 8, 4), (1, 16, 0)), 'double', 'same_out', (1, 16, 0), 'Floor', 'on', 'on', False),  # l3_039
+        (((1, 16, 0), (1, 16, 0), (1, 8, 4)), 'double', 'same_out', (1, 16, 0), 'Floor', 'off', 'on', True),  # l3_063
+        (((1, 16, 8), (1, 16, 8), (1, 16, 8)), 'double', 'same_out', (0, 8, 4), 'Floor', 'on', 'off', False),  # R1_Q2
+        (((1, 16, 8), (1, 16, 8), (1, 16, 8)), 'double', 'same_out', (1, 32, 20), 'Floor', 'off', 'off', False),  # R1_Q3
+        (((1, 16, 8), (1, 16, 8), (1, 16, 8)), 'double', 'same_out', (1, 32, 20), 'Zero', 'on', 'off', False),  # R1_Q1
     ])
     LUTND_MAIN_NARROW_TUPLES = frozenset([
-        (((1, 16, 8), (1, 16, 8), (1, 16, 8)), (0, 8, 0), 'internal', (0, 8, 0), 'Floor', 'off', 'off', False),
-        (((1, 16, 8), (1, 16, 8), (1, 16, 8)), (0, 8, 0), 'internal', (0, 8, 0), 'Nearest', 'off', 'off', False),
-        (((1, 16, 8), (1, 16, 8), (1, 16, 8)), (1, 12, 8), 'internal', (1, 32, 24), 'Nearest', 'off', 'off', False),
-        (((1, 8, 4), (1, 8, 4), (1, 8, 4)), (0, 8, 6), 'internal', (1, 16, 8), 'Zero', 'off', 'off', False),
-        (((1, 8, 4), (1, 8, 4), (1, 8, 4)), (1, 12, 8), 'internal', (1, 32, 24), 'Nearest', 'off', 'off', False),
-        (((1, 8, 4), (1, 8, 4), (1, 8, 4)), (1, 8, 6), 'internal', (1, 16, 8), 'Zero', 'off', 'off', False),
+        (((1, 16, 8), (1, 16, 8), (1, 16, 8)), (0, 8, 0), 'internal', (0, 8, 0), 'Floor', 'off', 'off', False),  # C9 / R1_U1
+        (((1, 16, 8), (1, 16, 8), (1, 16, 8)), (0, 8, 0), 'internal', (0, 8, 0), 'Nearest', 'off', 'off', False),  # R1_U2
+        (((1, 16, 8), (1, 16, 8), (1, 16, 8)), (1, 12, 8), 'internal', (1, 32, 24), 'Nearest', 'off', 'off', False),  # R1_W2
+        (((1, 8, 4), (1, 8, 4), (1, 8, 4)), (0, 8, 6), 'internal', (1, 16, 8), 'Zero', 'off', 'off', False),  # f4_W4c_ir
+        (((1, 8, 4), (1, 8, 4), (1, 8, 4)), (1, 12, 8), 'internal', (1, 32, 24), 'Nearest', 'off', 'off', False),  # f4_W4d_ir
+        (((1, 8, 4), (1, 8, 4), (1, 8, 4)), (1, 8, 6), 'internal', (1, 16, 8), 'Zero', 'off', 'off', False),  # R1_W1 / f4_W4a_ir / f4_W4b_ir
     ])
 
     def _lutnd_main_linear_recorded(self, p, ts, dims):
-        """True for a 3-D Linear LookupND on one of the recorded tuples of LUTND_SO_TUPLES / LUTND_DBL_TUPLES /
-        LUTND_WIDE_TUPLES / LUTND_DSO_TUPLES / LUTND_NARROW_TUPLES (Clip,
+        """True for a 3-D Linear LookupND on one of the recorded tuples of LUTND_MAIN_DBL_TUPLES /
+        LUTND_MAIN_WIDE_TUPLES / LUTND_MAIN_DSO_TUPLES / LUTND_MAIN_NARROW_TUPLES (Clip,
         explicit inherited breakpoints, the other parameters at their recorded values, 2 to 5 points per
         dimension)."""
         if p.get("InterpMethod") != "Linear point-slope" or dims != 3 or len(ts) < dims or \
@@ -7018,7 +9154,7 @@ class Design:
                 any(k[1:] == (tuple(out_t),) + knob for k in self.LUTND_MAIN_DBL_TUPLES))
         return False
 
-    def _lutnd_main_c4_recorded(self, p, ts, dims):
+    def _lutnd_uncrossed_recorded(self, p, ts, dims):
         """True for a LookupND on one of the recorded tuples above (Linear point-slope, Clip, explicit inherited
         breakpoints, the other parameters at their recorded values)."""
         if p.get("InterpMethod") != "Linear point-slope" or not 2 <= dims <= 4 or len(ts) < dims or \
@@ -7042,17 +9178,17 @@ class Design:
         if kind is None or not isinstance(tt, tuple) or not isinstance(out_t, tuple):
             return False
         return (dims, tuple(shape), tuple(ts[0]), tuple(tt), tuple(out_t), kind,
-                str(p.get("RndMeth", dflt.get("RndMeth", "Simplest"))).strip()) in self.LUTND_MAIN_C4_TUPLES
+                str(p.get("RndMeth", dflt.get("RndMeth", "Simplest"))).strip()) in self.LUTND_UNCROSSED_TUPLES
 
     def _lutnd_main_recorded(self, n, ts):
-        """True on the verified LookupND tuples (LUTND_MAIN_*), see above."""
+        """True on main's recorded LookupND tuples (LUTND_MAIN_*), see above."""
         p = self.params[n]
         try:
             dims = int(str(p.get("NumberOfTableDimensions", "3")).strip())
         except ValueError:
             return False
         tsx = [tuple(t) if isinstance(t, (tuple, list)) else t for t in ts]
-        return self._lutnd_main_linear_recorded(p, tsx, dims) or self._lutnd_main_c4_recorded(p, tsx, dims)
+        return self._lutnd_main_linear_recorded(p, tsx, dims) or self._lutnd_uncrossed_recorded(p, tsx, dims)
 
     def _lutnd_recorded_table_types(self, n, ts):
         """Additional 3-D fixed-point table types. Called only after the two older domains decline."""
@@ -7127,8 +9263,8 @@ class Design:
             return False
         return True
 
-    # Physical types verified crossed for the 3-D 'Same as output' table. Resolve
-    # inherited and named integer types before matching the verified pairs.
+    # Physical types crossed in the native 3-D Same as output recordings. Resolve
+    # inherited and named integer types before matching the recorded pairs.
     LUTND_SAME_INPUTS = {(s, w, f) for s in (0, 1) for w, f in ((8, 4), (12, 6), (16, 0), (16, 8))}
     LUTND_SAME_OUTPUTS = {
         (1, 8, 0): {(1, 16, 8)},
@@ -7147,8 +9283,15 @@ class Design:
 
     def _lutnd_same_outside(self, n, ts):
         p = self.params[n]
-        if fc._asic(self.hw) or self.multirate or self._on_cycle(n):
-            return "", "supported is a single-rate host table outside feedback loops"
+        if fc._asic(self.hw) and self._lutnd_internal_grid(n, p, ts):
+            return None   # the ASIC / FPGA span of the 3-D grid (same-output rule, ASIC fraction width)
+        if self.multirate or self._on_cycle(n):
+            return "", "the recordings cover a single-rate host table outside feedback loops"
+        if fc._asic(self.hw):
+            return "", "on ASIC / FPGA hardware the recordings cover Linear point-slope with the output's type written, inputs " \
+                "of 6 to 64 bits and InternalRulePriority Speed (Precision: a table reaching beyond the intermediate type, all " \
+                "words to 32 bits); the inputs here are %s" % ", ".join(
+                    _tstr(t) if isinstance(t, tuple) else str(t) for t in ts)
         narrow_host = bool(ts) and ts[0] == (1, 10, 8)
         if len(ts) != 3 or not all(t == ts[0] and (narrow_host or t in self.LUTND_SAME_INPUTS) for t in ts):
             return "", "input types %s are outside the recorded homogeneous input types" % (ts,)
@@ -7163,14 +9306,14 @@ class Design:
             fixed.update(RndMeth="Simplest", SaturateOnIntegerOverflow="off", UseLastTableValue="off")
         for key, value in fixed.items():
             if p.get(key, value) != value:
-                return "." + key, "%s %r is not supported yet (supported: %r)" % (key, p[key], value)
+                return "." + key, "%s %r is outside the recording with %r" % (key, p[key], value)
         ot = ts[0] if p["OutDataTypeStr"] == fc._SAME_FIRST else fc._named_type(p["OutDataTypeStr"])
         tt = ot if p["TableDataTypeStr"] == "Inherit: Same as output" else fc._named_type(p["TableDataTypeStr"])
         if narrow_host:
             if tt != (1, 16, 14):
-                return ".TableDataTypeStr", "sfix10_En8 inputs are supported with an sfix16_En14 table only"
+                return ".TableDataTypeStr", "the sfix10_En8 recordings use an sfix16_En14 table"
             if ot != ts[0]:
-                return ".OutDataTypeStr", "sfix10_En8 inputs are supported with an sfix10_En8 output only"
+                return ".OutDataTypeStr", "the sfix10_En8 recordings use an sfix10_En8 output"
         elif ot not in self.LUTND_SAME_OUTPUTS.get(tt, ()):
             key = ".OutDataTypeStr" if tt in self.LUTND_SAME_OUTPUTS else ".TableDataTypeStr"
             return key, "the table/output type pair %s / %s is outside the recorded pairs" % (
@@ -7181,18 +9324,19 @@ class Design:
         except ValueError as e:
             return ".Table", str(e)
         if narrow_host and any(size not in (3, 4) for size in shape):
-            return ".Table", "sfix10_En8 inputs are supported with three or four breakpoints per axis only"
+            return ".Table", "the sfix10_En8 recordings cover three or four breakpoints per axis"
         if len(shape) != 3 or any(size < 2 or size > 5 for size in shape):
             return ".Table", "the recorded tables have 2 to 5 points on each of three axes (got %s)" % (shape,)
         return None
 
     def _lutnd_unsigned_it_outside(self, p, ts):
         """The dimension-by-dimension linear rule with an explicit / 'Same as output' intermediate type that is unsigned
-        8-bit, a signed table type and a table value outside the intermediate type: the designs verified equal to
-        Simulink cover table fractions up to 8 bits at any fraction gap (sfix8_En0, sfix12_En6, sfix16_En8 with
-        ufix8_En4 / ufix8_En8, gaps up to 4; sfix16_En8 over ufix8_En3 .. ufix8_En-2, gaps 5 to 10). A design with a
-        table fraction above 8 and a gap above 5 (table sfix16_En14 over ufix8_En4) differs from Simulink: that region is
-        refused. (16-bit unsigned intermediates are verified equal up to 14 bits finer and stay answered.)"""
+        8-bit, a signed table type and a table value outside the intermediate type: the recorded designs that are equal
+        to Simulink cover table fractions up to 8 bits at any fraction gap recorded (sfix8_En0, sfix12_En6, sfix16_En8 with
+        ufix8_En4 / ufix8_En8, gaps up to 4; native recordings with sfix16_En8 over ufix8_En3 .. ufix8_En-2, gaps 5 to 10,
+        every word equal). The one recorded design that differs (table sfix16_En14 over ufix8_En4: gap 10, one output LSB
+        at one step) is the only one with a table fraction above 8 and a gap above 5: that region is refused.
+        (16-bit unsigned intermediates are recorded equal up to 14 bits finer and stay answered.)"""
         if str(p.get("InterpMethod")) != "Linear point-slope":
             return None
         irs = str(p.get("IntermediateResultsDataTypeStr", "Inherit: Same as output")).strip()
@@ -7215,11 +9359,136 @@ class Design:
         if tt[2] - itd[2] > 5 and tt[2] > 8:
             return ("n-D linear interpolation with the unsigned 8-bit intermediate type %s, the signed table type %s and a "
                     "table value outside the intermediate type: a table fraction above 8 bits that is more than 5 bits "
-                    "finer than the intermediate fraction (here %d) is not supported yet; a design there (table "
+                    "finer than the intermediate fraction (here %d) is not recorded equal; a recorded design there (table "
                     "sfix16_En14, gap 10) differs from Simulink" % (_tstr(itd), _tstr(tt), tt[2] - itd[2]))
         return None
 
+    def _lutnd_same_host_inside(self, n, ts):
+        """ the span of ref/fxcore.py _blk_lutnd_same_host: a single-rate x86-64 table outside
+        feedback, 3-D, Linear point-slope, Clip, intermediate 'Same as output', every other setting as the grids have it
+        and spelled as they spell it, breakpoint types inherited, three inputs of ONE type of 6 to 20 or 32 bits, table and
+        output of 6 to 32 bits. At period 1 also: inputs of 4 to 32 bits, fraction 0 to the word; three inputs of
+        different types with InputSameDT off, each breakpoint list in its own input's type, except three unsigned inputs
+        in containers of different size (no record decides whose container counts); a breakpoint type written out as the
+        input's own type, fixdt(s,w,f). Left out: table and output of different types that are one type in their containers, with an
+        output word that is not 8 / 16 / 32 bits (four native designs, two of each kind)."""
+        p = self.params[n]
+        if fc._asic(self.hw) or self.words != [8, 16, 32] or self.multirate or len(ts) != 3 or \
+                str(p.get("NumberOfTableDimensions", "")).strip() != "3" or \
+                str(p.get("InterpMethod", "Linear point-slope")).strip() != "Linear point-slope" or \
+                str(p.get("ExtrapMethod", "Clip")).strip() != "Clip" or \
+                str(p.get("IntermediateResultsDataTypeStr", "Inherit: Same as output")).strip() != "Inherit: Same as output":
+            return False
+        period1 = getattr(self, "period1", False)
+        fixed = dict(self.LUTND_GRID_FIXED, IndexSearchMethod="Binary search", DiagnosticForOutOfRangeInput="None")
+        for k, v in p.items():
+            if k.startswith("_") or k in self.LUTND_GRID_VARIED or k == "InputSameDT":
+                continue
+            if k in fixed:
+                if str(v).strip() != fixed[k]:
+                    d_ = re.fullmatch(r"BreakpointsForDimension([123])DataTypeStr", k)
+                    t_ = ts[int(d_.group(1)) - 1] if d_ else None
+                    if not (period1 and isinstance(t_, tuple) and str(v) == "fixdt(%d,%d,%d)" % tuple(t_)):
+                        return False
+            elif not (k.startswith("BreakpointsForDimension") and k[23:].isdigit()) and \
+                    not re.fullmatch(r"BreakpointsForDimension\d+(DataTypeStr|FirstPoint|Spacing|Min|Max)", k):
+                return False
+        x = ts[0]
+        if any(not isinstance(t, tuple) for t in ts):
+            return False
+        box = fc._native_container
+        if any(tuple(t) != tuple(x) for t in ts) and (
+                not period1 or str(p.get("InputSameDT", "on")).strip() != "off" or (
+                    not any(t[0] for t in ts) and len({box(t[1], (8, 16, 32)) for t in ts}) > 1)):
+            return False
+        ot_ = str(p.get("OutDataTypeStr", fc._SAME_FIRST)).strip()
+        ot = tuple(x) if ot_ == fc._SAME_FIRST else fc._named_type(ot_)
+        tt_ = str(p.get("TableDataTypeStr", "Inherit: Same as output")).strip()
+        tt = ot if tt_ == "Inherit: Same as output" else fc._named_type(tt_)
+        if not (isinstance(ot, tuple) and isinstance(tt, tuple)) or \
+                any(not ((6 <= t[1] <= 20 or t[1] == 32) and -3 <= t[2] <= t[1] + 3 or
+                         period1 and 4 <= t[1] <= 32 and 0 <= t[2] <= t[1]) for t in ts) or \
+                not (6 <= tt[1] <= 32 and 0 <= tt[2] <= tt[1] + 2) or \
+                not (6 <= ot[1] <= 32 and -3 <= ot[2] <= ot[1] + 3):
+            return False
+        if ot[1] not in (8, 16, 32) and tuple(tt) != tuple(ot) and \
+                (tt[0], box(tt[1], (8, 16, 32)), tt[2]) == (ot[0], box(ot[1], (8, 16, 32)), ot[2]):
+            return False
+        if str(p.get("RndMeth", "Floor")).strip() not in ("Floor", "Ceiling", "Zero", "Nearest", "Round", "Convergent",
+                                                          "Simplest") or \
+                str(p.get("SaturateOnIntegerOverflow", "off")).strip() not in ("on", "off") or \
+                str(p.get("UseLastTableValue", "off")).strip() not in ("on", "off"):
+            return False
+        return self._lutnd_grid_spelled(n, p)
+
     def _lutnd_check(self, n, ts):
+        try:
+            self._lutnd_check_earlier(n, ts)
+        except GraphError as e:
+            # the lookup layer lets some of these designs in and then stops at compile time at a fraction
+            # that rounds to one (ref/fxcore.py lut_round1_event, reported as BAD_PARAM): the rule covers that step
+            stopped = isinstance(e.__context__, fc.LutUnrecorded)
+            if not (e.code == "UNSUPPORTED" or stopped) or not self._lutnd_same_host_inside(n, ts):
+                raise
+            self._lutnd_same_host_check(n, ts)
+        else:
+            # the earlier path lets the design in but would stop at a step where a fraction below one
+            # rounds to one (ref/fxcore.py lut_round1_event): the rule covers that step
+            if self._lutnd_earlier_may_stop(n, ts) and self._lutnd_same_host_inside(n, ts):
+                self._lutnd_same_host_take(n, ts)
+
+    def _lutnd_earlier_may_stop(self, n, ts):
+        """Whether some value of an input makes the earlier 'Same as output' path stop: its class of rounding to one is not
+        recorded, and in one interval the largest fraction below one rounds to one in as many bits as the output word (the
+        fraction there is never narrower)."""
+        p = self.params[n]
+        kind = {"dims": "lutnd_e", "same_output": "lutnd_s"}.get(p.get("_NDRule"))
+        if kind is None or fc._asic(self.hw) or \
+                str(p.get("IntermediateResultsDataTypeStr", "Inherit: Same as output")).strip() != "Inherit: Same as output" or \
+                str(p.get("InterpMethod", "")).strip() != "Linear point-slope" or not self._lut_round1_may_stop(n, kind):
+            return False
+        bqs, _table, _shape, ot, _tt = fc.lutnd_setup(p, [tuple(t) for t in ts])
+        if not isinstance(ot, tuple):
+            return False
+        for axis, t in zip(bqs, ts):
+            lsb = Fraction(1) / (Fraction(2) ** t[2])
+            if any(fc.lut_round1_rounds_up(1 - lsb / (b - a), min(ot[1], 31), str(p.get("RndMeth", "Floor")).strip())
+                   for a, b in zip(axis, axis[1:]) if b - a > lsb):
+                return True
+        return False
+
+    def _lutnd_same_host_check(self, n, ts):
+        """Parameter overflows as the earlier path reports them, then the rule."""
+        p, where = self.params[n], "design.blocks." + n
+        ot_ = str(p.get("OutDataTypeStr", fc._SAME_FIRST)).strip()
+        ot = tuple(ts[0]) if ot_ == fc._SAME_FIRST else fc._named_type(ot_)
+        tt_ = str(p.get("TableDataTypeStr", "Inherit: Same as output")).strip()
+        tt = ot if tt_ == "Inherit: Same as output" else fc._named_type(tt_)
+        notes = getattr(self, "param_notes", None)
+        table, _shape = fc.lutnd_table(p["Table"])
+        for j, v in enumerate(table.values()):
+            _param_overflow(v, tt, where + ".Table", "table value", self.pom, notes,
+                            _elem_where(where + ".Table", j, len(table)))
+        for k in (1, 2, 3):
+            key = "BreakpointsForDimension%d" % k
+            values = fc._vec(p[key])
+            for j, v in enumerate(values):
+                _param_overflow(v, tuple(ts[k - 1]), where + "." + key, "breakpoint", self.pom, notes,
+                                _elem_where(where + "." + key, j, len(values)))
+        self._lutnd_same_host_take(n, ts)
+
+    def _lutnd_same_host_take(self, n, ts):
+        """Hand the block to ref/fxcore.py _blk_lutnd_same_host."""
+        p, where = self.params[n], "design.blocks." + n
+        p["_NDRule"] = "same_output_host"
+        try:
+            fc._blk_lutnd({"params": p, "hw": self.hw, "ins": [{"s": t[0], "wl": t[1], "fl": t[2], "bin": "0" * t[1]}
+                                                               for t in ts]})
+        except ValueError as e:
+            p.pop("_NDRule", None)
+            raise GraphError("BAD_PARAM", where, str(e))
+
+    def _lutnd_check_earlier(self, n, ts):
         p = self.params[n]
         p.pop("_NDRule", None)
         same = (p["NumberOfTableDimensions"] == "3" and p["InterpMethod"] == "Linear point-slope"
@@ -7239,12 +9508,19 @@ class Design:
                 why = self._lutnd_dims_outside(n, ts)
                 if why is not None and not self._lutnd_recorded_table_types(n, ts) and \
                         not self._lutnd_main_recorded(n, ts):
-                    if same:
+                    if same and ASIC_SAME_WIDE.get() and fc._asic(self.hw) and \
+                            self._lutnd_internal_grid(n, p, ts, asic_wide=True):
+                        rule = "same_output_asic"
+                    elif same and LUTND_APART in why:   #
+                        raise GraphError("UNSUPPORTED", "design.blocks." + n + ".TableDataTypeStr",
+                                         "3-D linear point-slope with Same as output: " + why)
+                    elif same:
                         suffix, detail = outside
                         raise GraphError("UNSUPPORTED", "design.blocks." + n + suffix,
                                          "3-D linear point-slope with Same as output: " + detail)
-                    raise GraphError("UNSUPPORTED", e.where, "%s; the n-D table answered dimension by dimension is "
-                                     "recorded for a narrower span: %s" % (e.message, why))
+                    else:
+                        raise GraphError("UNSUPPORTED", e.where, "%s; the n-D table answered dimension by dimension is "
+                                         "recorded for a narrower span: %s" % (e.message, why))
         if rule == "dims":
             why_u = self._lutnd_unsigned_it_outside(p, ts)
             if why_u:
@@ -7283,7 +9559,7 @@ class Design:
         if p["InterpMethod"] not in ("Flat", "Nearest", "Linear point-slope"):
             raise GraphError("UNSUPPORTED", where + ".InterpMethod", "LookupND: Flat, Nearest or Linear point-slope")
         if p["ExtrapMethod"] != "Clip":
-            # (the library default Linear): OnlyExtrapFloatAndHalf
+            # recordings (the library default Linear): OnlyExtrapFloatAndHalf
             raise GraphError("PORT_TYPE_INVALID", where + ".ExtrapMethod", "Simulink rejects linear extrapolation on "
                              "fixed-point signals (Simulink:blocks:OnlyExtrapFloatAndHalf); set ExtrapMethod to Clip")
         if p.get("BreakpointsSpecification", "Explicit values") != "Explicit values":
@@ -7302,8 +9578,8 @@ class Design:
         combo = (xt, bts.pop() if len(bts) == 1 else "mixed", tt_, ot_)
         if combo not in self.LUTND_TYPES:
             raise GraphError("UNSUPPORTED", where, "LookupND with input %s, breakpoints %s, table %s, output %s is not "
-                             "supported yet (supported: six type combinations of sfix8_En4 / "
-                             "ufix8_En4 / sfix12_En6 inputs)"
+                             "recorded (six type combinations of sfix8_En4 / "
+                             "ufix8_En4 / sfix12_En6 inputs); record this combination to open it"
                              % (_tstr(xt), combo[1] or "inherited", tt_ or "inherited", ot_ or "inherited"))
         if p["InterpMethod"] == "Nearest" and combo[1] not in (None, xt):
             raise GraphError("PORT_TYPE_INVALID", where, "Nearest interpolation needs breakpoints of the input's type "
@@ -7344,13 +9620,14 @@ class Design:
             raise GraphError("BAD_PARAM", where, str(e))
 
     def _lut_guard(self, p, where, dims):
-        """Shapes that crashed the lookup setup (INTERNAL) -- floating-point types anywhere, a
+        """recordings: shapes that crashed the lookup setup (INTERNAL) -- floating-point types anywhere, a
         left-out breakpoint vector -- refused before any rule reads them."""
         keys = ["OutDataTypeStr", "TableDataTypeStr", "IntermediateResultsDataTypeStr", "FractionDataTypeStr"] + \
             ["BreakpointsForDimension%dDataTypeStr" % k for k in range(1, dims + 1)]
         for key in keys:
             v = str(p.get(key, "")).strip()
-            # 'double' tables / breakpoints are answered where verified: only a double output, and single / half anywhere, are refused here
+            # 'double' tables / breakpoints are answered where recorded (
+            # recordings): only a double output, and single / half anywhere, are refused here
             if v in ("single", "half") or (v == "double" and key == "OutDataTypeStr"):
                 raise GraphError("UNSUPPORTED", where + "." + key, "%s %s is not supported (floating-point signals are "
                                  "not simulated here)" % (v, key))
@@ -7360,17 +9637,19 @@ class Design:
                 raise GraphError("UNSUPPORTED", where + ".BreakpointsForDimension%d" % k, "BreakpointsForDimension%d "
                                  "was left out; the library default breakpoints are not supported -- give them" % k)
 
-    def _lut_a4_checks(self, p, ts, where, dims):
+    def _lut_param_type_checks(self, p, ts, where, dims):
         """linear interpolation where Simulink does not form the slope term
         y0 + round(f * (y1 - y0)) as the engine does, on tables with a falling segment. The 1-D case with a 32-bit
-        table type on the host is implemented (magnitude term); the others are refused -- they are not verified
-        against MATLAB and the rule is mapped empirically only (rare shapes: no rule chased):
-          * an unsigned intermediate type that differs from the table type (Simulink saturates / wraps the
+        table type on the host is implemented (magnitude term); the others are refused -- their
+        recordings were not delivered and the rule is mapped empirically only (rare shapes: no rule chased):
+          recordings: an unsigned intermediate type that differs from the table type (Simulink saturates / wraps the
                 negative step in the intermediate type); a step that does not fit the intermediate type at all;
-          * host: table type = intermediate type, unsigned 8 / 16 bits; host, 2-D: a 32-bit table type under
+          recordings: host: table type = intermediate type, unsigned 8 / 16 bits; host, 2-D: a 32-bit table type under
                 Floor / Ceiling / Simplest / Nearest."""
+        if p.get("_ND2"):
+            return   # the 2-D n-D grid span: computed by the n-D rule, every recorded design equal (_lut2d_nd_grid)
         # a single-precision table / breakpoint / intermediate / fraction type crashed the evaluator
-        # (_quant_param() takes 4 positional arguments); only the 'Inherit: ...' strings each parameter offers
+        # (_quant_param() takes 4 positional arguments); recordings: only the 'Inherit: ...' strings each parameter offers
         # (any text starting with "Inherit" was read as the default rule)
         known = {"TableDataTypeStr": ("Inherit: Same as output",),
                  "IntermediateResultsDataTypeStr": ("Inherit: Same as output", fc._INHERIT_RULE),
@@ -7398,16 +9677,21 @@ class Design:
                     bv = fc._vec(p["BreakpointsForDimension%d" % k])
                 except (ValueError, KeyError):
                     continue
-                ds = [bv[i + 1] - bv[i] for i in range(len(bv) - 1)]
-                if ds and max(ds) - min(ds) > 1e-12 * max(1.0, abs(max(ds))):
+                bt_ = None
+                if ts and len(ts) >= k and isinstance(ts[k - 1], tuple):
+                    bt_ = fc._lut_type(str(p.get("BreakpointsForDimension%dDataTypeStr" % k,
+                                                 "Inherit: Same as corresponding input")), tuple(ts[k - 1]))
+                if not _exactly_even(bv, bt_):
                     raise GraphError("PORT_TYPE_INVALID", where + ".IndexSearchMethod", "'Evenly spaced points' with "
-                                     "unevenly spaced breakpoints of dimension %d (Simulink LookupEvenSpacingMsg)" % k)
+                                     "breakpoints of dimension %d that are not evenly spaced to the last bit, as written "
+                                     "and in their data type (Simulink LookupEvenSpacingMsg)" % k)
         if p.get("InterpMethod") != "Linear point-slope" or not ts or any(t == BOOL for t in ts[:dims]):
             return
         if str(p.get("TableDataTypeStr", "")).strip() == "double" and p.get("RndMeth") == "Simplest" and \
                 str(p.get("OutDataTypeStr", "")).strip() != "double":
-            # with a double table 'Simplest' is not Floor under linear interpolation either; only Flat / Nearest
-            # are verified -- refused
+            # recordings (3 of 170 steps, -23 against -24): with a
+            # double table 'Simplest' is not Floor under linear interpolation either; only Flat / Nearest are
+            # recorded -- refused
             raise GraphError("UNSUPPORTED", where + ".RndMeth", "linear interpolation on a double table with "
                              "'Simplest' rounding into a fixed-point output (Simulink's rounding there is not "
                              "recorded; use Floor or Zero explicitly)")
@@ -7425,6 +9709,13 @@ class Design:
                         [tq[i][j + 1] - tq[i][j] for i in range(len(tq)) for j in range(len(tq[0]) - 1)]
         except (ValueError, KeyError, TypeError, IndexError):
             return   # reported by the block's own evaluation
+        if tt == "double" and isinstance(it, tuple) and \
+                not str(p.get("FractionDataTypeStr", fc._INHERIT_RULE)).strip().startswith("Inherit"):
+            # the inherited fraction refuses this table already; the written one was never recorded
+            raise GraphError("UNSUPPORTED", where + ".TableDataTypeStr", "linear interpolation on a double table with a "
+                             "written fraction type %s and a fixed-point intermediate type %s (Simulink's slope term "
+                             "there is not recorded); give the table a fixdt type"
+                             % (str(p.get("FractionDataTypeStr")).strip(), _tstr(it)))
         if not isinstance(it, tuple) or not isinstance(tt, tuple) or not steps:
             return
         falling = any(v < 0 for v in steps)
@@ -7440,16 +9731,25 @@ class Design:
                        fc.lut_host_ufall32_recorded(p, in1_, tuple(tt), tuple(it), tuple(out_t), asic))
         small_it_ = bool(dims == 1 and not asic and isinstance(ts[0], (tuple, list)) and isinstance(out_t, (tuple, list))
                          and self._small_it_key(p, ts, tt, it, out_t) in LUT1D_SMALL_IT_RECORDED)
+        # the narrow-unsigned grid (a test 200 host designs, unsigned 8-bit
+        # intermediate types of fraction 0..8 given explicitly or as 'Same as output', inputs of 13..24 bits of either
+        # sign, tables unsigned or signed of 8..16 bits or 'Same as output', inherited and explicit fraction types,
+        # every rounding, saturation on and off, UseLastTableValue on and off): every design whose table never falls
+        # equals the engine's rule; falling tables were recorded too sparsely (8 designs) and keep the refusal
+        rise8_ = dims == 1 and not falling and isinstance(ts[0], (tuple, list)) and 13 <= ts[0][1] <= 24 and \
+            0 <= it[2] <= 8
         if dims == 1 and not asic and isinstance(ts[0], (tuple, list)) and it[0] == 0 and it[1] == 8 and ts[0][1] > 12 and \
-                not small_it_ and not rec_host and not rec_cast and not (ts[0][0] == 0 and ts[0][1] == 16 and 14 <= ts[0][2] <= 16 and tuple(it) == (0, 8, 7) and
+                not rise8_ and not small_it_ and not rec_host and not rec_cast and not (ts[0][0] == 0 and ts[0][1] == 16 and 14 <= ts[0][2] <= 16 and tuple(it) == (0, 8, 7) and
                      isinstance(out_t, tuple) and out_t[0] == 0):
-            # with the intermediate = table = unsigned 8 bits, many designs differ for 16-bit inputs of either sign
-            # (sfix16_En4 / En8 / En12, ufix16_En8, int16), under Floor / Nearest / Zero and every table shape; the
-            # 16-bit cell was all equal -- the 8-bit cell with inputs over 12 bits is refused, except the unsigned
-            # 16-bit inputs with fraction 14..16 that are verified equal. An unsigned 8-bit intermediate type with a
-            # signed 16-bit input differs (verified equal: signed 10- / 12-bit inputs) by 1 LSB of the table on rising
-            # and falling segments alike. Signed inputs above 12 bits with that intermediate are not verified --
-            # refused
+            # recordings (a new-seed slice of 60 + 30): with the intermediate =
+            # table = unsigned 8 bits, 18 of 30 differ for 16-bit inputs of either sign (sfix16_En4 / En8 / En12,
+            # ufix16_En8, int16), under Floor / Nearest / Zero and every table shape; the 16-bit cell was all equal --
+            # the 8-bit cell with inputs over 12 bits is refused, except the unsigned 16-bit inputs with fraction
+            # 14..16 that recordings show equal
+            # xcont: an unsigned 8-bit intermediate type
+            # with a signed 16-bit input differs (recorded equal: signed 10- / 12-bit inputs, recordings
+            # LU recordings): by 1 LSB of the table on rising and falling segments alike. Signed inputs above 12
+            # bits with that intermediate are not answered by any recording -- refused
             raise GraphError("UNSUPPORTED", where, "linear interpolation with an unsigned 8-bit intermediate type %s "
                              "and an input %s (over 12 bits) is not supported%s" % (_tstr(it), _tstr(tuple(ts[0])),
                                                                                   self._small_it_why(p, ts, tt, it, out_t)))
@@ -7457,7 +9757,7 @@ class Design:
             ((1 << (it[1] - 1)) - 1 if it[0] else (1 << it[1]) - 1) * (2 ** -it[2])
         why = None
         # a signed intermediate type holds -2^(W-1) as well: the lower end is one LSB below -cap (e.g. a step of -128
-        # fits int8: [64 -64] over int8 gives 64, 21, -21, -64 in Simulink)
+        # fits int8; native [64 -64] over int8 gives 64, 21, -21, -64)
         lsb_ = Fraction(1, 2 ** it[2]) if it[2] >= 0 else Fraction(2 ** -it[2])
         step_out = any(v > cap or v < -(cap + lsb_) for v in steps) if it[0] else max(abs(v) for v in steps) > cap
         if step_out and (dims != 1 or (it[0] == 1 and
@@ -7467,8 +9767,9 @@ class Design:
                     tuple(_bt) if dims == 1 and isinstance(_bt, (tuple, list)) else None,
                     tuple(out_t) if isinstance(out_t, (tuple, list)) else None,
                     ins=[tuple(t) if isinstance(t, (tuple, list)) else t for t in ts[:dims]]):
-            # a 1-D step that does not fit the intermediate type follows the engine's rule, except a signed
-            # intermediate type with saturation on (such designs differ); the verified step-overflow span (ref/fxcore.py lut_step_overflow_recorded) opens the cells it covers; a
+            # a native sweep (900 1-D designs) answers a step that does not fit the intermediate type with the
+            # engine's rule, except a signed intermediate type with saturation on (8 recorded designs differ); main's
+            # recorded step-overflow span (ref/fxcore.py lut_step_overflow_recorded) opens the cells it covers; a
             # falling segment with an unsigned intermediate type other than the table type follows it as well
             why = ("a step between neighbouring table values does not fit the intermediate type %s (1-D: recorded "
                    "except a signed intermediate type with SaturateOnIntegerOverflow on)" % _tstr(it)) if dims == 1 else \
@@ -7482,8 +9783,8 @@ class Design:
                 (_asic_usat_key(p, ts, tt, it, out_t) not in LUT1D_ASIC_USAT_STEP_RECORDED
                  or _asic_usat_scope_why(p, ts, tt, it, out_t)):
             # ASIC/FPGA, an explicit unsigned intermediate type, saturation on and a step between neighbouring table
-            # values outside it (a falling step always is): answered on the verified tuples (and, where a tuple is
-            # verified with one design, on that design) only
+            # values outside it (a falling step always is): answered on the recorded tuples (and, where a tuple's
+            # recording holds one design, on that design) only
             scope_ = _asic_usat_scope_why(p, ts, tt, it, out_t) \
                 if _asic_usat_key(p, ts, tt, it, out_t) in LUT1D_ASIC_USAT_STEP_RECORDED else None
             why = "a step between neighbouring table values does not fit the explicit unsigned intermediate type %s " \
@@ -7500,26 +9801,30 @@ class Design:
                 not _lut_ufall16_recorded(p, ts, dims, it, out_t) and not rec_host and (
                 dims != 1 or (it[1] != 16 and not _lut_ufall8_recorded(p, ts, it, out_t))
                 or ts[0] == BOOL or ts[0][1] != 16 or ts[0][0] != 0
-                or not (isinstance(out_t, tuple) and out_t[0] == 0)   # verified with unsigned outputs only
+                or not (isinstance(out_t, tuple) and out_t[0] == 0)   # recorded with unsigned outputs only (recorded)
                 or p.get("RndMeth", "Floor") not in ("Floor", "Nearest", "Zero")
                 or not str(p.get("FractionDataTypeStr", fc._INHERIT_RULE)).startswith("Inherit")
                 or p.get("UseLastTableValue", "off") != "off"):
-            # the 1-D case is verified with unsigned 16-bit inputs and unsigned outputs (a signed sfix16_En8 input /
-            # signed output is up to 4 LSB off) and only for the 16-bit table = intermediate type: the 8-bit cell
-            # differs across table fractions and shapes, also with unsigned inputs, so the whole 8-bit cell is
-            # refused apart from the verified fixdt(0,8,7) tuples (LUT_UFALL8_TUPLES); under Floor / Nearest / Zero,
-            # inherited fraction type, UseLastTableValue off (the magnitude slope term, ref/fxcore.py
-            # lut1d_magnitude_slope); other input widths, roundings, explicit fraction types (fixdt(0,32,31) differs)
-            # and 2-D tables are not
+            # the 1-D case is recorded with unsigned 16-bit inputs and unsigned
+            # outputs (the native example: a signed sfix16_En8 input / signed output is up to 4 LSB off; also
+            # xcont) and only for the 16-bit table = intermediate type: the
+            # the native fresh-seed slice has 18 of 30 wrong for the 8-bit cell across
+            # table fractions and shapes, also with unsigned inputs, and asks for the whole 8-bit cell to be refused;
+            # the engine's fixdt(0,8,7) exception rests on two recorded tables only (exp8 / sin8, ufix16_En16 / En14,
+            # Floor / Nearest) -- recorded keeps the whole 8-bit cell refused (merge of a previous version); under
+            # Floor / Nearest /
+            # Zero, inherited fraction type, UseLastTableValue off (the magnitude slope term, ref/fxcore.py
+            # lut1d_magnitude_slope); other input widths, roundings, explicit fraction types (recordings
+            # fixdt(0,32,31) differs) and 2-D tables are not
             why = "a falling segment with table = intermediate type %s on this hardware: answered only for an " \
                 "unsigned 16-bit table = intermediate type (the 8-bit one does not follow the recorded rule), " \
                 "recorded for 1-D tables with unsigned 16-bit inputs and unsigned outputs under Floor / Nearest / " \
                 "Zero, an inherited fraction " \
                 "type and UseLastTableValue off only" % _tstr(it)
         elif falling and it[0] == 0 and p.get("SaturateOnIntegerOverflow") == "on" and not rec_cast and not rec_h32:
-            # exception: the verified cells LUT_UFALL_CAST and LUT_HOST_UFALL32 (the host's 32-bit
+            # exception: main's recorded cells LUT_UFALL_CAST and LUT_HOST_UFALL32 (the host's 32-bit
             # table = intermediate cell, whose magnitude term never leaves the range between the two table values)
-            # Simulink uses the magnitude slope on this host format with saturation as well as wrap.
+            # R2026b uses the magnitude slope on this host format with saturation as well as wrap.
             # The upper guards still check the fraction source, rounding and last-breakpoint behavior.
             same_format = (dims == 1 and not asic and tuple(ts[0]) == tuple(_bt) == (0, 16, 14)
                            and tuple(it) == tuple(tt) == out_t == (0, 16, 16)
@@ -7533,15 +9838,16 @@ class Design:
                 why = "a falling segment with an unsigned intermediate type %s and SaturateOnIntegerOverflow on" % _tstr(it)
         elif falling and not asic and dims == 2 and self._lut_declared_wl(p, out_t) == 32 and \
                 p.get("RndMeth", "Floor") in ("Floor", "Ceiling", "Simplest", "Nearest"):
-            # a declared 32-bit intermediate type with a table type of any other width is wrong under Floor (Zero is
-            # equal; declared 24 / 33 / 40 / 64 bits are equal). The rare equal design of this shape is refused too
+            # recordings (8 tables): a declared 32-bit intermediate type with a table type
+            # of any other width is wrong under Floor (Zero is equal; declared 24 / 33 / 40 / 64 bits are equal).
+            # One recordings module of this shape was equal and is now refused with them
             why = "a falling segment of a 2-D table with a 32-bit intermediate type under %s rounding on this " \
                 "hardware" % p.get("RndMeth", "Floor")
         elif falling and not asic and dims == 2 and tt[1] == 32 and \
                 p.get("RndMeth", "Floor") in ("Floor", "Ceiling", "Simplest", "Nearest"):
-            # the rule names "table or intermediate type 32 bits"; designs with a narrower table type and a 32-bit
-            # intermediate type on falling segments are all equal with the signed term -- so only the 32-bit table
-            # type (not verified in 2-D) is refused
+            # the recorded rule specifies "table or intermediate type 32 bits"; recordings hold 55
+            # modules with a narrower table type and a 32-bit intermediate type on falling segments, all equal with
+            # the signed term -- so only the 32-bit table type (never recorded in 2-D) is refused
             why = "a falling segment of a 2-D table with a 32-bit table type under %s rounding on this hardware" \
                 % p.get("RndMeth", "Floor")
         if why and falling and it[0] == 0 and "falling segment" in why and _lu_recorded(p, ts, dims, it, tt, asic):
@@ -7550,8 +9856,8 @@ class Design:
             # otherwise the slope term is cast into the intermediate type (ref/fxcore.py _blk_lut1d; 2-D: _blk_lut2d)
             why = None
         if why:
-            raise GraphError("UNSUPPORTED", where, "linear interpolation: %s -- this configuration is not "
-                             "verified against MATLAB" % why)
+            raise GraphError("UNSUPPORTED", where, "linear interpolation: %s -- Simulink's slope term there is not "
+                             "determined by the recorded data" % why)
 
     @staticmethod
     def _lut_declared_wl(p, out_t):
@@ -7569,7 +9875,8 @@ class Design:
         return t[1] if isinstance(t, tuple) else None
 
     def _lut_static_checks(self, p, ts, where, dims):
-        """Configurations Simulink rejects when the model is updated -- an explicit fraction type that cannot hold the interpolation fraction
+        """recordings: configurations Simulink
+        rejects when the model is updated -- an explicit fraction type that cannot hold the interpolation fraction
         (UseLastTableValue off: fraction length <= word - 2 signed, <= word - 1 unsigned; on: one more; the error text
         of PreLookupFractionOverflow / OnlyExtrapFloatAndHalf), and a breakpoint the breakpoint data type cannot
         represent (LookupNdBreakpointsValueOutOfRange)."""
@@ -7595,16 +9902,17 @@ class Design:
                 dx = float(p["BreakpointsForDimension%dSpacing" % k])
                 bps = [x0 + j * dx for j in range(len(tbl))]
             else:
-                if "BreakpointsForDimension%d" % k not in p:
+                if "BreakpointsForDimension%d" % k not in p:   # param fuzz: was an uncaught KeyError
                     raise GraphError("MISSING_FIELD", "%s.BreakpointsForDimension%d" % (where, k), "parameter "
                                      "BreakpointsForDimension%d is required with explicit breakpoint values" % k)
                 bps = fc._vec(p["BreakpointsForDimension%d" % k])
             bs, bw, bf = bt_
             lo, hi = (-(1 << (bw - 1)), (1 << (bw - 1)) - 1) if bs else (0, (1 << bw) - 1)
             if p["BreakpointsSpecification"] == "Even spacing":
-                # the one-LSB tolerance is verified for explicit breakpoints only -- an even-spacing point rounding
-                # outside the type gave wrong values (or Simulink LookupNdBreakpointsSpacingDoesNotFitInDerivedDatatype);
-                # refused (a point that rounds back inside is verified equal), as is a Spacing the breakpoint type cannot
+                # the recorded tolerance is recorded for explicit
+                # breakpoints only -- an even-spacing point rounding outside the type gave wrong values (or Simulink
+                # LookupNdBreakpointsSpacingDoesNotFitInDerivedDatatype); refused as before recordings (a point that
+                # rounds back inside is recorded equal: b-even-e1), as is a Spacing the breakpoint type cannot
                 # represent exactly (rare shape: no exact rule chased)
                 # exact (2.0 ** bf overflowed -- INTERNAL -- for fraction lengths beyond ~1023)
                 sc = Fraction(2) ** bf
@@ -7633,7 +9941,7 @@ class Design:
                 for j_, b_ in enumerate(bps):
                     _param_note(b_, tuple(bt_), where + ".BreakpointsForDimension%d[%d]" % (k, j_ + 1),
                                 getattr(self, "param_notes", None))
-        # table data outside the table type stops Simulink (fxpParameterOverflow, default
+        # recordings (N3, 24 of 24): table data outside the table type stops Simulink (fxpParameterOverflow, default
         # diagnostics) on the same line as every other parameter; the engine had saturated it
         if ts and not any(t == BOOL for t in ts[:dims]):
             try:
@@ -7729,6 +10037,9 @@ class Design:
         except fc.SimDiagnostic as e:   # Simulink stops the run here
             raise GraphError("SIM_DIAGNOSTIC", "design.blocks." + case["block"], "at step %s: %s" % (case.get("step"), e))
         except (KeyError, ValueError, ZeroDivisionError) as e:
+            if "cannot convert NaN" in str(e):
+                raise GraphError("UNSUPPORTED", "design.blocks." + case["block"], "a parameter value is NaN, which a "
+                                 "fixed-point type cannot hold: not supported (Simulink stops here too)")
             raise GraphError("BAD_PARAM", "design.blocks." + case["block"], "block evaluation failed: %s" % e)
         except OverflowError:   # a Constant 'Inf' into int8 stopped with an internal error
             raise GraphError("UNSUPPORTED", "design.blocks." + case["block"], "a parameter value is not finite "
@@ -7738,6 +10049,17 @@ class Design:
 
     def _probe(self, n, ts, route):
         """Output type of an fxcore-evaluated block: evaluate it once on zero-valued inputs."""
+        if n in getattr(self, "dti_wide", ()):
+            return tuple(fc._dti_type(self.params[n], tuple(ts[0]))[:3])
+        if self.btype[n] in ("Lookup1D", "Lookup2D", "LookupND") and self._irule_form(n, ts) is not None:
+            o_ = str(self.params[n]["OutDataTypeStr"]).strip()   #
+            if o_ == BACKPROP:
+                o_ = str([self.params[c] for c in self.names for y in self.src[c] if y == n][0]["OutDataTypeStr"]).strip()
+            return tuple(ts[0]) if o_ == fc._SAME_FIRST else tuple(fc._named_type(o_))
+        if n in getattr(self, "narrow", ()):
+            if str(self.params[n]["OutDataTypeStr"]).strip() == fc._SAME_FIRST:
+                return tuple(self._in_types(n)[0])
+            return tuple(fc._named_type(str(self.params[n]["OutDataTypeStr"]).strip()))   # (written, _narrow_form)
         if self.btype[n] == "ExtractBits" and BOOL in ts:
             # reported as a malformed request ("integer required, got None")
             raise GraphError("UNSUPPORTED", "design.blocks." + n, "Extract Bits of a boolean input is not recorded")
@@ -7752,7 +10074,7 @@ class Design:
 
     def _emit_route(self, n, route, ts, ot):
         """C-core instructions for a block evaluated through ref/fxcore.py on the Python path; the two paths
-        are checked against each other."""
+        are checked against each other and against recordings (the regression check --fast)."""
         bt, p = self.btype[n], self.params[n]
         src = self.src[n]
         fm = fc._blk_fm(p) if "RndMeth" in p or "SaturateOnIntegerOverflow" in p else {"rm": "Floor", "om": "Wrap"}
@@ -7846,8 +10168,7 @@ class Design:
                 rng = str(p.get("_ShiftRange", "")).split()
                 mode = 2 if p.get("_ShiftGeneral") else (1 if rng else 0)
                 lo_, hi_ = (int(rng[0]), int(rng[1])) if mode == 1 else (0, 0)
-                chk = 1 if (str(p.get("CheckOORBitShift", "off")).strip() == "on" and
-                            str(p.get("DiagnosticForOORShift", "Warning")).strip() == "Error") else 0
+                chk = 1 if str(p.get("DiagnosticForOORShift", "Warning")).strip() == "Error" else 0   # (a reader, B1: also with CheckOORBitShift off)
                 width(ts[0][1] + 1)
                 self.vm[n] = ("PSHIFT", [n, src[0], src[1]], "%d %d %d %d %d %d %d %d %d" % (
                     {"Left": 0, "Right": 1, "Bidirectional": 2}[d_], mode, int(p.get("BinPtShiftNumber", "0")),
@@ -7865,6 +10186,11 @@ class Design:
             if len(src) > 1024:
                 self._vm_need(n, False, "ports")   # the C core's LOGIC takes 1 .. 1024 inputs
                 return
+            for t_ in ts:
+                # F4: a ufix128 input word does not fit the core's signed 128-bit slots (read back with outputs
+                # "all" it failed CORE_FAILED "value outside its type"); as for the Outport, the Python path
+                if t_ != BOOL:
+                    width(t_[1] + 1)
             self.vm[n] = ("LOGIC", [n], (code, list(src)))
         elif bt == "CompareToConstant":
             if ts[0] == BOOL:
@@ -7874,7 +10200,7 @@ class Design:
             width(ts[0][1] + 1)
             self.vm[n] = [("CONST", [c], str(q)), ("REL", [n, src[0], c], "0 0 %d" % RELCODE[p["relop"]])]
         elif bt == "CompareToZero":
-            # Compare To Zero (and the Detect Rise / Fall lowering built on it) had no C-core form, so
+            # recorded note: Compare To Zero (and the Detect Rise / Fall lowering built on it) had no C-core form, so
             # every Detect design ran on the Python path only; the value against a stored 0 (a boolean input stays
             # on the Python path)
             # a boolean input is its stored 0 / 1 against 0 (ref/fxcore.py _blk_cmpzero)
@@ -7905,7 +10231,8 @@ class Design:
         elif bt == "MultiportSwitch":
             cty = U8 if ts[0] == BOOL else ts[0]
             if len(ts) - 1 > 1023:
-                # the C core holds at most 1023 data ports; the Python path takes any number
+                # 1024 data ports reached
+                # the C core and failed there (PROTOCOL "engine: MPSW"); the Python path takes any number
                 self._vm_need(n, False, "ports")
                 return
             boolparts = None
@@ -7955,8 +10282,10 @@ class Design:
             base = 0 if p["DataPortOrder"].startswith("Zero") else 1
             # on the host Simulink wraps a control wider than 32 bits modulo
             # 2^32 before indexing (the engine indexed with the exact value: silent wrong); ASIC/FPGA uses the exact
-            # value for wide words in one observation (ufix40), but ASIC/FPGA wraps too in others ((2^32 + 1) selects
-            # port 1 with ufix40 / sfix40 controls) -- controls whose integer span exceeds 32 bits are refused on
+            # value for wide words (recorded: ufix40) but a negative fraction length is reported to wrap there too
+            # -- controls whose integer span exceeds 32 bits are refused, except the recorded ASIC form
+            # ASIC/FPGA wraps too ((2^32 + 1) selects port 1 with ufix40 /
+            # sfix40 controls) -- against the recorded one ASIC recording, where the exact value was used; refused on
             # every hardware
             if ts[0] != BOOL and cty[1] - min(cty[2], 0) > 32:
                 raise GraphError("UNSUPPORTED", "design.blocks." + n, "Multiport Switch control %s spans more than "
@@ -7998,7 +10327,7 @@ class Design:
                 width(_prodn_bits(tb, ops, ot))
                 special = 1 if ops == "/*" else 0
                 operands = [(x, t[2], 1 if o == "/" else 0) for x, t, o in zip(src, tb, ops)]
-                # the C core reads fraction lengths within +-126
+                # the C core reads fraction lengths within +-126 (ufix52_En127 gave PROTOCOL)
                 self._vm_need(n, all(-126 <= t[2] <= 126 for t in tb) and -126 <= ot[2] <= 126, "width")
                 self.vm[n] = ("PRODN", [n], (special, ot[2], RMCODE[fm["rm"]], RMCODE[fmq["rm"]], ot[0], ot[1],
                                              1 if fm["om"] == "Saturate" else 0, operands))
@@ -8029,8 +10358,16 @@ class Design:
                                         rec.tapsum_type)
             cq = list(rec.coefs_stored)
             nc = len(coefs)
+            # F1: the products (product type), partial sums (accumulator type) and tap sums are stored results
+            # of their own; the 64-bit path stores every result as int64, so a wider one needs the 128-bit path
+            # (a 72-bit product was cut there and fxopt called a feasible design INFEASIBLE)
+            hidden = [pt] + ([at] if p.get("FilterStructure") == "Direct form transposed" and nc > 1 else []) + \
+                ([tt] if p.get("FilterStructure") in ("Direct form symmetric", "Direct form antisymmetric") else [])
+            self.vm_store_fast = getattr(self, "vm_store_fast", True) and all(
+                t == BOOL or t[1] + 1 <= FAST_BITS for t in hidden)
             if p.get("FilterStructure") == "Direct form transposed":
-                # the transposed structure keeps its initial states in the accumulator type and Simulink checks them
+                # recordings (b01 recordings): the
+                # transposed structure keeps its initial states in the accumulator type and Simulink checks them
                 # against it -- also with one coefficient (no delay line), where the engine returned before any check
                 is_ = fc._vec(p.get("InitialStates", "0"))
                 for j_, v_ in enumerate(is_):   # (element by element, InitialStates[j])
@@ -8115,7 +10452,7 @@ class Design:
             rec = self._counter_rec(n, bt, p, ot)
             w = rec.out_type[1]
             lim = rec.limit
-            h = {t: _hid(n, t) for t in HIDDEN_PARTS[bt]}
+            h = {t: _hid(n, t) for t in HIDDEN_P4B2[bt]}
             at = (0, w + 1, 0)
             width(w + 2)
             self.vm[n] = [("CONST", [h["one"]], "1"), ("CONST", [h["lim"]], str(lim)), ("CONST", [h["zero"]], "0"),
@@ -8142,7 +10479,7 @@ class Design:
             rec = self._dti_rec(n, p, ts[0], ot)
             xt = rec.in_type
             x0, lims = rec.x0_stored, rec.limits_stored
-            h = {t: _hid(n, t) for t in HIDDEN_PARTS[bt]}
+            h = {t: _hid(n, t) for t in HIDDEN_P4B2[bt]}
             # the increment K * u in the output type: K = 2^e makes it the input's stored integer at fraction length
             # xt.fl - e (the internal rule's output has exactly that fraction length; an explicit one rounds into it)
             K_ = fc.dti_gain(p)
@@ -8153,7 +10490,8 @@ class Design:
                 # itself
                 same = ct(ot[2], ot, xt[1])
             width(ot[1] + 2)
-            ent = [("CAST", [h["inc"], src[0]], same),
+            ent = [self._dti_gain_ins(p, tuple(xt), tuple(ot), h["inc"], src[0], ct, width)
+                   if str(p.get("_DtiGain", "")) == "1" else ("CAST", [h["inc"], src[0]], same),
                    ("SUM", [h["sum"]], (2, 0, ct(ot[2], ot, ot[1] + 1), ct(ot[2], ot, ot[1]),
                                         [(n, ct(ot[2], ot, ot[1]), 1), (h["inc"], ct(ot[2], ot, ot[1]), 1)]))]
             if lims is None:
@@ -8169,7 +10507,7 @@ class Design:
             self.vm[n] = ("RSQRT16", [n, src[0]], str(steps))
         elif bt == "Signum":
             xt = ts[0]
-            h = {t: _hid(n, t) for t in HIDDEN_PARTS[bt]}
+            h = {t: _hid(n, t) for t in HIDDEN_P4B2[bt]}
             sat = {"rm": "Floor", "om": "Saturate"}
             width(xt[1] + 2)
             self.vm[n] = [("CONST", [h["zero"]], "0"),
@@ -8210,6 +10548,42 @@ class Design:
             self.vm[n] = ("EXTR", [n, src[0]], "%d %d %d" % (lo, nb, xt[0]))
         elif bt in ("Lookup1D", "Lookup2D") and lut_ports(p):
             self._vm_need(n, False, "no_form")   # table / breakpoints from ports -- Python path only
+        elif bt == "Lookup1D" and p["InterpMethod"] == "Linear Lagrange":
+            # 1-D Linear Lagrange (ref/fxcore.py _lut1d_lagrange, the same integer steps): with F = Ft + 32 - Wt the
+            # fraction f = round((u - bp[k]) * 2^F / (bp[k+1] - bp[k])) capped at 2^F, g = 2^F - f; y at 2^-F is
+            # round(g * T[k] / 2^Ft) + round(f * T[k+1] / 2^Ft) (exact when Ft < 0), then the output cast. Only the
+            # span lut1d_lagrange_why opens (checked at type resolution) reaches here; anything else stays off the core.
+            xt = ts[0] if ts else None
+            asic = fc._asic(self.hw)
+            if asic and isinstance(xt, tuple) and fc.lut1d_lagrange_asic(p, tuple(xt)) and not self._lagrange_lowered(n):
+                self._vm_lagrange_asic(n, p, tuple(xt), fm, src[0], ct)
+                return
+            if asic or not isinstance(xt, tuple) or fc.lut1d_lagrange_why(p, tuple(xt), asic) or \
+                    self._lagrange_lowered(n):   # (a wider input in a lowered multirate design: Python path only)
+                self._vm_need(n, False, "no_form")
+                return
+            bq, bt_, tq, out_t, tt, _b, _t = fc._lut_setup(p, tuple(xt))
+            if tuple(bt_) != tuple(xt) or not isinstance(tt, tuple) or not isinstance(out_t, tuple):
+                self._vm_need(n, False, "no_form")   # breakpoints not in the input type: Python path only
+                return
+            if fc.lut_round1_class("lagrange", p, asic) not in fc.LUT_ROUND1_OPEN:
+                self._vm_need(n, False, "lagrange_round1")   # a fraction rounding to 1 would stop the Python run
+                return
+            F = tt[2] + 32 - tt[1]
+            bints = [b * (Fraction(2) ** xt[2]) for b in bq]
+            tints = [v * (Fraction(2) ** tt[2]) for v in tq]
+            if any(v.denominator != 1 for v in bints + tints) or not 0 <= F <= 62 or not -60 <= tt[2] <= 62:
+                self._vm_need(n, False, "width")
+                return
+            bints, tints = [int(v) for v in bints], [int(v) for v in tints]
+            tb = max([abs(v) for v in tints] + [1]).bit_length() + 1
+            width(max(xt[1] + F, F + tb, tb + F - tt[2]) + 3)
+            shift, at = tt[2], F
+            if tt[2] >= tt[1]:   # exact products: the instruction divides by 2^0, their unit is 2^-(F + Ft)
+                shift, at = 0, F + tt[2]
+            outc = ct(at, out_t, tb + max(0, at - tt[2]) + 2)
+            self.vm_fast = False
+            self.vm[n] = ("LAGR", [n, src[0]], (F, shift, RMCODE[fm["rm"]], outc, bints, tints))
         elif bt == "Lookup1D" and p["InterpMethod"] == "Linear point-slope":
             # integer point-slope instruction (same steps as ref/fxcore.py _blk_lut1d); a double intermediate
             # type stays on the Python path
@@ -8252,6 +10626,9 @@ class Design:
         elif bt == "Lookup2D":
             # integer 2-D table instruction (same steps as ref/fxcore.py _blk_lut2d), inherited fraction types
             # included (_lut2d_frac); only a double intermediate or output type stays on the Python path
+            if p.get("_ND2"):
+                self._vm_need(n, False, "lut2d_nd")   # the n-D grid span: the Python rule (_blk_lutnd_dims)
+                return
             if BOOL in ts[:2] or ot == BOOL:
                 self._vm_need(n, False, "lut2d_bool")
                 return
@@ -8310,6 +10687,9 @@ class Design:
                                frac_declared=_lut_declared(p, "FractionDataTypeStr"), out_cast=outc,
                                rounding=fm["rm"], saturate=fm["om"] == "Saturate",
                                use_last=p.get("UseLastTableValue") == "on", tab_steps=tabT, dsh=dsh2,
+                               # a fraction rounding to 1 where that is not recorded: the core hands the run to the
+                               # Python path at that step, which stops there (ref/fxcore.py lut_round1_event)
+                               frac_round1_stop=self._lut_round1_may_stop(n, "lut2d"),
                                table_conv=_table_conv([v for r in tq for v in r], it, fm["rm"]), **common)
             self.vm[n] = ("LUT2", [n, src[0], src[1]], rec)
         elif bt == "Lookup1D":
@@ -8328,6 +10708,17 @@ class Design:
             self._vm_ipl(n, p, ts, ot, width)
         elif bt == "LookupND" and p.get("_NDRule") == "dims":
             self._vm_lutnd(n, p, ts, ot, width, fm)
+        elif bt == "LookupND" and p.get("_NDRule") == "same_output_host":
+            self._vm_lutnd_same_host(n, p, ts, ot, width)
+        elif bt == "LookupND" and p.get("_NDRule") == "same_output":
+            self._vm_lutnd_same(n, p, ts, ot, width)
+        elif bt == "LookupND" and p.get("_NDRule") == "same_output_asic":
+            if ot[1] == 32:
+                self._vm_lutnd_same32(n, p, ts, ot)
+            else:
+                self._vm_lutnd_same(n, p, ts, ot, width, asic_wide=True)
+        elif bt == "LookupND" and not p.get("_NDRule"):
+            self._vm_lutnd_v1(n, p, ts, ot, width)
         elif bt in ("Prelookup", "PrelookupF") and ts[0] != BOOL:
             # C-core form of Prelookup (instruction PLK): ref/fxcore.py _prelookup_kf -- the clipped input against the
             # breakpoints at a common scale; k = the interval, f = (u - b_k) / (b_k+1 - b_k) floored into the fraction type
@@ -8370,6 +10761,76 @@ class Design:
                 out.append((x, ct(0, ot, 8) if t == BOOL else ct(t[2], ot, t[1])))
         return out + [pre]
 
+    def _dti_gain_ins(self, p, xt, ot, dst, src, ct, width):
+        """ the increment of ref/fxcore.py dti_word_gain: the input's stored integer times the constant's
+        integer, exact, then one cast from f_out + F fraction bits into the output type (the block's rounding / overflow)"""
+        g, frac, _w = fc.dti_word_gain(p, xt)
+        bits = xt[1] + g.bit_length() + 1
+        width(bits)
+        return ("GAIN", [dst, src], "%d %s" % (g, ct(ot[2] + frac, ot, bits)))
+
+    def _vm_dti_wide(self, n, step):
+        """C-core form of an integrator engine/fxdtiwide.py answers: the steps of its Integrator.__call__, from the
+        existing instructions. step.k, the increment per stored input integer, is N / 2^d: 1 under the internal rule
+        (the slope is the step constant itself), a power of two or the constant's own word where the output type is
+        written; so the increment is one GAIN by N with one cast by d bits."""
+        src, ts, k = self.src[n], self._in_types(n), step.k
+        st, resets = (step.s, step.w, 0), step.reset_mode != "none"
+        if k <= 0 or k.denominator & (k.denominator - 1) or step.external or n in getattr(self, "gated", {}) or \
+                tuple(self.otype[n])[:2] != st[:2] or len(src) != (2 if resets else 1):
+            self._vm_need(n, False, "no_form")
+            return
+        fm = {"rm": "Floor" if step.rm == "Simplest" else step.rm, "om": step.om}
+
+        def ct(sh, t, bits):
+            tok, ok, f62 = _ctok(sh, t, fm, bits)
+            self._vm_need(n, ok, "width")
+            self.vm_fast &= f62
+            return tok
+        h = {t: _hid(n, t) for t in HIDDEN_P4B2["DiscreteIntegrator"]}
+        bits = ts[0][1] + k.numerator.bit_length() + 1   # of the exact product, its sign included
+        idt, acc = ct(0, st, step.w), ct(0, (step.s, step.w + 1, 0), step.w)   # the sum of two states is exact in acc
+        out = ct(0, st, step.w + 1)
+
+        def add(dst, a, b):   # clamp(overflow(a + b))
+            to = h["sum"] if step.limits else dst
+            ins = [("SUM", [to], (2, 0, acc, out, [(a, idt, 1), (b, idt, 1)]))]
+            return ins + ([("SAT", [dst, to], "%d %d" % tuple(step.limits))] if step.limits else [])
+        x0 = step.clamp(step.start)
+        ent = [("GAIN", [h["inc"], src[0]], "%d %s" % (k.numerator, ct(k.denominator.bit_length() - 1, st, bits)))]
+        dly, x = [], h["prev"]   # x: the slot of the state at this step
+        self.slot_types[h["prev"]] = tuple(self.otype[n])
+        if resets:
+            r, rp = src[1], h["rp"]   # the reset signal and its value one step before, 0 at first
+            ent += [("CONST", [h["zero"]], "0"), ("CONST", [h["ic"]], str(x0))]
+
+            def rel(dst, a, op):
+                return ("REL", [dst, a, h["zero"]], "0 0 %d" % RELCODE[op])
+            if step.reset_mode == "sampled level":
+                ent.append(rel(h["trig"], r, "~="))
+            else:
+                # fxdtiwide.TRIGGER; either, a <= 0 < b or a > 0 >= b, is (a > 0) xor (b > 0)
+                forms = {"rising": ("<=", ">", 0), "falling": (">", "<=", 0), "either": (">", ">", 4),
+                         "level": ("~=", "~=", 1)}
+                if step.reset_mode not in forms:
+                    self._vm_need(n, False, "no_form")
+                    return
+                before, now, code = forms[step.reset_mode]
+                ent += [rel(h["ta"], rp, before), rel(h["tb"], r, now),
+                        ("LOGIC", [h["trig"]], (code, [h["ta"], h["tb"]]))]
+            x = h["xe"]
+            ent.append(("SWITCH", [x, h["ic"], h["trig"], h["prev"]], "0 0 %s %s" % (idt, idt)))
+            self.slot_types[rp] = (0, 8, 0) if ts[1] == BOOL else tuple(ts[1])
+            dly.append((rp, r, 0))
+        if step.method == "FE":     # y = x, then x = x + inc
+            ent += [("COPY", [n, x], "")] + add(h["nxt"], x, h["inc"])
+        elif step.method == "BE":   # y = x = x + inc
+            ent += add(n, x, h["inc"]) + [("COPY", [h["nxt"], n], "")]
+        else:                       # y = x + inc, then x = y + inc (inc holds half the step constant)
+            ent += add(n, x, h["inc"]) + add(h["nxt"], n, h["inc"])
+        self.vm[n] = ent
+        self.vm_dly[n] = dly + [(h["prev"], h["nxt"], x0)]
+
     def _vm_dti_ext(self, n, p, ts, ot, ct, width):
         """C-core form of the Discrete-Time Integrator's Backward Euler / Trapezoidal methods and of Forward Euler with
         an external reset and / or an external initial condition: the same steps as ref/fxcore.py _blk_dti, from the
@@ -8384,18 +10845,21 @@ class Design:
             self._vm_need(n, False, "no_form")
             return
         s_, w_, frec, slope = fc._dti_type(p, xt)
-        if (s_, w_, frec) != tuple(ot) or slope != Fraction(2) ** (-frec):
+        if (s_, w_, frec) != tuple(ot) or slope != Fraction(2) ** (-frec) and str(p.get("_DtiSlope", "")) != "1":
             self._vm_need(n, False, "no_form")   # a slope that is not a power of two
             return
         K = fc.dti_gain(p) / (2 if meth == "TR" else 1)
         r = K * (Fraction(2) ** (-xt[2])) / slope   # the increment per stored input LSB
+        gained = str(p.get("_DtiGain", "")) == "1"   # the constant in its own word: GAIN, not a shift
+        if gained:
+            r = Fraction(1)
         if r <= 0 or r.numerator & (r.numerator - 1) or r.denominator & (r.denominator - 1):
             self._vm_need(n, False, "no_form")
             return
         g = r.numerator.bit_length() - 1 if r.denominator == 1 else -(r.denominator.bit_length() - 1)
         rec = self._dti_rec(n, p, xt, ot)
         x0, lims = rec.x0_stored, rec.limits_stored
-        h = {t: _hid(n, t) for t in HIDDEN_PARTS["DiscreteIntegrator"]}
+        h = {t: _hid(n, t) for t in HIDDEN_P4B2["DiscreteIntegrator"]}
         same = ct(ot[2] - g, ot, xt[1])
         idt = ct(ot[2], ot, ot[1])
         width(ot[1] + 2)
@@ -8407,7 +10871,8 @@ class Design:
 
         def lim(dst, a):
             return ("COPY", [dst, a], "") if lims is None else ("SAT", [dst, a], "%d %d" % lims)
-        ent = [("CAST", [h["inc"], src[0]], same)]
+        ent = [self._dti_gain_ins(p, xt, ot, h["inc"], src[0], ct, width) if gained else
+               ("CAST", [h["inc"], src[0]], same)]
         self.slot_types[h["prev"]] = tuple(ot)
         if meth == "BE" and rmode == "none" and not ext:
             ent += [add(h["sum"], h["prev"], h["inc"]), lim(n, h["sum"])]
@@ -8420,9 +10885,14 @@ class Design:
             self.vm[n] = ent
             self.vm_dly[n] = [(h["prev"], h["nxt"], x0)]
             return
-        if meth not in ("FE", "BE"):
+        # Trapezoidal after the reset: y = x + h, then x = y + h, x the state or the initial condition
+        opened_tr = meth == "TR" and "1" in (str(p.get("_DtiOpen", "")), str(p.get("_DtiGain", "")))
+        if meth not in ("FE", "BE") and not opened_tr:
             self._vm_need(n, False, "no_form")
             return
+        state = h["sum2"] if opened_tr else n   # the slot of x at this step, after the reset
+        if opened_tr:
+            self.slot_types[h["sum2"]] = tuple(ot)
         ri = 1 if rmode != "none" else None
         xi = (2 if ri else 1) if ext else None
         if ext and tuple(ts[xi]) != tuple(ot):
@@ -8465,11 +10935,13 @@ class Design:
             else:
                 self._vm_need(n, False, "no_form")
                 return
-            ent.append(("SWITCH", [n, icv, h["trig"], xcur], "0 0 %s %s" % (idt, idt)))
+            ent.append(("SWITCH", [state, icv, h["trig"], xcur], "0 0 %s %s" % (idt, idt)))
             dl.append((rp, r_, 0))
             self.slot_types[rp] = rt
         else:
-            ent.append(("COPY", [n, xcur], ""))
+            ent.append(("COPY", [state, xcur], ""))
+        if opened_tr:
+            ent.append(add(n, state, h["inc"]))
         ent.append(add(h["nxt"], n, h["inc"]))
         if meth == "BE":
             ent.append(("COPY", [n, h["nxt"]], ""))
@@ -8477,13 +10949,23 @@ class Design:
         dl.append((h["prev"], h["nxt"], x0))
         self.vm_dly[n] = dl
 
+    def _lut_round1_may_stop(self, n, kind):
+        """True where a fraction of this lookup block may round to 1 in a class that stops the run (ref/fxcore.py
+        lut_round1_event): rounding up (Nearest / Round / Ceiling / Convergent) and the class not recorded. The class
+        is read from the parameters as written (before back propagation)."""
+        orig = getattr(self, "_bp_orig", {}).get(n, self.params[n])
+        if str(orig.get("RndMeth", "Floor")).strip() in ("Floor", "Zero", "Simplest"):
+            return False
+        return fc.lut_round1_class(kind, orig, fc._asic(self.hw)) not in fc.LUT_ROUND1_OPEN
+
     def _vm_lutnd(self, n, p, ts, ot, width, fm):
         """C-core form of the n-D Lookup Table answered dimension by dimension (instruction LUTN; ref/fxcore.py
         _blk_lutnd_dims, chosen by _lutnd_check as _NDRule 'dims'): breakpoints at a common scale with each input;
         Flat / Nearest select a table entry already cast into the output type (lut_flat_fm); linear point-slope
         reads the table's stored integers and interpolates dimension 1 first in the intermediate type
-        (1, 32, Ft) on the host, (1, Wt + 1, Ft) on ASIC/FPGA, for 16- to 31-bit tables, the fraction rounded into Wt
-        bits. Anything else stays on the Python path."""
+        (1, 32, Ft + max(0, 15 - Wt)) on the host, (1, Wt + 1, Ft) on ASIC/FPGA, for tables up to 31 bits (unsigned
+        tables under 16 bits on ASIC/FPGA only), the fraction rounded into F bits (Wt; 16 at least on the host with
+        only unsigned inputs). Anything else stays on the Python path."""
         src = self.src[n]
         dims = int(str(p["NumberOfTableDimensions"]).strip())
         if not 1 <= dims <= 4 or len(src) < dims or any(not isinstance(t, tuple) for t in ts[:dims]) or \
@@ -8536,16 +11018,31 @@ class Design:
             # magnitude term; with UseLastTableValue on the fraction is limited below one where the Python rule limits
             # it (ASIC/FPGA always, the host with F = 16): ulast flag 2; everything else stays on the Python path
             asic_ = fc._asic(self.hw)
+            if str(p.get("IntermediateResultsDataTypeStr", "Inherit: Same as output")) != fc._INHERIT_RULE:
+                self._vm_lutnd_e(n, p, its, ot, width, fm, tq, tt, dimf, bints, idx)
+                return
             if not isinstance(tt, tuple) or str(p.get("IntermediateResultsDataTypeStr")) != fc._INHERIT_RULE or \
-                    not str(p.get("FractionDataTypeStr", fc._INHERIT_RULE)).startswith("Inherit") or tt[1] > 31 or \
-                    tt[1] < 16 or \
-                    (tt[0] == 0 and self._lutnd_unsigned_outside(p, its, str(p.get("TableDataTypeStr",
+                    not str(p.get("FractionDataTypeStr", fc._INHERIT_RULE)).startswith("Inherit") or \
+                    (tt[1] > 31 and not fc.lutnd_w32_host(tt, asic_)) or \
+                    tt[1] < 2 or (tt[1] < 16 and tt[0] == 0 and not asic_ and not self._lutnd_speed_inside(n, its)) or \
+                    (tt[0] == 0 and not self._lutnd_u17_inside(n, its) and not self._lutnd_speed_inside(n, its) and   # U17: signed slope term (mag 0), below
+                     self._lutnd_unsigned_outside(p, its, str(p.get("TableDataTypeStr",
                                                                                      "Inherit: Same as output")).strip(),
                                                                   fc._INHERIT_RULE)):
                 self._vm_need(n, False, "no_form")
                 return
-            it = (1, tt[1] + 1, tt[2]) if asic_ else (1, 32, tt[2])
-            F, tsh, mag = tt[1], tt[2] - it[2], int(tt[0] == 0 and not asic_)
+            # a fraction rounding to 1 where that is not recorded stops the run: Python path (fxcore lut_round1_event)
+            self._vm_need(n, not self._lut_round1_may_stop(n, "lutnd"), "round1_stop")
+            # tables narrower than 16 bits (ref/fxcore.py _blk_lutnd_dims): on the host 15 - Wt extra intermediate
+            # fraction bits and, with only unsigned inputs, F = 16; an unsigned narrow host table can stop the run on
+            # a falling pair (LUTND_U_FALL_MSG): Python path (refused above)
+            extra = 0 if asic_ else max(0, 15 - tt[1])
+            it = (1, tt[1] + 1, tt[2]) if asic_ else (1, 32, tt[2] + extra)
+            F = tt[1] if asic_ or any(t[0] or t[1] > 16 for t in its) else max(16, tt[1])   # as ref/fxcore.py
+            tsh, mag = tt[2] - it[2], int(tt[0] == 0 and tt[1] >= 16 and not asic_ and not self._lutnd_u17_inside(n, its))
+            if fc.lutnd_w32_host(tt, asic_):   # the signed 32-bit host form (ref/fxcore.py lutnd_w32_host)
+                it, F, tsh, mag = (1, 32, tt[2] - 1), 31, 1, 1
+            width(F + 2 + tt[1] + 2 + max(0, -(F + tsh)))
             tab = [int(tq[k] * (Fraction(2) ** tt[2])) for k in idx]
             tok, ok_, f62 = _ctok(it[2], ot, ffm, it[1])
             self._vm_need(n, ok_, "width")
@@ -8558,6 +11055,378 @@ class Design:
             ulast = 2 if mode == 2 and (fc._asic(self.hw) or F in (8, 16, 32)) else 1
         self.vm[n] = ("LUTN", [n] + list(src[:dims]), (mode, dims, F, rmc, sat, mag, ulast, tsh, it,
                                                         outc, dimf, bints, tab))
+
+    def _vm_lutnd_e(self, n, p, its, ot, width, fm, tq, tt, dimf, bints, idx):
+        """C-core form of the n-D Lookup Table's linear point-slope with an explicit / 'Same as output' intermediate
+        type on the x86-64 host (instruction LUTE; ref/fxcore.py _lutnd_dims_linear_e, reached from _blk_lutnd_dims
+        with a fixed-point table and an inherited fraction type): the same fraction precision F, the same
+        intermediate type (its container word), slope-term type, magnitude terms and casts, step by step. The
+        double-table, ASIC / FPGA and explicit-fraction forms and anything outside the 126-bit core stay on the
+        Python path."""
+        dims = len(its)
+        itx = str(p.get("IntermediateResultsDataTypeStr", "Inherit: Same as output"))
+        if fc._asic(self.hw) or not isinstance(tt, tuple) or \
+                not str(p.get("FractionDataTypeStr", fc._INHERIT_RULE)).startswith("Inherit"):
+            self._vm_need(n, False, "no_form")
+            return
+        try:
+            itd = tuple(ot) if itx == "Inherit: Same as output" else fc._named_type(itx)
+        except (ValueError, KeyError, TypeError):
+            itd = None
+        if not isinstance(itd, tuple):
+            self._vm_need(n, False, "no_form")
+            return
+        itd = tuple(itd)
+        if itd[1] not in (8, 16, 32):   # the Python rule refuses a table value outside such a type
+            lo = (-(Fraction(2) ** (itd[1] - 1)) if itd[0] else Fraction(0)) / (Fraction(2) ** itd[2])
+            hi = (Fraction(2) ** (itd[1] - itd[0]) - 1) / (Fraction(2) ** itd[2])
+            if not all(lo <= v <= hi for v in tq.values()):
+                self._vm_need(n, False, "no_form")
+                return
+        it = (itd[0], fc._container32(itd[1], (8, 16, 32)), itd[2])
+        ult = p.get("UseLastTableValue") == "on"
+        bts = [fc._lut_type(str(p.get("BreakpointsForDimension%dDataTypeStr" % d, "Inherit: Same as corresponding "
+                                                                                  "input")), tuple(its[d - 1]))
+               for d in range(1, dims + 1)]
+        F = max(0, tt[1] + itd[2] - tt[2], itd[1])
+        if all(isinstance(bt, tuple) and bt[0] == 0 for bt in bts) and tt[1] + itd[1] <= 28:
+            cw = max(t[1] for t in its)
+            C = 8 if cw <= 8 else 16 if cw <= 16 else 32
+            F = max(F, 32 - max(tt[1], it[1], C))
+        F = min(F, 32 if ult else 31)
+        # a fraction rounding to 1 where that is not recorded stops the Python run (fxcore lut_round1_event): the
+        # core hands that step back to the Python path (E FALLBACK), which stops there and names it
+        stop1 = 2 if self._lut_round1_may_stop(n, "lutnd_e") else 0
+        same = tuple(tt) == itd
+        st = (1, it[1] + (1 if (it[0] == 0 or same) else 0), it[2])
+        umag = tt[0] == 0 and tt[1] in (8, 16) and same
+        mag1, mag2 = int(tt[1] == 32 or umag), int(itd[1] == 32 or umag)
+        tab = [int(tq[k] * (Fraction(2) ** tt[2])) for k in idx]
+        if any(not -120 <= v <= 120 for v in (tt[2] - it[2], F + tt[2] - it[2])) or it[1] > 120 or st[1] > 120:
+            self._vm_need(n, False, "width")
+            return
+        tb = max(abs(v) for v in tab).bit_length() + 1
+        for (nn, sa, sb), xt, bt_ in zip(dimf, its, bts):
+            width(max(xt[1] + sa, bt_[1] + sb) + 2 + F + 1)
+        width(tb + 1 + max(0, it[2] - tt[2]))
+        width(F + 2 + tb + 1 + max(0, -(F + tt[2] - it[2])))
+        width(F + 2 + max(it[1], st[1]) + 2)
+        width(max(it[1], st[1]) + 2)
+        outc, ok_, _f62 = _ctok(it[2], ot, fc.lut_flat_fm(p, tt, fm), it[1])
+        self._vm_need(n, ok_, "width")
+        self.vm_fast = False
+        sat = 1 if fm["om"] == "Saturate" else 0
+        self.vm[n] = ("LUTE", [n] + list(self.src[n][:dims]),
+                      (dims, F, LP.RM_NAMES.index(fm["rm"]), sat, int(ult) | stop1, mag1, mag2, it, tt[2], st[1], outc,
+                       dimf, bints, tab))
+
+    def _vm_irule(self, n, xts, tt, ot, breaks, words, rm, sat, last, asic):
+        """C-core form of engine/fxirule.py kernel (the arguments are the kernel's own): instruction LUTE with the types of
+        fxirule.plan. The slope term has two bits more than the intermediate type, falling steps go from their size in
+        every dimension or in none, ult bit 2 keeps a fraction below one under 'use last table value'; bit 1 (hand the
+        step back) and bit 3 (wrap the difference) are never set: here a fraction may be one and differences are exact.
+        By types and table sizes only; what does not fit stays on the Python path."""
+        import fxirule
+        bits, it, size = fxirule.plan(xts, tt, last, asic)
+        shape, cells = [len(b) for b in breaks], 1
+        for m in shape:
+            cells *= m
+        if tuple(self.otype[n]) != tuple(ot) or len(self.src[n]) != len(xts) or len(words) != cells or \
+                cells > 4000000 or any(not 2 <= m <= 100000 for m in shape) or \
+                any(re.match(r"\x1een\d+_\d+$", x) for x in self.names):   # (a lowered multirate design)
+            self._vm_need(n, False, "no_form")
+            return
+        up = it[2] - tt[2]   # fraction bits the start value gains (-1 for a signed table of 32 bits on the host)
+        widest = max(max(t[1] for t in xts) + bits + 2,      # (u - b[k]) << F, twice the remainder of the division
+                     tt[1] + max(0, up) + 1,                 # the start value in the intermediate type
+                     bits + tt[1] + 2 + max(0, up - bits),   # f * step in dimension 1, f up to 2^F
+                     bits + it[1] + 2,                       # f * step in the later dimensions
+                     it[1] + 3)                              # start value and slope term added
+        fm = {"rm": "Floor" if rm == "Simplest" else rm, "om": "Saturate" if sat else "Wrap"}
+        outc, fits, _f62 = _ctok(it[2], ot, fm, it[1])
+        if not fits or widest > VM_BITS or bits > 62 or it[1] + 2 > 121:
+            self._vm_need(n, False, "width")
+            return
+        self.vm_fast = False
+        ult = int(bool(last)) | (4 if last and (asic or bits in (8, 16, 32)) else 0)
+        self.vm[n] = ("LUTE", [n] + list(self.src[n]),
+                      (len(xts), bits, RMCODE[fm["rm"]], int(bool(sat)), ult, int(bool(size)), int(bool(size)), it, tt[2],
+                       it[1] + 2, outc, [(m, 0, 0) for m in shape], breaks, words))
+
+    def _vm_lutnd_same_host(self, n, p, ts, ot, width):
+        """ C-core form of ref/fxcore.py _blk_lutnd_same_host: instruction LUTE with that
+        rule's fraction width, bit 2 of its ult field (a fraction kept below 1) and bit 3 (the difference of two
+        intermediate values wrapped in the signed container)."""
+        pk = dict(p)
+        pk.update(FXCORE_INJECT.get("LookupND", {}))
+        try:
+            axes, words, ot_, tt, bits, last = fc._lutnd_same_host_setup(pk, *[tuple(t) for t in ts[:3]])
+        except (ValueError, TypeError, KeyError):
+            self._vm_need(n, False, "no_form")
+            return
+        s_, w_, f_ = ot
+        if tuple(ot_) != tuple(ot) or not 1 <= bits <= 62 or any(len(a) < 2 for a in axes):
+            self._vm_need(n, False, "no_form")
+            return
+        fm = fc._blk_fm(pk)
+        box, same = fc._native_container(w_, (8, 16, 32)), tuple(tt) == tuple(ot)
+        small = tt[0] == 0 and tt[1] in (8, 16) and same
+        stw = box + (1 if s_ == 0 or same else 0)
+        shape = [len(a) for a in axes]
+        tab = [words[(i, j, k)] for k in range(shape[2]) for j in range(shape[1]) for i in range(shape[0])]
+        up = f_ - tt[2]
+        if max(abs(tt[2]), abs(f_), abs(up), abs(bits - up)) > 120:
+            self._vm_need(n, False, "width")
+            return
+        tb = max(abs(v) for v in tab).bit_length() + 2
+        width(max(max(t[1] for t in ts[:3]), max(abs(v) for a in axes for v in a).bit_length() + 1) + 2 + bits)
+        width(tb + max(0, up))
+        width(tb + bits + 1 + max(0, up - bits))
+        width(box + bits + 4)
+        outc, ok_, _f62 = _ctok(f_, ot, fm, box)
+        self._vm_need(n, ok_, "width")
+        self.vm_fast = False
+        ult = int(bool(last)) | (4 if fc.lutnd_same_host_limits(bits, last) else 0) | (0 if box == w_ else 8)
+        self.vm[n] = ("LUTE", [n] + list(self.src[n][:3]),
+                      (3, bits, LP.RM_NAMES.index(fm["rm"]), 1 if fm["om"] == "Saturate" else 0, ult,
+                       int(tt[1] == 32 or small), int(w_ == 32 or small), (s_, box, f_), tt[2], stw, outc,
+                       [(len(a), 0, 0) for a in axes], axes, tab))
+
+    def _vm_narrow(self, n, k):
+        """C-core form of a lookup answered by engine/fxnarrow.py (its step function k): instruction LUTE. Returns None, or
+        why there is none (VM_WHY). The parameters: W, the word of the intermediate results (host: the container of the
+        intermediate word; ASIC / FPGA: that word); the slope term cast into the signed W, one bit wider for an unsigned
+        intermediate -- the instruction itself casts a falling step into an unsigned W, and a rising step or a size is
+        not negative, so that both saturate at the same value and wrap to the same word of W; the falling step taken
+        from its size, and later differences wrapped in W, where the rule does. Table, intermediate and output of ONE
+        type: on the host the rule casts the slope term into the signed container of one bit more than the intermediate
+        word, which is then the slope word given here (a falling step of an unsigned intermediate, not taken from its size,
+        goes into W in both); on ASIC / FPGA the rule only rounds it, and a signed word one bit longer holds every
+        difference of two table values, so nothing is cast; unsigned there: the instruction would cast a falling step into
+        W, the rule does not - no C form."""
+        import fxnarrow
+        core = getattr(k, "narrow_core", None)
+        if core is None or n in getattr(self, "gated", {}):
+            return "no_form"
+        x, t, i, o, breaks, values, rm, sat, last, asic, F = core
+        dims, sizes = len(breaks), [len(b) for b in breaks]
+        if not 1 <= dims <= 3 or tuple(self.otype[n]) != tuple(o) or len(self.src[n]) < dims or \
+                min(sizes) < 2 or max(sizes) > 100000 or len(values) > 4000000:
+            return "no_form"
+        box = i[1] if asic else fxnarrow.cont(i[1])
+        # um: an unsigned intermediate and an unsigned table as wide as its container, 8 or 16 bits, at one fraction
+        um = not asic and not i[0] and tuple(t) == (0, box, i[2]) and t[1] in (8, 16)
+        size1, size2 = not asic and (um or t[1] == 32), not asic and (um or i[1] == 32)
+        wrap = not asic and not um and fxnarrow.cont(i[1] + 1) == box
+        limit = last and (asic or F in (8, 16))
+        # the widest integers, by types alone: the scaled input difference, the first value, the products of dimension 1
+        # and of the later ones, and twice the divisor of a rounding shift
+        up = i[2] - t[2]
+        widest = max(x[1] + F + 3, t[1] + 2 + max(0, up), t[1] + F + 3 + max(0, up - F), box + F + 4,
+                     max(F - up, F, -up) + 2)
+        if F > 62 or max(abs(i[2]), abs(t[2]), abs(up), abs(F - up)) > 120 or widest > VM_BITS:
+            return "width"
+        same = tuple(t) == tuple(i) == tuple(o)
+        if same and asic and not i[0]:
+            return "lut_unsigned_falling"
+        slope = box + (0 if i[0] else 1) if not same else i[1] + 1 if asic else fxnarrow.cont(i[1] + 1)
+        fm = {"rm": "Floor" if rm == "Simplest" else rm, "om": "Saturate" if sat else "Wrap"}
+        outc, ok_, _f62 = _ctok(i[2], tuple(o), fm, box)
+        if not ok_:
+            return "width"
+        self.vm_fast = False
+        self.vm[n] = ("LUTE", [n] + list(self.src[n][:dims]),
+                      (dims, F, LP.RM_NAMES.index(fm["rm"]), int(bool(sat)),
+                       int(bool(last)) | (4 if limit else 0) | (8 if wrap else 0), int(size1), int(size2),
+                       (i[0], box, i[2]), t[2], slope, outc, [(m, 0, 0) for m in sizes],
+                       breaks, values))
+        return None
+
+    def _vm_lutnd_v1(self, n, p, ts, ot, width):
+        """C-core form of the n-D Lookup Table's earlier rule (instruction LUTV; ref/fxcore.py _blk_lutnd_v1, chosen
+        by _lutnd_check when the recorded six-combination check passes): Flat / Nearest take the table value floored
+        into the output type and wrapped there (a wrap counted in diagnostics, as the Python _overflow); linear
+        point-slope floors the fraction into F bits (16 with the magnitude term, else the output word) and floors and
+        wraps every step in the output type (a plain mask: no diagnostics event, as the Python wrap_floor)."""
+        src = self.src[n]
+        dims = int(str(p["NumberOfTableDimensions"]).strip())
+        meth = p["InterpMethod"]
+        mode = {"Flat": 0, "Nearest": 1, "Linear point-slope": 2}.get(meth)
+        if mode is None or not 1 <= dims <= 4 or len(src) < dims or not isinstance(ot, tuple) or \
+                any(not isinstance(t, tuple) for t in ts[:dims]) or fc._asic(self.hw):
+            self._vm_need(n, False, "no_form")
+            return
+        its = [tuple(t) for t in ts[:dims]]
+        ot_txt = str(p.get("OutDataTypeStr", fc._SAME_FIRST))
+        try:
+            out_t = tuple(its[0]) if ot_txt == fc._SAME_FIRST else fc._named_type(ot_txt)
+            tt = fc._lut_type(str(p.get("TableDataTypeStr", "Inherit: Same as output")), out_t)
+            table, shape = fc.lutnd_table(p["Table"])
+        except (ValueError, KeyError, TypeError):
+            out_t = tt = None
+        if not isinstance(out_t, tuple) or tuple(out_t) != tuple(ot) or not isinstance(tt, tuple) or \
+                len(shape) != dims:
+            self._vm_need(n, False, "no_form")
+            return
+        s_, w_, f_ = ot
+        dimf, bints = [], []
+        for d in range(dims):
+            xt = its[d]
+            bt_ = fc._lut_type(str(p.get("BreakpointsForDimension%dDataTypeStr" % (d + 1),
+                                         "Inherit: Same as corresponding input")), xt)
+            if not isinstance(bt_, tuple):
+                self._vm_need(n, False, "no_form")
+                return
+            bq = [fc._quant_param(b, *bt_) for b in fc._vec(p["BreakpointsForDimension%d" % (d + 1)])]
+            if len(bq) != shape[d] or any(b1 <= b0 for b0, b1 in zip(bq, bq[1:])):
+                self._vm_need(n, False, "no_form")
+                return
+            Fd = max(xt[2], bt_[2])
+            sa, sb = Fd - xt[2], Fd - bt_[2]
+            if sa > 120 or sb > 120:
+                self._vm_need(n, False, "width")
+                return
+            dimf.append((shape[d], sa, sb))
+            bints.append(bq)
+            width(max(xt[1] + sa, bt_[1] + sb) + 2 + 17 + w_)
+        import itertools
+        idx = sorted(itertools.product(*[range(x) for x in shape]), key=lambda t_: tuple(reversed(t_)))
+        mag = 1 if mode == 2 and fc.lutnd_magnitude(tt, ot) else 0
+        F = 16 if mag else w_
+        tab = []
+        for k in idx:
+            v = (Fraction(fc._quant_param(table[k], *tt)) / (Fraction(2) ** tt[2]) * (Fraction(2) ** f_)).__floor__()
+            if mode == 2:   # wrap_floor into the output (= intermediate) type
+                v &= (1 << w_) - 1
+                if s_ and v >= 1 << (w_ - 1):
+                    v -= 1 << w_
+            tab.append(v)
+        if F > 62 or w_ > 64:
+            self._vm_need(n, False, "width")
+            return
+        width(max(abs(v) for v in tab).bit_length() + 2)
+        width(F + w_ + 4)
+        self.vm[n] = ("LUTV", [n] + list(src[:dims]), (mode, dims, F, mag, s_, w_, dimf, bints, tab))
+
+    def _vm_lutnd_same(self, n, p, ts, ot, width, asic_wide=False):
+        """C-core form of the 3-D n-D Lookup Table with the intermediate type 'Same as output' (instruction LUTS;
+        ref/fxcore.py _blk_lutnd_same, chosen by _lutnd_check as _NDRule 'same_output'): the same setup
+        (_lutnd_same_setup: breakpoints at the input fraction, table stored integers, fraction bits, UseLastTableValue)
+        and the same steps -- per dimension the clipped input, the interval and the fraction rounded by the block's
+        rounding into `bits` bits (limited below one where the Python rule limits it); dimension 1 first, each blend
+        base = cast(y0) into the output type, step = R(f * (y1 - y0)) (from the magnitude on a falling pair where the
+        Python rule takes it), the step wrapped / saturated where the Python rule does it, the sum wrapped / saturated.
+        A fraction that may round to one in an unrecorded class (the Python run stops there) and anything outside
+        the 126-bit core stays on the Python path.
+        asic_wide: the same instruction with the operands of ref/fxcore.py _blk_lutnd_same_asic -- a
+        fraction of max(Wt + Fo - Ft, Wo) bits without a limit, the slope term from the signed difference in every
+        dimension, cast unless table and output type are the same, the fraction below one with UseLastTableValue on. The
+        instruction itself takes the later dimensions of a 32-bit output from the magnitude: no such output here."""
+        dims = int(str(p["NumberOfTableDimensions"]).strip())
+        src = self.src[n]
+        if dims != 3 or len(src) < 3 or any(not isinstance(t, tuple) or tuple(t) != tuple(ts[0]) for t in ts[:3]) or \
+                not isinstance(ot, tuple):
+            self._vm_need(n, False, "no_form")
+            return
+        xt, asic_ = tuple(ts[0]), fc._asic(self.hw)
+        pk = dict(p)
+        pk.update(FXCORE_INJECT.get("LookupND", {}))
+        try:
+            axes, words, ot_, tt, bits, last = fc._lutnd_same_asic_setup(pk, xt) if asic_wide else \
+                fc._lutnd_same_setup(pk, xt, asic_)
+        except (ValueError, TypeError, KeyError):
+            self._vm_need(n, False, "no_form")
+            return
+        if not isinstance(tt, tuple) or tuple(ot_) != tuple(ot) or len(axes) != 3 or \
+                any(len(a) < 2 for a in axes) or not 1 <= bits <= 62 or ot[1] > 64 or asic_wide and ot[1] >= 32:
+            self._vm_need(n, False, "no_form")
+            return
+        # a fraction rounding to 1 where that is not recorded stops the run: Python path (fxcore lut_round1_event)
+        self._vm_need(n, not self._lut_round1_may_stop(n, "lutnd_s"), "round1_stop")
+        fmk = fc._blk_fm(pk)
+        rmc = LP.RM_NAMES.index(fmk["rm"])
+        sat = 1 if fmk["om"] == "Saturate" else 0
+        s_, w_, f_ = ot
+        mag0 = int(bool(fc.lutnd_magnitude(tt, ot)))
+        ovstep = int(w_ < 32 and (tuple(tt) != tuple(ot) or (not s_ and w_ == 12)))
+        ulim = int(bool(last and (bits in (8, 16, 32) or asic_)))
+        if asic_wide:
+            mag0, ovstep = 0, int(tuple(tt) != tuple(ot))
+        shape = [len(a) for a in axes]
+        tab = [words[(i, j, k)] for k in range(shape[2]) for j in range(shape[1]) for i in range(shape[0])]
+        # the core's bounds: inputs and breakpoints, table words, the products f * step and every shift
+        sh0, shd = bits + tt[2] - f_, bits   # step shifts of dimension 1 / later dimensions
+        dwid = max(max(abs(v) for v in tab).bit_length() + 2, w_ + 2)   # a difference of two values
+        for sh in (sh0, shd, tt[2] - f_):
+            if not -120 <= sh <= 120:
+                self._vm_need(n, False, "width")
+                return
+        width(max(xt[1], max(abs(v) for a in axes for v in a).bit_length() + 1) + bits + 3)
+        width(dwid + bits + 2 + max(0, -sh0))
+        width(max(abs(v) for v in tab).bit_length() + 2 + max(0, f_ - tt[2]))
+        width(w_ + 2)
+        self.vm[n] = ("LUTS", [n] + list(src[:3]), (s_, w_, f_, sat, rmc, bits, tt[2], mag0, ovstep, ulim,
+                                                    int(bool(last)), shape, axes, tab))
+
+    def _vm_lutnd_same32(self, n, p, ts, ot):
+        """C-core form of ref/fxcore.py _blk_lutnd_same_asic (instruction LUTE): the intermediate type is the output
+        type, the slope term comes from the signed difference in every dimension and is cast into the output type - for
+        an unsigned output by a signed word one bit wider, as the instruction casts a falling step into the unsigned
+        type itself - or, when table and output have one type, is not cast (a word no step can leave). A fraction
+        below one cannot round to one here (its word is at least as wide as the input's), so no step is handed back.
+        Unsigned, saturating, one type: the instruction casts the falling step where the rule does not - never here."""
+        src = self.src[n]
+        pk = dict(p)
+        pk.update(FXCORE_INJECT.get("LookupND", {}))
+        try:
+            axes, words, ot_, tt, bits, last = fc._lutnd_same_asic_setup(pk, tuple(ts[0]))
+        except (ValueError, TypeError, KeyError):
+            self._vm_need(n, False, "no_form")
+            return
+        s_, w_, f_ = ot
+        fm = fc._blk_fm(pk)
+        same, sat = tuple(tt) == tuple(ot), int(fm["om"] == "Saturate")
+        if tuple(ot_) != tuple(ot) or w_ != 32 or not ts[0][1] <= bits <= 62 or any(len(a) < 2 for a in axes) or \
+                (same and sat and not s_):
+            self._vm_need(n, False, "no_form")
+            return
+        shape = [len(a) for a in axes]
+        tab = [words[(i, j, k)] for k in range(shape[2]) for j in range(shape[1]) for i in range(shape[0])]
+        # the widest integers: the division, y0 at the output fraction, the product at either fraction
+        tb, up = max(abs(v) for v in tab).bit_length() + 2, f_ - tt[2]
+        widest = max(ts[0][1] + 2 + bits, tb + max(0, up), max(tb, w_ + 2) + bits + 1 + max(0, up - bits), w_ + 4)
+        if max(abs(tt[2]), abs(f_), abs(up), abs(bits - up)) > 120 or widest > VM_BITS:
+            self._vm_need(n, False, "width")
+            return
+        outc, ok_, _f62 = _ctok(f_, ot, fm, w_)
+        self._vm_need(n, ok_, "width")
+        self.vm_fast = False
+        self.vm[n] = ("LUTE", [n] + list(src[:3]),
+                      (3, bits, LP.RM_NAMES.index(fm["rm"]), sat, int(bool(last)), 0, 0, tuple(ot), tt[2],
+                       121 if same else w_ + (0 if s_ else 1), outc, [(len(a), 0, 0) for a in axes], axes, tab))
+
+    def _vm_lagrange_asic(self, n, p, xt, fm, src, ct):
+        """C-core form of ref/fxlagasic.py word: instruction LAGA. The weights' word of 65535 bits is not formed: its
+        result is the exact rational value, moved off an integer or a half by the sign of an error the core computes
+        exactly (LAGA, engine/fxgraph_core.c). lut1d_lagrange_asic has bounded every type."""
+        bq, bt, tq, ot, tt, _b, _t = fc._lut_setup(p, xt)
+        if tuple(bt) != xt or not isinstance(tt, tuple) or not isinstance(ot, tuple) or len(bq) > 1000000:
+            self._vm_need(n, False, "no_form")
+            return
+        bints = [b * Fraction(2) ** xt[2] for b in bq]
+        tints = [v * Fraction(2) ** tt[2] for v in tq]
+        F = tt[2] + 65535 - tt[1]   # fxlagasic.W
+        if any(v.denominator != 1 for v in bints + tints) or xt[1] > 32 or tt[1] > 32 or not 65503 <= F <= 65535 or \
+                not 0 <= tt[2] <= 32 or not 0 <= ot[2] <= 64:
+            self._vm_need(n, False, "width")
+            return
+        # the output cast reads the floor of the value and two bits: exact, below, at or above a half
+        outc = ct(ot[2] + 2, tuple(ot), tt[1] + 3 + max(0, ot[2] - tt[2]))
+        lastc = ct(tt[2], tuple(ot), tt[1] + 1)   # 'Use last table value': the last table value itself
+        self.vm_fast = False
+        self.vm[n] = ("LAGA", [n, src], (F, tt[2], ot[2], RMCODE[fm["rm"]], 1 if fm["om"] == "Saturate" else 0,
+                                         1 if p.get("UseLastTableValue") == "on" else 0, outc, lastc,
+                                         [int(v) for v in bints], [int(v) for v in tints]))
 
     def _vm_ipl(self, n, p, ts, ot, width):
         """C-core form of Interpolation Using Prelookup (instruction IPL): the same rule as ref/fxcore.py
@@ -8593,9 +11462,9 @@ class Design:
             tab = [wf(tq[k], out_t) for k in idx]
             mag = 0
         else:
-            it = fc.interp_pl_itype(tt, fts[-1])
+            it = fc.interp_pl_itype(tt, max(fts, key=lambda f_: f_[1]))   # the widest fraction decides
             tab = [wf(tq[k], it) for k in idx]
-            mag = int(not it[0] and fts[-1][1] < 32 and not fc._asic(self.hw))
+            mag = int(not it[0] and max(f_[1] for f_ in fts) < 32 and not fc._asic(self.hw))
         if any(f_[0] != 0 or f_[2] < 0 or f_[2] > 62 for f_ in fts) or it[1] > 64 or ot[1] > 64 or \
                 abs(it[2] - ot[2]) > 120:
             self._vm_need(n, False, "width")
@@ -8638,7 +11507,7 @@ class Design:
     def _fir_rec(self, n, p, xt, coefs):
         import fxrecords as R
         ctp, pt, at, st, ot2, tt = fc._dfir2_types(p, xt, coefs, self.words)
-        # Simulink refuses a Discrete FIR any of whose types is wider than
+        # recordings (the native recheck): Simulink refuses a Discrete FIR any of whose types is wider than
         # 128 bits (input 65 bits -> inherited product 130; product, accumulator, output, tap sum 129:
         # SimulinkFixedPoint:util:IllegalFixedPointDataType_too_many_bits); 128-bit types compile
         for what, t_ in (("input", xt), ("coefficient", ctp), ("product", pt), ("accumulator", at), ("state", st),
@@ -8802,6 +11671,57 @@ class Design:
                 return x[2]
         return None
 
+    def _minmax_new_form(self, n, ins, ot, back):
+        """ True for a MinMax the rule of a recording opens: scalar, 2 or 3 inputs, every input and
+        the output 2 .. 32 bits with fraction -2 .. 34, InputSameDT off, one rate, outside loops. back: the output type
+        comes from one written Outport by back propagation (ASIC and host, the signs below among them); otherwise only
+        three host inputs with the signs unsigned, unsigned, signed. Never where the third input of that pattern
+        reaches as far as the first two and has fewer fraction bits (3 of 7 records differ), or the first two have one type."""
+        p = self.params[n]
+        fits = lambda t: isinstance(t, tuple) and len(t) == 3 and 2 <= t[1] <= 32 and -2 <= t[2] <= 34
+        if len(ins) not in (2, 3) or not all(fits(t) for t in ins) or not fits(ot) or self.multirate or \
+                self._on_cycle(n) or p.get("_Tie") or re.search(r"\[\d+\]$", n) or "\x1d" in n or \
+                p.get("Function") not in ("min", "max") or str(p.get("InputSameDT", "off")).strip() != "off" or \
+                str(p.get("RndMeth", "Floor")).strip() not in ("Floor", "Ceiling", "Zero", "Nearest", "Round",
+                                                               "Convergent", "Simplest") or \
+                str(p.get("SaturateOnIntegerOverflow", "off")).strip() not in ("on", "off"):
+            return False
+        if fc._asic(self.hw):
+            return back
+        if list(self.words or ()) != fc.MM3C_WORDS:
+            return False
+        if len(ins) == 3 and [t[0] for t in ins] == [0, 0, 1]:
+            return fc.minmax_uus_chain(ins) is not None
+        if len(ins) == 2 and (1 if ins[0][0] or ins[1][0] else 0) + \
+                max(t[1] - t[0] - t[2] for t in ins) + max(t[2] for t in ins) > 32:
+            return False   # a common type over 32 bits: the cut working type would round a second time
+        return back and (len(ins) == 2 or fc.minmax3_mode(ins, ot, self.words) is None)
+
+    def _minmax_new_kernel(self, n, ts, ot, fm):
+        p = self.params[n]
+        pick = min if p["Function"] == "min" else max
+        fls = [t[2] for t in ts]
+        if fc._asic(self.hw):   # the exact one, cast once
+            top = max(fls)
+            # in the C core: every input aligned to the finest fraction in a signed word that holds them all
+            word = max(t[1] + top - t[2] for t in ts) + 1
+            parts = []
+            for src, t in zip(self.src[n], ts):
+                ct, ok, f62 = _ctok(t[2], (1, word, top), fm, t[1])
+                self.vm_fast &= f62
+                self._vm_need(n, ok, "width")
+                parts.append((src, ct))
+            out_ct, ok, f62 = _ctok(top, ot, fm, word)
+            self.vm_fast &= f62
+            self._vm_need(n, ok, "width")
+            self.vm[n] = ("MINMAX", [n], (len(ts), 1 if p["Function"] == "max" else 0, out_ct, parts))
+            return lambda v: fc._cast(pick(x * (1 << (top - fl_)) for x, fl_ in zip(v, fls)), top, *ot, fm)
+        chain = [fc.minmax_pair_type(*ts)] if len(ts) == 2 else fc.minmax_uus_chain(ts) \
+            if [t[0] for t in ts] == [0, 0, 1] else fc.minmax3_chain(ts, ot, self.words)
+        self.vm[n] = self._mm_chain_ops(n, ts, chain, ot, fm, p, n)
+        two = lambda a, b: pick(a, b)
+        return lambda v: fc._cast(*fc.minmax_chain_eval(list(v), fls, chain, fm, two), *ot, fm)
+
     @_guard_block
     def _backprop(self, n):
         if str(self.params[n].get("OutDataTypeStr", "")).strip() != BACKPROP:
@@ -8815,17 +11735,23 @@ class Design:
             # a Gain back-propagated into Outports only (its other destinations are
             # not recorded -- they keep the "not implemented" refusal)
             ds_ = [c for c in self.names for y in self.src[c] if y == n]
+            if len(ds_) == 1 and self.btype[ds_[0]] == "UnitDelay":
+                # native grid BPO_1: a Gain back-propagated through one Unit Delay
+                # that drives only an explicitly typed Outport takes that Outport's type (twin-equal, host and ASIC)
+                d2_ = [c for c in self.names for y in self.src[c] if y == ds_[0]]
+                return len(d2_) == 1 and self.btype[d2_[0]] == "Outport" and \
+                    str(self.params[d2_[0]].get("OutDataTypeStr", "")).strip().startswith("fixdt")
             return bool(ds_) and all(self.btype[c] == "Outport" for c in ds_)
         return self.btype[n] in ("Constant", "DataTypeConversion", "Sum", "Product")
 
     def _accumulator_exits(self, n, untyped=None):
-        """The accumulator shape with typed exits (_backprop_type shape 1, _sf_loop_from_exit shape 2), or None: a two-input Sum,
+        """The item-c accumulator shape (_backprop_type shape 1, _sf_loop_from_exit shape 2), or None: a two-input Sum,
         one input a Unit Delay that the Sum drives and that drives only the Sum, the other input external; the Sum's
-        other destinations are explicit-type Outports (fixdt, or the builtin int32) and at most one
+        other destinations are explicit-type Outports (fixdt, or the builtin int32: recordings) and at most one
         internal-rule Gain / explicit Data Type Conversion, or a single explicit Data Type Conversion. Returns (delay,
         external source, the Outports' types, the extra branch's block type or None, the external input's type or
-        None). With a list for untyped, untyped Outports are allowed too and their names appended to it (shape 2);
-        otherwise they make it None."""
+        None). With a list for untyped, untyped Outports are allowed too and their names appended to it (shape 2,
+        recordings); otherwise they make it None."""
         if self.btype[n] != "Sum" or self.nin.get(n) != 2 or self.params[n].get("_Tie") is not None or \
                 "\x1d" in n:
             return None
@@ -8856,13 +11782,13 @@ class Design:
         te = self.otype.get(ext[0])
         return fb[0], ext[0], typed, (extra[0] if extra else None), te
 
-    # verified cells: (input, typed exit, Data Type Conversion branch type or None)
-    BF_B_TYPED_CELLS = frozenset([((1, 16, 0), (1, 32, 16), None), ((1, 16, 8), (1, 32, 16), None),
+    # recordings S1-S2 / D3: (input, typed exit, Data Type Conversion branch type or None)
+    ACC_MIXED_OUT_CELLS = frozenset([((1, 16, 0), (1, 32, 16), None), ((1, 16, 8), (1, 32, 16), None),
                                   ((1, 16, 8), (1, 32, 16), (1, 16, 8))])
 
-    def _bf_b_typed_cell(self, n, fb, ti, xt, dtc):
+    def _acc_mixed_out_cell(self, n, fb, ti, xt, dtc):
         """Whether a back-propagated accumulator with one typed and one untyped Outport (and an explicit Data Type
-        Conversion branch dtc, or None) is one of the recorded cells BF_B_TYPED_CELLS, every other field at its
+        Conversion branch dtc, or None) is one of the recorded cells ACC_MIXED_OUT_CELLS, every other field at its
         recorded value (host checked by the caller)."""
         p = self.params[n]
         dt_ = None
@@ -8873,23 +11799,23 @@ class Design:
                     str(q.get("SaturateOnIntegerOverflow", "off")).strip() != "off" or \
                     str(q.get("ConvertRealWorld", "Real World Value (RWV)")).strip() != "Real World Value (RWV)":
                 return False
-        return (ti, xt, dt_) in self.BF_B_TYPED_CELLS and \
+        return (ti, xt, dt_) in self.ACC_MIXED_OUT_CELLS and \
             str(p.get("Inputs", "++")).replace("|", "").strip() == "++" and \
             str(p.get("RndMeth", "Floor")).strip() == "Floor" and \
             str(p.get("SaturateOnIntegerOverflow", "off")).strip() == "off" and \
             str(p.get("AccumDataTypeStr", fc._INHERIT_RULE)).strip() == fc._INHERIT_RULE and \
             str(self.params[fb].get("InitialCondition", "0")).strip() == "0" and self.words == [8, 16, 32]
 
-    SF2_UNTYPED_IN = frozenset([(1, 16, 0)])
-    SF2_UNTYPED_EXITS = frozenset([(1, 32, 16), (1, 32, 0)])
+    RULE_ACC_MIXED_OUT_IN = frozenset([(1, 16, 0)])
+    RULE_ACC_MIXED_OUT_EXITS = frozenset([(1, 32, 16), (1, 32, 0)])
 
-    def _sf2_untyped_cell(self, n, fb, te, typed, extra, unt):
-        """Whether an internal-rule accumulator with one typed and one untyped Outport is inside the verified cell
-        (every field at its verified value; exit x hardware crossed)."""
+    def _rule_acc_mixed_out_cell(self, n, fb, te, typed, extra, unt):
+        """Whether an internal-rule accumulator with one typed and one untyped Outport is inside the recorded cell
+        (recordings F1-F4; every field at its recorded value; exit x hardware crossed)."""
         p = self.params[n]
         dp_ = self.params[fb]
-        return len(typed) == 1 and len(unt) == 1 and extra is None and tuple(te) in self.SF2_UNTYPED_IN and \
-            tuple(typed[0]) in self.SF2_UNTYPED_EXITS and str(dp_.get("InitialCondition", "0")).strip() == "0" and \
+        return len(typed) == 1 and len(unt) == 1 and extra is None and tuple(te) in self.RULE_ACC_MIXED_OUT_IN and \
+            tuple(typed[0]) in self.RULE_ACC_MIXED_OUT_EXITS and str(dp_.get("InitialCondition", "0")).strip() == "0" and \
             str(p.get("Inputs", "++")).replace("|", "").strip() == "++" and \
             str(p.get("RndMeth", "Floor")).strip() == "Floor" and \
             str(p.get("SaturateOnIntegerOverflow", "off")).strip() == "off" and \
@@ -8943,12 +11869,12 @@ class Design:
         }
 
     def _sf_loop_from_exit(self):
-        """Shape 2 of the accumulator with typed exits (designs that run and designs Simulink rejects are separated by
-        this rule without exception): an internal-rule accumulator Sum (the
+        """recorded item c, shape 2 (recordings shape 2 with a typed Outport, 60 designs:
+        23 run, 37 rejected, separated by this rule without exception): an internal-rule accumulator Sum (the
         _accumulator_exits shape with typed Outports of one type T). Simulink starts the loop's type resolution from
         the typed exit: the Sum and its delay compile to T where the Sum's own internal rule on (external input, T)
         gives T again; otherwise it rejects the model (InvDisagreeInternalRuleDType / PropForwardDataTypeError).
-        Only inside the verified span (_sf_span); elsewhere the general loop resolution applies as before. Returns
+        Only inside the recorded span (_sf_span); elsewhere the general loop resolution applies as before. Returns
         whether a Sum was typed here."""
         done = False
         for n in self.names:
@@ -8963,10 +11889,10 @@ class Design:
             if te_ is None or not typed_t or len(set(typed_t)) != 1:
                 continue
             if unt_:
-                # one typed and one untyped Outport, input int16, exit fixdt(1,32,16) /
+                # recordings F1-F4: one typed and one untyped Outport, input int16, exit fixdt(1,32,16) /
                 # fixdt(1,32,0) x host / ASIC (host runs with T, ASIC rejects: its internal rule gives 33 bits);
                 # locked to that cell
-                if not self._sf2_untyped_cell(n, fb_, te_, typed_t, extra_, unt_):
+                if not self._rule_acc_mixed_out_cell(n, fb_, te_, typed_t, extra_, unt_):
                     continue
             elif _sf_span(2, te_, typed_t, extra_, self.params[n], self.words):
                 continue
@@ -9011,8 +11937,9 @@ class Design:
                     "rule, so saturation on stays refused)")
         return " (designs with these types are recorded, but not with this %s)" % " / ".join(diff or ["combination of settings"])
 
-    # the verified tuples of a back-propagated 1-D Nearest Lookup that drives one typed Outport and other blocks
-    # (an internal-rule Gain beside the typed Outport, equal to Simulink on both ports and on the forced C path): (input type, TableDataTypeStr, Outport type, RndMeth, the other destinations)
+    # the recorded tuples of a back-propagated 1-D Nearest Lookup that drives one typed Outport and other blocks
+    # (recordings: one design, an internal-rule Gain beside the typed Outport, equal to Simulink on both ports and
+    # on the forced C path): (input type, TableDataTypeStr, Outport type, RndMeth, the other destinations)
     LUT1D_BP_TYPED = {((1, 8, 4), (1, 16, 10), (1, 16, 8), "Nearest", ("Gain",))}
 
     def _lut1d_bp_typed(self, n):
@@ -9062,7 +11989,8 @@ class Design:
         return t_, why
 
     def _backprop_type(self, n):
-        """A Constant or Data Type Conversion typed 'Inherit via back propagation' takes its type from the one block it drives, by a rule that
+        """recordings: a Constant or Data Type
+        Conversion typed 'Inherit via back propagation' takes its type from the one block it drives, by a rule that
         depends on that block:
           Sum (two or three inputs, explicit or internal-rule output), MinMax, Relational Operator (two inputs),
             Switch data port (internal-rule output): the other input's type -- of a three-input Sum, the other
@@ -9072,7 +12000,7 @@ class Design:
           Gain with the internal rule, an untyped Outport, a Switch / Multiport Switch control port: double (not
             simulated, refused).
         The value is then quantised as for an explicit type (Constant: nearest, half up, saturating -- Simulink's
-        default diagnostics stop on an overflowing Constant, the engine saturates as for every parameter;
+        default diagnostics stop on an overflowing Constant, the engine saturates as for every parameter, recordings;
         Data Type Conversion: its own rounding and overflow mode). Several destinations are refused: the type then
         came from one of them by a rule that depends on the block names only (K1 / K2 -> K2, A / Z -> A; not line
         or block order) and is not determined. Other destinations and fi() values are
@@ -9133,7 +12061,19 @@ class Design:
             verified = (((1,13,6), (1,16,8)), ((1,16,8), (1,13,6)),
                         ((1,16,8), (1,16,8)), ((0,12,5), (1,13,6)))
             target = _fixdt(typed_[0], where) if typed_ else inputs[0]
-            if (fc._asic(self.hw) or inputs not in verified or (typed_ and target != (1, 14, 7))
+            # one automatic Outport and nothing else: the recorded choice of the type
+            auto_ = _minmax_auto_exit(
+                p, inputs, [self.params[x] if self.btype.get(x) == "Inport" and self.src[n].count(x) == 1 else None
+                            for x in self.src[n]],
+                str(self.params[dst[0][0]].get("OutDataTypeStr", "Inherit: auto")).strip() if outs_all else None,
+                len(dst), self.words)
+            if auto_ is not None:
+                target = auto_
+            elif typed_ and outs_all and len(dst) == 1 and self._minmax_new_form(n, list(inputs), target, True) and not (
+                    inputs in verified and target == (1, 14, 7) and not fc._asic(self.hw)
+                    and p.get("RndMeth", "Floor") == "Floor" and p.get("SaturateOnIntegerOverflow", "off") == "off"):
+                self.minmax_new = getattr(self, "minmax_new", frozenset()) | {n}
+            elif (fc._asic(self.hw) or inputs not in verified or (typed_ and target != (1, 14, 7))
                     or p.get("RndMeth", "Floor") != "Floor" or p.get("SaturateOnIntegerOverflow", "off") != "off"):
                 refuse("MinMax input types, rounding or sink type outside the recorded two-input configurations")
             self._bp_orig[n] = p
@@ -9148,8 +12088,8 @@ class Design:
             self.params[n] = dict(p, OutDataTypeStr="fixdt(%d,%d,%d)" % t_)
             return t_
         if outs_all and not typed_ and bt in ("Gain", "Sum") and (bt == "Gain" or len(dst) > 1):
-            # back propagation into untyped Outports only (Simulink's compiled types) --
-            # a Gain takes its input's type, a Sum its inputs' type (verified with equal input types); it had been
+            # recordings (Simulink's compiled types): back propagation into untyped Outports only --
+            # a Gain takes its input's type, a Sum its inputs' type (recorded with equal input types); it had been
             # refused as "an untyped Outport gives double" (untrue: that is a Constant / Data Type Conversion)
             ins_ = [self.otype.get(x) for x in self.src[n]]
             if any(t_ is None for t_ in ins_):
@@ -9163,7 +12103,8 @@ class Design:
             return tuple(ins_[0])
         acc_ = self._accumulator_exits(n) if bt == "Sum" else None
         if acc_ is not None:
-            # shape 1 of the accumulator with typed exits: a back-propagated accumulator -- the Sum feeds a Unit
+            # recorded item c, shape 1 (13 designs; recordings
+            # shape 1: 80 / 80 run): a back-propagated accumulator -- the Sum feeds a Unit
             # Delay that feeds it back -- whose other destinations are typed Outports (with one typed Outport also an
             # internal-rule Gain or an explicit Data Type Conversion branch), or only an explicit Data Type Conversion
             # before an untyped Outport. Typed Outports of one type: the Sum and its delay compile to that type; of
@@ -9172,12 +12113,24 @@ class Design:
             fb_, ext_, typed_t, extra_, te_ = acc_
             if te_ is None:
                 return None
-            why_ = _sf_span(1, te_, typed_t, extra_, p, self.words)
+            why_ = _sf_span(1, te_, typed_t, extra_, p, self.words, ic0=str(self.params[fb_].get("InitialCondition", "0")).strip() == "0")
+            if why_ and _acc_exact_why(tuple(te_) if isinstance(te_, (tuple, list)) else te_, [tuple(x_) for x_ in typed_t],
+                                       extra_, p, self.words,
+                                       str(self.params[fb_].get("InitialCondition", "0")).strip() == "0") is None:
+                why_ = None   # inside the exact-accumulator domain (ACC168)
+            if why_ and _acc_host_wide(tuple(te_) if isinstance(te_, (tuple, list)) else te_, [tuple(x_) for x_ in typed_t],
+                                       extra_, p, self.words,
+                                       str(self.params[fb_].get("InitialCondition", "0")).strip() == "0",
+                                       self.src[n][0] == ext_):
+                why_ = None   # inside the host domain above 32 bits
             fwhy_ = _sf_f_why(tuple(te_) if isinstance(te_, (tuple, list)) else te_, typed_t, extra_, p,
                               self.params[fb_].get("InitialCondition", "0"), self.words) if why_ else None
-            if why_ and fwhy_ and not self._recorded_typed_accumulator(n, fb_, ext_, typed_t, extra_):
+            gwhy_ = _sf_grid_why("S2" if len(typed_t) == 2 else "S1", tuple(te_) if isinstance(te_, (tuple, list)) else te_, typed_t, extra_, p,
+                                 self.params[fb_].get("InitialCondition", "0"), self.words) if fwhy_ else None
+            if why_ and fwhy_ and gwhy_ and not self._recorded_typed_accumulator(n, fb_, ext_, typed_t, extra_):
                 refuse(('an accumulator Sum with typed '
-                    'exits outside the recorded span: %s; outside the verified span too: %s') % (why_, fwhy_))
+                    'exits outside the recorded span: %s; outside the request-F span too: %s; outside the grid '
+                    'span too: %s') % (why_, fwhy_, gwhy_))
             if not typed_t:
                 return tuple(te_)
             if len(set(typed_t)) > 1:
@@ -9187,11 +12140,11 @@ class Design:
             return typed_t[0]
         if len(dst) > 1 and bt == "Sum" and self.nin[n] == 2 and \
                 str(p.get("Inputs", "++")).replace("|", "").strip() in ("++", "+-"):
-            # (host and ASIC) an accumulator -- the Sum feeds a Unit Delay
+            # recordings (99 designs, host and ASIC): an accumulator -- the Sum feeds a Unit Delay
             # that feeds it back -- with an untyped Outport and at most one further destination: an explicit Data
             # Type Conversion, an internal-rule Gain, a second Unit Delay, or a typed Outport. With the typed Outport
-            # the Sum takes its type; otherwise its external input's type. (Two typed sinks: a name-order rule --
-            # refused below.)
+            # the Sum takes its type; otherwise its external input's type. (Two typed sinks: a name-order rule,
+            # recordings -- refused below.)
             def _expl_(blk_, text_):
                 return _fixdt(text_, "design.blocks.%s.OutDataTypeStr" % blk_) if text_ and \
                     not text_.startswith("Inherit") else None
@@ -9210,31 +12163,31 @@ class Design:
                  == fc._INHERIT_RULE) or
                 (self.btype[cc] == "UnitDelay" and not any(self.src[n][j] == cc for j in range(2)))
                 for cc in others)
-            # the typed and the untyped Outport with an explicit Data Type Conversion branch (locked
-            # to its verified cell, _bf_b_typed_cell)
+            # recordings D3: the typed and the untyped Outport with an explicit Data Type Conversion branch (locked
+            # to its recorded cell, _acc_mixed_out_cell)
             d3_ = len(outs_t) == 1 and len(others) == 1 and self.btype[others[0]] == "DataTypeConversion"
             if len(fb_) == 1 and len(ext_) == 1 and len(outs_u) == 1 and (len(outs_t) + len(others) <= 1 or d3_) and \
                     other_ok and self.params[n].get("_Tie") is None:
                 if outs_t:
-                    # the typed-exit form (one untyped and one typed Outport) is verified on the host only -- exits
-                    # BF_B_TYPED_EXITS crossed with inputs BF_B_TYPED_INPUTS, and the cells _bf_b_typed_cell (every
-                    # other field at its verified value). Any other design is refused (the "Sum takes the typed
-                    # exit's type" rule is not verified there)
+                    # recordings: the typed-exit form (one untyped and one typed Outport) is recorded on the host
+                    # only -- basic_fill B: exits ACC_MIXED_OUT_EXITS crossed with inputs ACC_MIXED_OUT_INPUTS; S1-S2 / D3:
+                    # the cells _acc_mixed_out_cell (every other field at its recorded value). Any other design was
+                    # answered by the "Sum takes the typed exit's type" rule without a recording: refused
                     xt_ = _expl_(outs_t[0], str(self.params[outs_t[0]].get("OutDataTypeStr", "")).strip())
                     ti_ = self.otype.get(ext_[0])
                     if ti_ is None:
                         return None
                     ti_ = tuple(ti_) if isinstance(ti_, tuple) else ti_
-                    bf_ = not d3_ and xt_ in BF_B_TYPED_EXITS and ti_ in BF_B_TYPED_INPUTS
-                    if fc._asic(self.hw) or not (bf_ or self._bf_b_typed_cell(n, fb_[0], ti_, xt_,
+                    bf_ = not d3_ and xt_ in ACC_MIXED_OUT_EXITS and ti_ in ACC_MIXED_OUT_INPUTS
+                    if fc._asic(self.hw) or not (bf_ or self._acc_mixed_out_cell(n, fb_[0], ti_, xt_,
                                                                               others[0] if d3_ else None)):
                         refuse("an accumulator Sum with an untyped and a typed Outport: recorded on the host with the "
                                "typed exit %s and the external input %s; with the exit fixdt(1,32,16) and the input "
                                "int16 / fixdt(1,16,8) (RndMeth Floor, saturation off, '++', initial value 0), with a "
                                "Data Type Conversion fixdt(1,16,8) branch for the input fixdt(1,16,8) only (this "
                                "design: exit %s, input %s, %s%s)"
-                               % (" / ".join(_tstr(t_) for t_ in sorted(BF_B_TYPED_EXITS)),
-                                  " / ".join(_tstr(t_) for t_ in sorted(BF_B_TYPED_INPUTS)),
+                               % (" / ".join(_tstr(t_) for t_ in sorted(ACC_MIXED_OUT_EXITS)),
+                                  " / ".join(_tstr(t_) for t_ in sorted(ACC_MIXED_OUT_INPUTS)),
                                   _tstr(xt_) if xt_ else "?", _tstr(ti_) if isinstance(ti_, tuple) else ti_,
                                   "ASIC/FPGA" if fc._asic(self.hw) else "host", ", a %s branch" %
                                   self.btype[others[0]] if d3_ else ""))
@@ -9250,14 +12203,14 @@ class Design:
                    "no destination")
         c, k = dst[0]
         if "\x1d" in n or "\x1d" in c or self.params[n].get("_Tie") or self.params[c].get("_Tie"):
-            # every verified back-propagation design is scalar; a vector source / destination (lowered to
+            # every back-propagation recording is scalar; a vector source / destination (lowered to
             # element copies) is refused rather than answered element by element
             refuse("a vector signal; the back-propagation rules are recorded for scalar signals only")
         cb, cp = self.btype[c], self.params[c]
         other = [x for j, x in enumerate(self.src[c]) if j != k]
         cot = str(cp.get("OutDataTypeStr", "")).strip()
         if (cb == "MinMax" or (cb == "Sum" and cot in ("", fc._INHERIT_RULE))) and self._bp_reaches_switch(c, dests):
-            # (host and ASIC) when the
+            # recordings (17 + 25 designs, host and ASIC): when the
             # internal-rule Sum / MinMax a back-propagated source feeds drives a Switch or Multiport Switch, Simulink
             # compiles source and block as double (control port) or back-propagates the other data port's type and
             # rejects a disagreement with the internal rule (InvDisagreeInternalRuleDType, data port); the engine
@@ -9300,7 +12253,7 @@ class Design:
                 refuse("the other input is boolean; not recorded")
             return tuple(ts[0])
         if bt in ("Sum", "Product"):
-            # (two-input Sum / Product): a typed Outport (also through
+            # recordings (two-input Sum / Product): a typed Outport (also through
             # a Unit Delay) and an explicit Gain give their type as for a Constant, but a Product input gives the
             # Product's OTHER input's type (a Constant took the Product's output type); an untyped Outport gave
             # the first input's type, rule not separated -- refused, as is every other destination
@@ -9314,10 +12267,12 @@ class Design:
                     refuse("an arithmetic block's back propagation into %s is not recorded" % cb)
                 if str(p.get("RndMeth", "Floor")).strip() != "Floor" or \
                         str(p.get("SaturateOnIntegerOverflow", "off")).strip() != "off":
-                    # every verified design of this rule (Sum / Product into a Gain, a Product input or one untyped
-                    # Outport) has RndMeth Floor and saturation off
-                    refuse("this rule is supported with RndMeth Floor and saturation off only")
-                # verified:
+                    # the native FO replay in the recorded configuration: every
+                    # recorded design of this rule (Sum / Product into a Gain, a Product input or one untyped Outport:
+                    # recordings,
+                    # recordings -- 325 designs) has RndMeth Floor and saturation off
+                    refuse("this rule is recorded with RndMeth Floor and saturation off only; record the setting")
+                # grid 2 (18 models) with recordings:
                 # into a Gain, a Product input or an untyped Outport the Sum / Product takes its FIRST input's type,
                 # unless the second input's word class (the smallest native word, 8 / 16 / 32) is larger -- then the
                 # second input's. Host, inputs up to 32 bits
@@ -9349,7 +12304,7 @@ class Design:
             if len(nd) == 1 and outs_:
                 t = ty_(outs_[0])
             elif len(fb_) == 1 and len(nd2) == 2 and len(outs_) == 2 and all(ty_(x) is not None for x in outs_):
-                # (host and ASIC) two typed Outports of the same type
+                # recordings (104 models, host and ASIC): two typed Outports of the same type
                 # give that type; of different types Simulink stops (Input / OutputPortDataTypeMismatch)
                 t1, t2 = ty_(outs_[0]), ty_(outs_[1])
                 if t1 != t2:
@@ -9361,6 +12316,20 @@ class Design:
                     ty_(gains_[0]) is not None:
                 # (a typed Outport and a Gain with an explicit output type -- the Outport's type, for
                 # every Gain type recorded)
+                t = ty_(outs_[0])
+            elif len(fb_) == 1 and len(nd2) == 1 and len(outs_) == 1 and ty_(outs_[0]) is not None and \
+                    cb == "UnitDelay" and bt == "Sum" and self.nin[n] == 2:
+                # the ACCBP grid: the exit taken from the delay of a back-propagated accumulator -- the Sum and
+                # the delay compile to that exit's type (_sf_grid_why, shape S1d)
+                ext_ = [x for x in self.src[n] if x != c]
+                te_ = self.otype.get(ext_[0]) if len(ext_) == 1 else None
+                if len(ext_) == 1 and te_ is None:
+                    return None
+                gwhy_ = _sf_grid_why("S1d", tuple(te_) if isinstance(te_, (tuple, list)) else te_, [ty_(outs_[0])],
+                                     None, p, self.params[c].get("InitialCondition", "0"), self.words)
+                if gwhy_:
+                    refuse("an accumulator whose exit is taken from its Unit Delay, outside the recorded grid: %s"
+                           % gwhy_)
                 t = ty_(outs_[0])
             if t is None:
                 refuse("recorded: a Unit Delay driving one typed Outport, two Outports of one type, or a typed "
@@ -9375,10 +12344,11 @@ class Design:
                 refuse("only a two- or three-input element-wise Product with an explicit output type has been "
                        "recorded")
             if cb == "Product":
-                # (host and ASIC, two and three inputs): the Sum's word-class rule -- of the other inputs the one in the larger word class
+                # recordings (834 recorded sources, host and ASIC, two and
+                # three inputs): the Sum's word-class rule -- of the other inputs the one in the larger word class
                 # (a boolean counts as 8), the lower port on a tie; the explicit output type only when its word
-                # class is larger. The engine once took the output type (the two agree for a class-32 output over class-16
-                # inputs, but not in general, e.g. sfix16_En8 against int16)
+                # class is larger. The engine took the output type (recordings's Product recordings had a class-32
+                # output over class-16 inputs, where both agree): recordings, sfix16_En8 for int16, y -103 / 102
                 ot_ = [self.otype.get(x) for x in other]
                 if any(o_ is None for o_ in ot_):
                     return None
@@ -9389,7 +12359,7 @@ class Design:
                 wide = [c_ for c_ in cls + [word_class(t[1])] if c_ > 64]
                 if len(set(wide)) > 1:
                     # above 64 bits the "class" is the width itself; two different wide candidates
-                    # are not verified against each other -- refused
+                    # were never compared in a recording (recordings would) -- refused
                     refuse("two candidates wider than 64 bits (%s): their comparison is not recorded"
                            % ", ".join(str(c_) for c_ in sorted(set(wide))))
                 if word_class(t[1]) <= cls[k_]:
@@ -9406,23 +12376,28 @@ class Design:
             if t is None:
                 return None
             if self.nin[c] == 3:
-                # (host: Constant / DTC at port 1 / 2 / 3, other inputs differing in word class, sign and fraction
-                # length, both orders, internal-rule and explicit output; one cell on ASIC as well): of the other inputs the one in the larger word class (8 / 16 / 32),
+                # recordings (120 host models: Constant / DTC at port 1 / 2 / 3, other inputs
+                # differing in word class, sign and fraction length, both orders, internal-rule and explicit output;
+                # the recordings cell on ASIC as well): of the other inputs the one in the larger word class (8 / 16 / 32),
                 # on a tie the lower port -- sign and fraction length do not matter; an explicit output in a larger
-                # word class than that one gives its type (below, as for two inputs). The cell (ufix7_En1, sfix10_En4
-                # -> sfix10_En4) is where "the lowest port" had been wrong. Verified other inputs up to 20 bits,
-                # outputs up to 30
+                # word class than that one gives its type (below, as for two inputs). the recordings cell
+                # (ufix7_En1, sfix10_En4 -> sfix10_En4) is where "the lowest port" had been wrong. Recorded other
+                # inputs up to 20 bits, outputs up to 30
                 ot = [tuple(self.otype.get(x)) for x in other]
                 if any(o_[1] > 32 for o_ in ot):
                     refuse("a three-input Sum with an other input over 32 bits is not recorded")
                 t = ot[1] if word_class(ot[1][1]) > word_class(ot[0][1]) else ot[0]
+            if cot == fc._INHERIT_RULE:
+                t = self._bp_sum_downstream(n, c, k, t, dests, explicit, refuse)
+                if t is None:
+                    return None
             if explicit(c, cot) is not None and t != explicit(c, cot):
-                t = self._bp_explicit_out(t, explicit(c, cot), refuse)
+                t = self._bp_explicit_out(t, explicit(c, cot), refuse, two_input_sum=self.nin[c] == 2)
             if cot == fc._INHERIT_RULE and not self.words and t != BOOL:
-                # on ASIC/FPGA an internal-rule Sum whose output reaches an Outport with an explicit
+                # recordings (i): on ASIC/FPGA an internal-rule Sum whose output reaches an Outport with an explicit
                 # type (directly or through Unit Delays) in a larger word class than the type it gives its
-                # back-propagated input: Simulink rejects the model (InvDisagreeInternalRuleDType);
-                # within the class it is accepted -- the host accepts both
+                # back-propagated input: Simulink rejects the model (InvDisagreeInternalRuleDType; recordings,
+                # recordings); within the class it is accepted -- the host accepts both
                 x_, seen_ = c, set()
                 while x_ not in seen_:
                     seen_.add(x_)
@@ -9448,7 +12423,7 @@ class Design:
             if cb == "MinMax" and t is not None and explicit(c, cot) is not None:
                 t = self._bp_explicit_out(t, explicit(c, cot), refuse)
         elif cb == "Switch" and k == 1:
-            # a default Data Type Conversion into a Switch control port: answered on the verified
+            # recordings of a default Data Type Conversion into a Switch control port: answered on the recorded
             # tuples only (_bp_switch_ctl_dtc); everything else at a Switch control port stays refused
             t = self._bp_switch_ctl_dtc(n, c, refuse)
             if t is not None:
@@ -9459,9 +12434,9 @@ class Design:
                 refuse("only a Switch with the internal-rule output has been recorded")
             ra = self._reset_acc_input(c, 2 - k)
             if ra is not None:
-                # (reset accumulators, host and ASIC: Unit Delay -> internal-rule Sum with
+                # recordings (48 reset accumulators, host and ASIC: Unit Delay -> internal-rule Sum with
                 # an input x -> Switch data port, the other data port a back-propagated Constant, Switch -> Unit
-                # Delay): Simulink gives the Constant, the Switch and the Unit Delay x's type (the Sum
+                # Delay): Simulink gives the Constant, the Switch and the Unit Delay x's type (39 / 39 run; the Sum
                 # keeps its internal rule on (delay, x); 9 stop on the Constant's parameter overflow) -- the Switch's
                 # internal rule would have taken the wider Sum type
                 t = self.otype.get(ra)
@@ -9471,7 +12446,7 @@ class Design:
             else:
                 t = other_type([self.src[c][2 - k]])
         elif cb == "BitwiseOperator":
-            # (host and ASIC) a back-propagated Constant as one
+            # recordings (24 designs, host and ASIC): a back-propagated Constant as one
             # operand of a two-input Bitwise Operator takes the other operand's type
             if self.nin[c] != 2 or str(cp.get("UseBitMask", "off")).strip() == "on":
                 refuse("only two-input Bitwise Operators without a mask have been recorded")
@@ -9485,7 +12460,7 @@ class Design:
         if t is None:
             return None
         if t == BOOL:
-            # a boolean other input of a Product wins at word class 8; the source compiles
+            # recordings (pbool): a boolean other input of a Product wins at word class 8; the source compiles
             # boolean (Constant: value ~= 0; DTC: input ~= 0, as written with 'boolean')
             self._bp_orig[n] = p
             self.params[n] = dict(p, OutDataTypeStr="boolean")
@@ -9514,21 +12489,21 @@ class Design:
                 "\x1d" in sm or self.params[sm].get("_Tie"):
             return None
         d_, x_ = self.src[sm]
-        # verified: the delay on Sum port 1, Inputs '++' or '+-'
+        # recorded: the delay on Sum port 1, Inputs '++' or '+-'
         if self.btype.get(d_) != "UnitDelay" or not self.src[d_] or self.src[d_][0] != w or x_ == d_ or \
                 str(self.params[sm].get("Inputs", "++")).replace("|", "").strip() not in ("++", "+-"):
             return None
         return x_
 
     def _sqrt_check(self, n, ts):
-        """Sqrt (host and ASIC): what Simulink rejects is rejected; the exact square root into an explicit
+        """recordings (host and ASIC): what Simulink rejects is rejected; the exact square root into an explicit
         fixed-point type is answered; the internal output rule, Nearest on a fine input and the rSqrt method set with
-        an intermediate type fixdt(1,32,20) on their verified spans; rSqrt with Newton-Raphson on its verified span
-        (_rsqrt_nr_gate) and on the verified U16.12 reciprocal-root settings (fxcore.recorded_rsqrt_iterations)."""
+        an intermediate type fixdt(1,32,20) on their recorded spans; rSqrt with Newton-Raphson on its recorded span
+        (_rsqrt_nr_gate) and on the recorded U16.12 reciprocal-root settings (fxcore.recorded_rsqrt_iterations)."""
         p, where = self.params[n], "design.blocks." + n
         op = str(p.get("Operator", "sqrt")).strip()
         # the dialog names SqrtAlgorithmType / RsqrtAlgorithmType; AlgorithmType is a hidden alias of
-        # RsqrtAlgorithmType: setting AlgorithmType 'Newton-Raphson' with Operator sqrt reads back
+        # RsqrtAlgorithmType: recordings ask AlgorithmType 'Newton-Raphson' with Operator sqrt and read back
         # RsqrtAlgorithmType 'Newton-Raphson', SqrtAlgorithmType 'Exact'
         algs = {str(p[k]).strip() for k in ("AlgorithmType", "RsqrtAlgorithmType") if k in p}
         if len(algs) > 1:
@@ -9563,7 +12538,7 @@ class Design:
         itv = str(p.get("IntermediateResultsDataTypeStr", fc._INHERIT_RULE)).strip()
         ir_tuple = None
         if ralg != "Exact" and itv == fc._INHERIT_RULE:
-            # Operator sqrt runs Exact (SqrtAlgorithmType read back); the rSqrt method is verified with Operator sqrt
+            # Operator sqrt runs Exact (SqrtAlgorithmType read back); the rSqrt method is recorded with Operator sqrt
             # only together with an explicit intermediate type
             raise GraphError("UNSUPPORTED", where + ".AlgorithmType", "Sqrt with Operator sqrt, AlgorithmType / "
                              "RsqrtAlgorithmType %r (the rSqrt method; Simulink runs sqrt Exact) and the default "
@@ -9575,7 +12550,7 @@ class Design:
                              "fixdt(1,32,20) is recorded only with AlgorithmType (the rSqrt method) 'Newton-Raphson' "
                              "and Iterations 1, 3 or 5 (got %r, %r)" % (ralg, str(p.get("Iterations", "3")).strip()))
         elif itv != fc._INHERIT_RULE:
-            # Simulink refuses a double intermediate type; Operator sqrt runs the Exact algorithm whatever
+            # recordings: Simulink refused a double intermediate type; Operator sqrt runs the Exact algorithm whatever
             # AlgorithmType says, and with 'Inherit: Inherit from output' or 'Inherit: Inherit from input' Simulink's
             # root is not the exactly rounded one (x = 1 gives 63, the exact root 32). Only the library default, the
             # internal rule (the value every default design reads back), is answered.
@@ -9586,22 +12561,22 @@ class Design:
         t = _fixdt(ot_, where + ".OutDataTypeStr") if not ot_.startswith("Inherit") else None
         if t is None and ot_ == "Inherit: Same as first input" and ts and isinstance(ts[0], tuple) and \
                 tuple(ts[0]) + (str(p.get("RndMeth", "Floor")), bool(fc._asic(self.hw))) in self.SQRT_SAME_FIRST:
-            # the library default output 'Same as first input': the output is the input
-            # type; opened for the exact verified (input type, rounding, hardware) tuples
+            # recordings (the library default output 'Same as first input'): the output is the input
+            # type; opened for the exact recorded (input type, rounding, hardware) tuples
             t = tuple(ts[0])
             self.params[n] = dict(p, OutDataTypeStr="fixdt(%d,%d,%d)" % t)
         if t is None and ot_ == fc._INHERIT_RULE and ts and isinstance(ts[0], tuple):
-            # (host and ASIC, signed and unsigned, Floor / Nearest): the internal-rule output
+            # recordings (27 designs, host and ASIC, signed and unsigned, Floor / Nearest): the internal-rule output
             # type has ceil(w / 2) bits and ceil((w - f) / 2) integer bits; on host the word then widens to the next
-            # C integer (8 / 16 / 32) keeping that fraction length. Opened on the verified span only.
+            # C integer (8 / 16 / 32) keeping that fraction length. Opened on the recorded span only.
             t = sqrt_internal_rule_type(tuple(ts[0]), bool(fc._asic(self.hw)), self.words, str(p.get("RndMeth", "Floor")))
             if t is None:
                 raise GraphError("UNSUPPORTED", where + ".OutDataTypeStr", "Sqrt output type 'Inherit: Inherit via "
-                                 "internal rule' with input %s, rounding %s on this hardware is not supported yet (supported: "
+                                 "internal rule' with input %s, rounding %s on this hardware is not recorded (recorded: "
                                  "fixed-point inputs of 7 to 32 bits with fraction -2 to the word length, signed or "
                                  "unsigned, RndMeth Floor or Nearest, Intel x86-64 or ASIC/FPGA; Ceiling only for "
                                  "sfix8_En4 and Zero only for sfix16_En14 on host); give an explicit "
-                                 "output type" % (_tstr(tuple(ts[0])), p.get("RndMeth", "Floor")))
+                                 "output type or record this shape to open it" % (_tstr(tuple(ts[0])), p.get("RndMeth", "Floor")))
             self.params[n] = dict(p, OutDataTypeStr="fixdt(%d,%d,%d)" % t)
         if t is None:
             raise GraphError("UNSUPPORTED", where + ".OutDataTypeStr", "Sqrt output type %r: only an explicit fixed-point "
@@ -9617,9 +12592,9 @@ class Design:
         if ts and ts[0][2] > 2 * t[2] and str(p.get("RndMeth", "Floor")) in ("Nearest", "Convergent", "Round") and \
                 not (str(p.get("RndMeth", "Floor")) == "Nearest" and ir_tuple is None and
                      (asic_, tuple(ts[0]), tuple(t)) in self.SQRT_NEAREST_FINE):
-            # with Floor / Zero / Ceiling the answer is the correctly rounded square root also here. With Nearest
-            # the input is first rounded to the output's squared grid (fxcore._sqrt_nearest_fine); opened on the
-            # verified type tuples only
+            # recordings: with Floor / Zero / Ceiling the answer is the correctly rounded square root also here. With
+            # Nearest the input is first rounded to the output's squared grid (fxcore._sqrt_nearest_fine, every
+            # recorded step); opened on the recorded type tuples only
             raise GraphError("UNSUPPORTED", where, "Sqrt with RndMeth %s and an input fraction length %d above "
                              "twice the output's (%d): Simulink's rounding there is recorded for RndMeth Nearest on "
                              "a few type pairs only (not %s -> %s on this hardware); use Floor, Zero or Ceiling, or "
@@ -9632,20 +12607,20 @@ class Design:
         cont_ = fc.sqrt_operand_bits(ts[0][1], t[1]) if ts else 32
         need_ = ts[0][1] + 2 * t[2] - ts[0][2] if ts else 0
         if ts and ir_tuple is None and not asic_ and cont_ != 32 and need_ > 64:
-            # (Intel x86-64, internal-rule intermediate, every rounding): where aligning the input to the squared
-            # output grid does not fit the 32-bit integer holding the wider of the input and the squared output,
-            # Simulink brings the candidate's square to the input's grid instead (fxcore._sqrt_aligned). That is
-            # verified with 32-bit operands only; with a 64-bit operand (a squared output wider than 32 bits) every
-            # verified design aligns within it, so an overflow there is refused.
+            # recordings (Intel x86-64, internal-rule intermediate, every rounding): where aligning the input to the
+            # squared output grid does not fit the 32-bit integer holding the wider of the input and the squared
+            # output, Simulink brings the candidate's square to the input's grid instead (fxcore._sqrt_aligned, every
+            # recorded step). That is recorded with 32-bit operands only; with a 64-bit operand (a squared output
+            # wider than 32 bits) every recorded design aligns within it, so an overflow there is refused.
             raise GraphError("UNSUPPORTED", where, "Sqrt %s -> %s on this hardware: aligning the input to the squared "
                              "output grid needs %d bits, more than 64; Simulink's root there is recorded only where "
                              "the input and the squared output fit 32 bits; give the output fewer fraction bits or a "
                              "narrower input" % (_tstr(tuple(ts[0])), _tstr(tuple(t)), need_))
 
-    # Sqrt rSqrt / Newton-Raphson: the verified (intermediate word length W, RndMeth, Iterations) tuples with the
-    # intermediate type 'Inherit: Inherit from input' (W = the input's word length); every step bit-exact
+    # Sqrt rSqrt / Newton-Raphson: the recorded (intermediate word length W, RndMeth, Iterations) tuples with the
+    # intermediate type 'Inherit: Inherit from input' (W = the input's word length); every recorded step bit-exact
     # (fxcore rsqrt_nr_steps). W 16 with Floor / Nearest is crossed over Iterations 1 and 2 and is opened on every
-    # verified count; the rest stays locked to its verified tuples. W 24 (the start constants not
+    # recorded count; the rest stays locked to its recorded tuples. W 24 (one recording, the start constants not
     # determined) and W 12 with Ceiling (differs at x = 1, 2) are refused.
     RSQRT_NR_FROM_INPUT = frozenset(
         [(8, "Floor", 0), (8, "Floor", 1), (8, "Floor", 5), (8, "Nearest", 1), (8, "Nearest", 3),
@@ -9708,6 +12683,7 @@ class Design:
         p, where = self.params[n], "design.blocks." + n
         op, am = str(p.get("Operator", "sin")).strip(), str(p.get("ApproximationMethod", "None")).strip()
         if am == "CORDIC" and op in ("sin", "cos"):
+            # recordings (implement from the recordings):
             # one signed fixed-point input of 8 .. 32 bits, the iterations recorded (fxcore.cordic_iterations_ok);
             # iterations above the word length are rejected by Simulink (CordicIterationsGreaterThanInputWL). Per
             # step (fxcore._cordic_sincos): beyond +-pi/2 the quadrant reduction is answered for 2 .. 6 integer bits
@@ -9738,7 +12714,7 @@ class Design:
             raise GraphError("UNSUPPORTED", where, "Trigonometric Function atan2: two fixed-point inputs are needed, "
                              "got %s" % ", ".join(str(t) for t in ts))
         if ts[0] != ts[1]:
-            # Simulink rejects two inputs of different types
+            # recordings (3 designs): Simulink rejects two inputs of different types
             raise GraphError("PORT_TYPE_INVALID", where, "Trigonometric Function atan2: the two inputs have different "
                              "types (%s, %s); Simulink rejects this -- convert them to one type"
                              % (_tstr(ts[0]), _tstr(ts[1])))
@@ -9758,7 +12734,7 @@ class Design:
                              "%d-bit input: only 8- to 32-bit inputs with 1 .. min(word length - 1, 24) iterations "
                              "are reproduced bit-exactly" % (it, w))
 
-    # a default conversion into a Multiport Switch data port (host and ASIC): the verified tuples of a
+    # recordings of a default conversion into a Multiport Switch data port (8 designs run, host and ASIC): the recorded tuples of a
     # Data Type Conversion left at its default (back propagation) between an internal-rule Sum / MinMax and the first
     # data port of a two-data-port Multiport Switch: (ASIC / FPGA, the conversion's input type). The control port is
     # uint8, the other data port int8 in every one of them
@@ -9803,7 +12779,7 @@ class Design:
                    % (_tstr(tc), _tstr(to), _tstr(ti), "ASIC/FPGA" if not self.words else "the host"))
         return tuple(to)
 
-    # a default conversion into a Switch control port (host and ASIC): the verified tuples of a
+    # recordings of a default conversion into a Switch control port (8 designs run, host and ASIC): the recorded tuples of a
     # Data Type Conversion left at its default (back propagation) between an internal-rule Sum / MinMax and the
     # control port of a Switch: (ASIC / FPGA, the feeding block, the conversion's input type). Both Sum / MinMax
     # inputs are sfix17 and both Switch data ports int8 in every one of them
@@ -9887,7 +12863,7 @@ class Design:
     def _bp_reaches_switch(self, c, dests):
         """Whether c's output reaches a Switch / Multiport Switch input, through blocks whose output type is inherited,
         in a shape Simulink does not run in fixed point with the engine's rules (compiled double
-        or rejected). Two shapes are answered: a Data Type Conversion
+        or rejected). recordings (216 designs) answers two shapes: a Data Type Conversion
         with an inherited type ends the chain (the source keeps the other input's type); and on the host an
         internal-rule Sum whose chain to a Switch DATA port passes only Unit Delays, Abs, Saturation, Unary Minus or
         internal-rule Sums (source = the other input's type, the Sum's own rule). Everything else reaching a Switch /
@@ -9911,15 +12887,84 @@ class Design:
                     continue
                 ot_ = str(self.params[d].get("OutDataTypeStr", "Inherit")).strip()
                 if bd == "DataTypeConversion" and ot_.startswith("Inherit"):
-                    continue   # the conversion ends the back-propagation chain
+                    continue   # recorded: the conversion ends the back-propagation chain
                 if bd in ("UnitDelay", "Delay", "UnaryMinus") or ot_.startswith("Inherit"):
                     keeps = bd in ("UnitDelay", "Delay", "UnaryMinus", "Abs", "Saturation") or \
                         (bd == "Sum" and ot_ == fc._INHERIT_RULE)
                     todo.append((d, plain and keeps))
         return False
 
-    def _bp_explicit_out(self, other_t, out_t, refuse):
-        """A Constant / DTC into a Sum or MinMax with an explicit output type takes that output type when the output's word
+    def _bp_sum_downstream(self, n, c, k, t, dests, explicit, refuse):
+        """A source n back-propagated into the internal-rule Sum c (port k; t: the type it takes from c's other input).
+        recordings (a test, 200 designs, host and ASIC / FPGA): when c drives a Sum of three or more inputs,
+        Simulink back-propagates into c's output the type that Sum gives an untyped input -- of its other inputs the one
+        in the larger word class (a boolean counts as 8), on a tie the lower port; its explicit output type when that
+        is in a larger word class -- then gives n the type it takes from a two-input Sum with that output (the
+        word-class rule, _bp_explicit_out), and stops (InvDisagreeInternalRuleDType) unless c's internal rule gives
+        that type again. Two-input Sums, Products, MinMax and Gains downstream do not back-propagate (recorded, the
+        other input's type t stands). Returns n's type, None while a type is missing; other shapes downstream of c
+        with three or more inputs are refused."""
+        dc = dests(c)
+        multi = [(d, j) for d, j in dc if self.btype[d] in ("Sum", "Product", "MinMax") and self.nin[d] >= 3]
+        if not multi:
+            return t
+        if len(dc) != 1 or self.btype[multi[0][0]] != "Sum" or self.nin[multi[0][0]] != 3 or self.nin[c] != 2:
+            refuse("the internal-rule Sum %s drives a block of three or more inputs, which back-propagates a type into "
+                   "it; recorded for a two-input %s whose only destination is a three-input Sum" % (c, c))
+        d, j = multi[0]
+        ot_ = [self.otype.get(x) for i_, x in enumerate(self.src[d]) if i_ != j]
+        if any(o_ is None for o_ in ot_):
+            return None
+        if any(o_ != BOOL and o_[1] > 32 for o_ in ot_):
+            refuse("a three-input Sum with an other input over 32 bits is not recorded")
+        cls = [8 if o_ == BOOL else word_class(o_[1]) for o_ in ot_]
+        T = ot_[1] if cls[1] > cls[0] else ot_[0]
+        dot = str(self.params[d].get("OutDataTypeStr", fc._INHERIT_RULE)).strip()
+        if dot not in ("", fc._INHERIT_RULE):
+            et = explicit(d, dot) if dot.startswith("fixdt") else fc.parse_type(dot)
+            if et is None or et == BOOL:
+                refuse("the three-input Sum %s with output %r: recorded with the internal rule or a written fixed-point "
+                       "type" % (d, dot))
+            et = tuple(et)
+            if et[1] > 32:
+                refuse("a three-input Sum output over 32 bits is not recorded")
+            if word_class(et[1]) > max(cls[0], cls[1]) if T == BOOL else word_class(et[1]) > word_class(T[1]):
+                T = et
+        x1 = self.otype.get(self.src[c][1 - k])
+        if x1 is None:
+            return None
+        why = None
+        if T == BOOL or x1 == BOOL:
+            if x1 == BOOL:
+                refuse("a boolean other input of %s: not recorded" % c)
+            why = "boolean"
+        else:
+            T = tuple(T)
+            tn = self._bp_explicit_out(tuple(x1), T, refuse)
+            old = self.otype.get(n, "_none_")
+            self.otype[n] = tn
+            try:
+                got = self._out_type(c)
+            finally:
+                if old == "_none_":
+                    self.otype.pop(n, None)
+                else:
+                    self.otype[n] = old
+            if got is None:
+                return None
+            if tuple(got) == T:
+                return tn
+            why = _tstr(tuple(got))
+        raise GraphError("TYPE_MISMATCH", "design.blocks.%s.OutDataTypeStr" % c, "the three-input Sum %s "
+                         "back-propagates %s into the output of the internal-rule Sum %s (fed by %s, typed by back "
+                         "propagation), whose internal rule gives %s: Simulink rejects the model "
+                         "(Simulink:DataType:InvDisagreeInternalRuleDType); give %s or %s an explicit output type"
+                         % (d, _tstr(T) if T != BOOL else "boolean", c, n,
+                            "a fixed-point type" if why == "boolean" else why, n, c))
+
+    def _bp_explicit_out(self, other_t, out_t, refuse, two_input_sum=False):
+        """recordings grid 1 (88 models, with recordings): a
+        Constant / DTC into a Sum or MinMax with an explicit output type takes that output type when the output's word
         class (the smallest native word: 8 / 16 / 32) is larger than the other input's, else the other input's type.
         Recorded on the host with signed types of 12 .. 30 bits; the other input winning also with an unsigned other input
         and on ASIC/FPGA; anything else is refused."""
@@ -9929,13 +12974,18 @@ class Design:
             # the other input wins also when it is unsigned (ufix12_En4 against
             # fixdt(1,16,8)) and on ASIC/FPGA (sfix12_En4 against fixdt(1,16,8))
             return tuple(other_t)
-        if not self.words or not other_t[0] or not out_t[0] or other_t[1] > 32 or out_t[1] > 32:
+        # the two-input Sum grid (a test 210 designs, host and ASIC/FPGA, a back-propagated
+        # Constant on either port, the other input signed or unsigned of 4..40 bits, the Sum's output explicit or
+        # back-propagated from a typed Outport, signed or unsigned of 4..48 bits, every sign string, internal-rule and
+        # 'Same as first input' accumulators): the word-class rule holds for every design, on both hardware profiles
+        wide_ok = two_input_sum and other_t[1] <= 40 and out_t[1] <= 48
+        if not wide_ok and (not self.words or not other_t[0] or not out_t[0] or other_t[1] > 32 or out_t[1] > 32):
             refuse("an explicit output type %s unlike the other input's %s: the word-class rule is recorded on the "
                    "host for signed types up to 32 bits only" % (_tstr(out_t), _tstr(other_t)))
         return tuple(out_t) if word_class(out_t[1]) > word_class(other_t[1]) else tuple(other_t)
 
     def _sum_same_acc(self, n, ts, where):
-        """A Sum's output 'Inherit: Same as accumulator' is the accumulator type
+        """recordings table 1: a Sum's output 'Inherit: Same as accumulator' is the accumulator type
         (internal rule: on the host 32 bits, on ASIC/FPGA the exact range; explicit; 'Same as first input')."""
         p = self.params[n]
         if any(t == BOOL for t in ts):
@@ -9957,10 +13007,10 @@ class Design:
         return at
 
     def _double_relop_const(self, n):
-        """(host and ASIC) a Constant of the default
+        """recordings (120 designs, host and ASIC): a Constant of the default
         type (double) whose only destination is a two-input Relational Operator against a fixed-point signal --
-        Simulink compiles the Constant as double and compares the input's real value with it exactly
-        (representable, unrepresentable and out-of-range values alike, no warning). The engine gives the Constant
+        Simulink compiles the Constant as double and compares the input's real value with it exactly (1440 / 1440
+        steps; representable, unrepresentable and out-of-range values alike, no warning). The engine gives the Constant
         an internal type that holds its double value exactly (at least 33 bits, so the comparison is exact on the
         host too) and reports it as double; the other input is checked in the Relational Operator. None when the
         shape does not apply (then the Constant is refused as double, as before)."""
@@ -9996,26 +13046,26 @@ class Design:
         return (1, w, f)
 
     def _abs_inherited_type(self, n, ot, ti, where):
-        """Abs on a fixed-point input with an inherited output rule (Intel host, saturation off / on, most-negative to
-        maximum inputs):
+        """Abs on a fixed-point input with an inherited output rule -- recordings (a recording, Intel
+        host, saturation off / on, most-negative to maximum inputs):
           internal rule: the unsigned type of the input's word and fraction length (sfix16_En5 -> ufix16_En5,
             int8 -> uint8, sfix32_En30 -> ufix32_En30; an unsigned input keeps its type), so |u| always fits;
           back propagation into one Outport with an explicit type: that type (sfix16_En5 / ufix16_En5 into
             fixdt(1,12,3) -> sfix12_En3), the value cast as for an explicit output type (block rounding / overflow).
-        The internal rule is shared by both targets; host back propagation is verified for one
-        explicitly typed Outport destination; the rest stays refused."""
+        The internal rule is shared by both targets; host back propagation is recorded for one
+        explicitly typed Outport destination (back propagation); the rest stays refused."""
         if ot == fc._INHERIT_RULE:
             return abs_internal_type(ti, where)
         if fc._asic(self.hw):
-            raise GraphError("UNSUPPORTED", where, "Abs back propagation on ASIC/FPGA is not supported yet")
+            raise GraphError("UNSUPPORTED", where, "Abs back propagation on ASIC/FPGA is outside the recorded domain")
         dst = [c for c in self.names for y in self.src[c] if y == n]
         ot_d = str(self.params[dst[0]].get("OutDataTypeStr", "Inherit: auto")).strip() if len(dst) == 1 and \
             self.btype[dst[0]] == "Outport" else ""
         t = _fixdt(ot_d, where) if ot_d and not ot_d.startswith("Inherit") and ot_d not in (
             "double", "single", "half", "boolean") else None
         if t is None:
-            raise GraphError("UNSUPPORTED", where, "Abs with back propagation is supported into one Outport with an "
-                             "explicit fixed-point type only (other destinations give a type by rules not verified); "
+            raise GraphError("UNSUPPORTED", where, "Abs with back propagation is recorded into one Outport with an "
+                             "explicit fixed-point type only (other destinations give a type by rules not recorded); "
                              "give an explicit output type")
         return t
 
@@ -10033,7 +13083,7 @@ class Design:
             empty_constant(p, where)
             ot_ = str(p.get("OutDataTypeStr", "")).strip()
             if ot_ == "boolean":
-                # (host and ASIC/FPGA) a boolean Constant is true
+                # recordings (24 models, host and ASIC/FPGA): a boolean Constant is true
                 # for every non-zero value (2, -1, 0.5 too), false for 0
                 if str(p.get("Value", "")).strip().startswith("[") or fc._parse_fi(str(p.get("Value", ""))):
                     raise GraphError("UNSUPPORTED", where + ".Value", "a boolean Constant takes one numeric value")
@@ -10051,7 +13101,7 @@ class Design:
                 raise GraphError("UNSUPPORTED", where + ".Value", "a vector Constant (Value %r) is not supported; "
                                  "use one Constant per element" % str(p.get("Value"))[:60])
             if isinstance(fc._named_type(ot_), tuple):
-                # a Constant typed fixdt(1,1,0) was answered; Simulink rejects a signed one-bit type
+                # recordings (F6): a Constant typed fixdt(1,1,0) was answered; Simulink rejects a signed one-bit type
                 # (IllegalFixedPointDataType_signed_one_bit), as the engine already did for DTC / Sum -- the same
                 # range check now runs for the Constant
                 _fixdt(ot_, where + ".OutDataTypeStr")
@@ -10060,7 +13110,7 @@ class Design:
             t = _fixdt(p.get("OutDataTypeStr"), where + ".OutDataTypeStr") if bt != "DataTypeConversion" \
                 else None
             if bt == "DataTypeConversion" and str(p.get("OutDataTypeStr", "")).strip() == "boolean":
-                # the output is (input != 0) whatever
+                # recordings (40 models): the output is (input != 0) whatever
                 # ConvertRealWorld, RndMeth and SaturateOnIntegerOverflow say -- one LSB is true
                 return BOOL
             if bt == "DataTypeConversion":
@@ -10070,11 +13120,12 @@ class Design:
                 return t
             if t is not None:
                 return t
-        # (hold loops through a Multiport Switch with an explicit output type) Simulink compiles the loop with that type; the engine waited for the loop-back input
+        # recordings (8 hold loops through a Multiport Switch with an
+        # explicit output type): Simulink compiles the loop with that type; the engine waited for the loop-back input
         # and refused the differing data types. A Switch / Multiport Switch with an explicit type starts it as well
         if bt in ("Abs", "Saturation", "Switch", "MultiportSwitch") and \
                 not str(p.get("OutDataTypeStr", fc._SAME_INPUT)).strip().startswith("Inherit"):
-            # an explicit output type is known before the input, so it starts
+            # recordings (C3, 20 recorded loops): an explicit output type is known before the input, so it starts
             # an inherited loop as a typed block does (Simulink compiles them); the engine waited for the input and
             # then called the loop inconsistent. The kernel still checks the type against the input once known
             ot_ = str(p.get("OutDataTypeStr")).strip()
@@ -10088,7 +13139,7 @@ class Design:
             if t is not None:
                 return t
         # rules that only look at the first input resolve as soon as that one is known; this is what lets
-        # Simulink breaks type cycles at a 'Same as first input' block
+        # Simulink break type cycles at a 'Same as first input' block (recordings group C)
         if bt in ("Sum", "Product", "MinMax") and p.get("OutDataTypeStr") == fc._SAME_FIRST and self.src[n]:
             t0 = self.otype.get(self.src[n][0])
             if t0 is not None and t0 != BOOL:
@@ -10108,7 +13159,7 @@ class Design:
             return ts[0]
         if bt in ("UnitDelay", "Delay", "Outport") + MR_BLOCKS:
             return ts[0]
-        if bt in ("BitSlice", "BitConcat", "BitShift", "BitRotate", "BitSet", "BitClear"):   # (engine/fxhdl.py)
+        if bt in ("BitSlice", "BitConcat", "BitShift", "BitRotate", "BitSet", "BitClear"):   # recordings (fxhdl)
             import fxhdl
             return fxhdl.bit_out_type(bt, p, ts, where)
         if bt == "MLFn":   
@@ -10134,13 +13185,13 @@ class Design:
             return self._probe(n, ts, route)
         self._no_bool(n, ts)
         if bt == "UnaryMinus" and not ts[0][0]:
-            # Simulink rejects an unsigned input (Simulink:blocks:PortValidationFixptError)
+            # Simulink rejects an unsigned input (Simulink:blocks:PortValidationFixptError, recordings)
             raise GraphError("PORT_TYPE_INVALID", where, "Unary Minus needs a signed input, got %s" % _tstr(ts[0]))
         if bt in ("Saturation", "Abs", "UnaryMinus"):
             ot = p.get("OutDataTypeStr", fc._SAME_INPUT)
             if ot == fc._SAME_INPUT:
                 return ts[0]
-            if bt == "UnaryMinus":  # Simulink's Unary Minus has no output data type parameter
+            if bt == "UnaryMinus":  # R2026b's Unary Minus has no output data type parameter
                 raise GraphError("UNSUPPORTED", where + ".OutDataTypeStr", "Unary Minus: the output type follows the input")
             if bt == "Abs" and str(ot).strip() in (fc._INHERIT_RULE, BACKPROP):
                 return self._abs_inherited_type(n, str(ot).strip(), ts[0], where + ".OutDataTypeStr")
@@ -10199,7 +13250,7 @@ class Design:
         pt = _fixdt(p["ParamDataTypeStr"], where)
         if pt is None:
             if str(p["ParamDataTypeStr"]).strip() == fc._SAME_INPUT:
-                # (host = ASIC) the
+                # recordings (42 models, host = ASIC): the
                 # parameter takes the input type; with the internal-rule output the output is the full-precision
                 # product (uint8 -> uint16, sfix8_En4 -> sfix16_En8, sfix16_En8 -> sfix32_En16, uint16 -> uint32).
                 # Recorded for 8- and 16-bit inputs; other widths refused. An overflowing gain first, as Simulink's
@@ -10207,7 +13258,7 @@ class Design:
                 if isinstance(it, (tuple, list)) and len(it) == 3:
                     _param_overflow(g, tuple(it), "design.blocks.%s.Gain" % n, "Gain %s: Gain in the input type "
                                     "('Inherit: Same as input')" % n, mode=self.pom)
-                    # (12- and 32-bit inputs, host and ASIC) the output is the
+                    # recordings (8 more widths: 12- and 32-bit inputs, host and ASIC): the output is the
                     # full-precision product as for 8 / 16 bits -- exact on ASIC, the native container on the host --
                     # which is the internal-rule output with this parameter type
                     if str(p.get("OutDataTypeStr", fc._INHERIT_RULE)).strip() == fc._INHERIT_RULE:
@@ -10223,18 +13274,37 @@ class Design:
                                                            str(p.get("SaturateOnIntegerOverflow", "off")),
                                                            bool(fc._asic(self.hw)), str(p["_ColGain"])])
                             in _matgain_domain()):
-                        # (Gain Matrix(K*u)) the parameter takes
+                        # recordings (Gain Matrix(K*u), 40 designs Simulink ran): the parameter takes
                         # the input type and the per-product rule casts into the explicit output -- the engine's rule
-                        # equals every verified step; only the verified tuples (engine/gain_same_domain.json). A
+                        # equals every recorded step; only the recorded tuples (engine/gain_same_domain.json). A
                         # matrix with rows is held to the exact tuple (rounding, saturation, shape) at its row Sums
                         # (_refuse_unrecorded, engine/matgain_domain.json); an m x 1 matrix on a scalar input has no
                         # row Sum, so its exact tuple is checked here
                         return tuple(it)
+                    if (not any(k in p for k in ("_MatGain", "_ColGain", "_GainVec"))
+                            and json.dumps([list(it), ot_s]) in _GAIN_SAME_SCALAR_EXPLICIT
+                            and str(p.get("RndMeth", "Floor")) == "Floor"
+                            and str(p.get("SaturateOnIntegerOverflow", "off")) == "off" and not fc._asic(self.hw)):
+                        # native recordings (scalar Gain, host, Floor, no saturation; 4 input types x 9 gains into
+                        # fixdt(1,32,16), and sfix8_En4 into fixdt(1,16,10)): the parameter takes the input type and
+                        # the product is cast into the explicit output as with that explicit parameter type
+                        return tuple(it)
+                if "_MatGain" in p and "_ColGain" not in p:
+                    return tuple(it)   # whether the matrix is answered: matgain_range.wide_rule
+                if n in getattr(self, "_bp_orig", {}) and not any(k in p for k in ("_MatGain", "_ColGain", "_GainVec")):
+                    # native grid BPO_1: a scalar Gain whose output type is back
+                    # propagated from a typed Outport (directly or through one Unit Delay) takes the input type as
+                    # its parameter type -- 155 designs twin-equal, every rounding, saturation, host and ASIC
+                    return tuple(it)
                 raise GraphError("UNSUPPORTED", where, "Gain %s: ParamDataTypeStr 'Inherit: Same as input' is recorded "
                                  "with the internal-rule output only; use the internal rule or an explicit parameter type"
                                  % n)
             if p["ParamDataTypeStr"] != fc._INHERIT_RULE:
                 raise _type_text_error(where + ".ParamDataTypeStr", p["ParamDataTypeStr"])
+            if tuple(it[:2]) == (0, 1):
+                raise GraphError("UNSUPPORTED", where, "Gain %s: ParamDataTypeStr 'Inherit: Inherit via internal rule' behind a one-bit "
+                                 "unsigned signal: Simulink gives the parameter a wider word there than the input's one bit, by a rule "
+                                 "not recorded; write ParamDataTypeStr as fixdt(s, w, f)" % n)
             gs = [g]
             if "_GainVec" in p:   # an element of a vector Gain: best precision of the whole vector
                 gs = [float(v) for v in str(p["_GainVec"]).strip().strip("[]").replace(",", " ").replace(";", " ").split()]
@@ -10247,7 +13317,7 @@ class Design:
 
     # ---- per-block integer kernels: f(list of input stored ints) -> output stored int (or 0/1)
     def tie_rank(self):
-        """Order in which Simulink reports events of the same step (as recorded):
+        """Order in which Simulink reports events of the same step (12 recorded designs):
         depth first from the Outports in port order, each block after its inputs taken in input-port order -- a
         branch feeding a lower-numbered Outport or Sum input comes first; delays do not pull in their inputs.
         Blocks feeding no Outport follow in execution order. {block: rank}"""
@@ -10281,6 +13351,7 @@ class Design:
               "lut_double_table": "a double table type (no integer steps for the C core)",
               "lut2d_bool": "a boolean input or output of a 2-D Lookup, which the C core does not take",
               "no_form": "a block type without a C-core form (Python path only)",
+              "lagrange_round1": "a Linear Lagrange fraction rounding to 1 in a class the recordings do not open",
               "slope": "a conversion from a slope type (a non-binary integrator slope), which the C core does not take",
               "mr_filter": "a multirate filter block (multirate designs run on the Python path)",
               "multirate": "a multirate block (multirate designs run on the Python path)",
@@ -10320,6 +13391,19 @@ class Design:
         k.reset = lambda: st.update(t=0)
         return k
 
+    def _lagrange_new(self, n):
+        """True for a Linear Lagrange table on ASIC / FPGA, or on the host with an input outside 8 .. 16 bits: by its types
+        now (self.lagrange_asic / self.lagrange_wide outlive a candidate of the word-length search)."""
+        if self.btype[n] != "Lookup1D" or self.params[n].get("InterpMethod") != "Linear Lagrange":
+            return False
+        ts = self._in_types(n)
+        return bool(fc._asic(self.hw) or ts and isinstance(ts[0], tuple) and
+                    fc.lut1d_lagrange_wide(self.params[n], tuple(ts[0])))
+
+    def _lagrange_lowered(self, n):
+        """True for such a table inside a lowered multirate design: it stays on the Python path there."""
+        return self._lagrange_new(n) and any(re.match(r"\x1een\d+_\d+$", x) for x in self.names)
+
     def _vm_need(self, n, ok, why):
         """self.vm_ok &= ok, remembering the first block and cause that turned the C core off."""
         if not ok and self.vm_ok:
@@ -10328,7 +13412,41 @@ class Design:
 
     @_guard_block
     def _kernel(self, n):
-        k = self._kernel_core(n)
+        if self.btype[n] == "DiscreteIntegrator":
+            before = self.vm_ok, getattr(self, "vm_why", None), self.vm_fast
+            k, step = self._dti_wide_after(n, self._in_types(n), lambda: self._kernel_before_wide(n))
+            if step is not None:
+                # nothing of a form the engine's own rules began before they refused stays
+                self.vm_ok, self.vm_why, self.vm_fast = before
+                self.vm.pop(n, None)
+                self.vm_dly.pop(n, None)
+                self._vm_dti_wide(n, step)
+                return step
+            return k
+        return self._kernel_before_wide(n)
+
+    def _kernel_before_wide(self, n):
+        was = self.vm_ok, getattr(self, "vm_why", None)
+        if n in getattr(self, "narrow", ()):
+            k = self._narrow_form(n, self._in_types(n)) or self._irule_form(n, self._in_types(n))
+        else:
+            k, step = self._narrow_after(n, self._in_types(n), lambda: self._kernel_core(n))
+            k = step or k
+        if n in getattr(self, "narrow", ()):
+            self.vm.pop(n, None)
+            irule = getattr(k, "irule", None)
+            if irule is not None:
+                self.vm_ok, self.vm_why = was   # what the refused own form said of the C core is void
+                self._vm_irule(n, *irule)
+                why = None
+            else:
+                why = self._vm_narrow(n, k)
+            if irule is not None:
+                pass
+            elif why is None:   # (what this engine's own rule, which refused the block, noted against the C core is void)
+                self.vm_ok, self.vm_why = was
+            else:
+                self._vm_need(n, False, why)
         if n in getattr(self, "gated", {}):
             P, o, en, _cnt = self.gated[n]
             new = []
@@ -10368,12 +13486,13 @@ class Design:
             raise GraphError("PORT_TYPE_INVALID", where, "AllPortsSameDT is on but the ports have different types "
                              "(inputs %s, output %s)" % (", ".join(_tstr(t) for t in ts), _tstr(ot)))
         if len(set(data_ts)) > 1 and bt not in INTERNAL_TYPES + ("BitConcat",):
-            # the engine's internal blocks (Hold / Gate; MLFn / HDLFIRCore / NCOCore cores, whose ports carry data
+            # the labs' internal blocks (Hold / Gate; recorded MLFn / HDLFIRCore / NCOCore cores, whose ports carry data
             # and boolean valid / enable by design), and Bit Concat, whose inputs of different types are its recorded
             # use (inputs of 1 .. 40 bits, boolean among them, in one block)
             pname, dflt = SAME_DT_PARAM.get(bt, (None, None))
             if bt == "BitwiseOperator":
-                # no same-type parameter -- Simulink always requires one input type (SimulinkFixedPoint:util:fxpBitOpInTypeIncompatible)
+                # no
+                # parameter -- Simulink always requires one input type (SimulinkFixedPoint:util:fxpBitOpInTypeIncompatible)
                 raise GraphError("PORT_TYPE_INVALID", where, "Bitwise Operator inputs of different types %s "
                                  "(SimulinkFixedPoint:util:fxpBitOpInTypeIncompatible)" % ", ".join(_tstr(t) for t in data_ts))
             if pname is None:
@@ -10401,7 +13520,7 @@ class Design:
             self._vm_need(n, False, "mr_filter")
             return None
         if bt in ("BitSlice", "BitConcat", "BitShift", "BitRotate", "BitSet", "BitClear"):
-            # (Bit Set / Clear: BITW; Bit Rotate: Python path only) Python kernel; Bit Shift and Bit Slice also as existing C-core instructions (SHIFT wraps a left
+            # recordings (Bit Set / Clear: BITW; Bit Rotate: Python path only): Python kernel; Bit Shift and Bit Slice also as existing C-core instructions (SHIFT wraps a left
             # shift into the type and shifts right arithmetically; EXTR takes a bit field of the sign-extended
             # stored integer), Bit Concat stays on the Python path
             import fxhdl
@@ -10472,18 +13591,19 @@ class Design:
                     ic = 0.0
                 else:
                     raise
-            # (default diagnostics) a multirate Downsample with SampleOffset 0 never outputs its initial condition
-            # and Simulink does not check it. In single-rate mode Simulink does stop (fxpParameterOverflow); the
-            # normal check (which honours ParameterOverflowMsg) applies
+            # recordings (default diagnostics): a multirate Downsample with SampleOffset 0 never outputs its
+            # initial condition and Simulink does not check it. recordings: in single-rate mode Simulink does stop
+            # (fxpParameterOverflow, 82 / 82) -- recordings graph 19 had been recorded with ParameterOverflowMsg
+            # 'none' (the regression check.m), so it saturated there; the normal check (which honours that setting) applies
             unused_ic = bt == "Downsample" and str(p.get("SampleOffset", "0")).strip() in ("0", "0.0") and \
                 (str(p.get("RateOptions", "Allow multirate processing")).strip() == "Allow multirate processing" or
                  # factor 1, single-rate, offset 0, IC -129 on int8 -- Simulink runs
                  # (the output is the input); it had been refused as "Simulink stops"
                  str(fxnum.canonical(str(p.get("DownsamplingFactor", "2")), "int")) == "1")
             if bt == "RateTransition" and not any("[" in str(self.params[m].get("SampleTime", "")) for m in self.names):
-                # fast to slow, an input without
+                # recordings (recorded): fast to slow, an input without
                 # an offset -- the initial condition is never output and Simulink runs a value beyond the type
-                # (Deterministic on or off); slow to fast uses it and Simulink stops. Answered fast to slow
+                # (Deterministic on or off); slow to fast (rtic05) uses it and Simulink stops. Answered fast to slow
                 try:
                     import fxmultirate as _M
                     per_ = _M.rates(self)
@@ -10500,15 +13620,15 @@ class Design:
             return None
         if bt in ("Outport",):
             if ts and ts[0] != BOOL:
-                # (e.g. ufix128 through an Outport) a word the C core cannot hold failed with
+                # recorded (recordings show, ufix128 through an Outport): a word the C core cannot hold failed with
                 # CORE_FAILED "value outside its type" on the default path; such designs now run on the Python path
                 self._vm_need(n, ts[0][1] + 1 <= VM_BITS, "width")
                 self.vm_fast &= ts[0][1] + 1 <= FAST_BITS
             self.vm[n] = ("COPY", [n] + self.src[n], "")
             return lambda v: v[0]
         if bt in DELAYS:
-            # initial condition quantised to the input type like a block parameter (nearest, saturate;
-            # Delay / Unit Delay)
+            # initial condition quantised to the input type like a block parameter (nearest, saturate):
+            # recordings (Delay / Unit Delay)
             ic = _real(p["InitialCondition"], where + ".InitialCondition")
             if ot != BOOL:
                 _param_overflow(ic, ot, where + ".InitialCondition", "%s %s: InitialCondition" % (bt, n), mode=self.pom, notes=getattr(self, "param_notes", None))
@@ -10550,7 +13670,8 @@ class Design:
                         raise GraphError("BAD_TYPE", where + "." + k_, "%r is not an inheritance rule of the Discrete "
                                          "FIR %s (%s)" % (v_, k_, " / ".join(repr(x) for x in ok_)))
                 if fc._asic(self.hw) and ts[0] != BOOL:
-                    # both rules are verified on the host only -- refused on ASIC/FPGA
+                    # review of the recordings fixes: both rules were recorded on the host only; the
+                    # ASIC sets hold neither shape -- refused on ASIC/FPGA
                     nco = len(fc._dfir_coefs(p))
                     if nco == 1:
                         raise GraphError("UNSUPPORTED", where + ".Coefficients", "Discrete FIR with one coefficient on "
@@ -10568,16 +13689,18 @@ class Design:
                 if fc._asic(self.hw) and fs_ != "Direct form" and (
                         p["AccumDataTypeStr"] == fc._INHERIT_RULE or
                         (fs_ != "Direct form transposed" and p["TapSumDataTypeStr"] == fc._INHERIT_RULE)):
-                    raise GraphError("UNSUPPORTED", where, "Discrete FIR %s on ASIC/FPGA hardware: the inherited "
-                                     "accumulator / tap-sum rules are only observed for the direct form there; use "
-                                     "explicit types" % fs_)
+                    why_ = _dfir_tr_asic_why(p, ts[0]) if fs_ == "Direct form transposed" else "structure %s" % fs_
+                    if why_:
+                        raise GraphError("UNSUPPORTED", where, "Discrete FIR %s on ASIC/FPGA hardware: the inherited "
+                                         "accumulator / tap-sum rules are only observed for the direct form there "
+                                         "(and for the recorded transposed span); use explicit types (%s)" % (fs_, why_))
                 try:
                     fc._dfir_initial_states(p, ts[0] if ts[0] != BOOL else (0, 8, 0), len(fc._dfir_coefs(p)))
                 except ValueError as e:
                     raise GraphError("BAD_PARAM", where + ".InitialStates", str(e))
                 if str(p.get("CoefDataTypeStr", "Inherit")).strip().startswith("Inherit") and \
                         all(c == 0 for c in fc._dfir_coefs(p)):
-                    # with every
+                    # recordings (8 of 8): with every
                     # coefficient 0 the inherited coefficient type is Simulink's own (sfix16_En15 input -> output
                     # sfix32_En1015), not the engine's -- not modelled, refused
                     raise GraphError("UNSUPPORTED", where + ".Coefficients", "Discrete FIR %s: every coefficient is 0 with "
@@ -10618,13 +13741,18 @@ class Design:
             self._emit_route(n, route, ts, ot)
             return _FxKernel(self, n, route, ts, ot)
         if bt == "RelationalOperator" and BOOL in ts:
-            # (host and ASIC) a boolean input is
+            # recordings (40 designs, host and ASIC): a boolean input is
             # compared as the number 0 / 1, exactly, against a boolean or a fixed-point signal of up to 32 bits (no
-            # lossy cast, whatever the fraction lengths and RndMeth)
+            # lossy cast, whatever the fraction lengths and RndMeth; 480 / 480 steps)
             o_ = [t for t in ts if t != BOOL]
             if o_ and o_[0][1] > 32:
                 raise GraphError("UNSUPPORTED", where, "Relational Operator %s: a boolean compared with %s; recorded "
                                  "against fixed-point signals of up to 32 bits only -- convert the boolean with a Data "
+                                 "Type Conversion first" % (n, _tstr(o_[0])))
+            if o_ and self.words and abs(o_[0][2]) >= 32:
+                # (native, 80 of 80 such requests differ from the exact comparison; under 32, and on ASIC / FPGA, none does)
+                raise GraphError("UNSUPPORTED", where, "Relational Operator %s: a boolean compared with %s, 32 or more fraction bits away from it: "
+                                 "on this hardware Simulink compares in a type that does not hold both -- convert the boolean with a Data "
                                  "Type Conversion first" % (n, _tstr(o_[0])))
             ts = [(0, 8, 0) if t == BOOL else t for t in ts]
             op = p["Operator"]
@@ -10695,8 +13823,8 @@ class Design:
             self.vm[n] = ("PROD", [n, self.src[n][0], self.src[n][1]], ct)
             return lambda v: cast(v[0] * v[1], ff, s, w, f, fm)
         if bt == "DataTypeConversion" and self.src[n] and self.src[n][0] in getattr(self, "slope_types", {}):
-            # a slope-typed integrator into the verified conversion (sfix8_S1p5 to sfix16_En4, Floor and Nearest
-            # equal): the real value stored * slope, exact in the output type here -- the span admits
+            # a slope-typed integrator into the recorded conversion (recordings: sfix8_S1p5 to sfix16_En4, Floor
+            # and Nearest equal): the real value stored * slope, exact in the output type here -- the span admits
             # only that cell; Python path
             m_ = self.slope_types[self.src[n][0]] * Fraction(2) ** f
             lo_, hi_ = (-(1 << (ts[0][1] - 1)), (1 << (ts[0][1] - 1)) - 1) if ts[0][0] else (0, (1 << ts[0][1]) - 1)
@@ -10783,9 +13911,12 @@ class Design:
             self._vm_need(n, ok1 and ok2, "width")
             self.vm[n] = ("SUM", [n], (len(ts), -1 if first is None else first, acc_ct, out_ct, parts))
             return k_sum
+        if bt == "MinMax" and n in getattr(self, "minmax_new", ()):
+            return self._minmax_new_kernel(n, [tuple(t_) for t_ in ts], tuple(ot), fm)
         if bt == "MinMax":
             rnd_, sat_ = str(p.get("RndMeth", "Floor")), str(p.get("SaturateOnIntegerOverflow", "off"))
             why = fc.minmax_unresolved(ts, ot, self.words, fm["rm"]) or fc.minmax_wide_unobserved(ts, ot, self.words) \
+                or None if p.get("_MM3_ALL") == "1" else fc.minmax_wide_unobserved(ts, ot, self.words) \
                 or fc.minmax_capped_wrap(ts, ot, self.words, fm["om"], rnd_, p.get("Function")) or \
                 (None if self.words and fc.minmax_frac_match_span(  # recorded settings, fxcore.MM3F_TUPLES
                     ts, ot, self.words, rnd_, sat_, p.get("Function")) else fc.minmax_mixed_sign_many(
@@ -10798,14 +13929,15 @@ class Design:
                 raise GraphError("BAD_PARAM", where + ".Function", "min or max")
             pick = min if p["Function"] == "min" else max
             coarse = bool(self.words) and fc.coarse_minmax_type(ts, ot, self.words, p) is not None
-            if not fc._asic(self.hw) and (coarse or fc.minmax_signed_chain_span(
+            if not fc._asic(self.hw) and (coarse or p.get("_MM3") == "1" or fc.minmax_signed_chain_span(
                     ts, ot, self.words, rnd_, sat_, p["Function"]) or fc.minmax_frac_match_span(
                     ts, ot, self.words, rnd_, sat_, p["Function"])):
                 # the coarse span: the common grid fixdt(1,32,K) at every step (fxcore.minmax_coarse_types);
                 # elsewhere pairwise chain with intermediate types (fxcore.minmax_chain_types; exact when an input has
                 # the output's fraction, fxcore.minmax_host_types); in the C core a two-input MINMAX per step into a
                 # hidden slot
-                chain = fc.minmax_coarse_types(ts, ot, self.words, p) if coarse else fc.minmax_host_types(ts, ot)
+                chain = fc.minmax3_chain(ts, ot, self.words) if p.get("_MM3") == "1" else \
+                    fc.minmax_coarse_types(ts, ot, self.words, p) if coarse else fc.minmax_host_types(ts, ot)
                 self.vm[n] = self._mm_chain_ops(n, ts, chain, ot, fm, p, n)
                 pk2 = lambda a, b: pick(a, b)
                 return lambda v: cast(*fc.minmax_chain_eval(list(v), fls, chain, fm, pk2), s, w, f, fm)
@@ -10860,7 +13992,7 @@ class Design:
  are checked after the run (_assertions)."""
         if (getattr(self, "hdl_info", None) or {}).get("es_kernels"):
             import fxhdl
-            fxhdl.es_kernel_check(self.hdl_info)
+            fxhdl.es_kernel_check(self.hdl_info)   # recordings (recorded)
         asserts = (getattr(self, "hdl_info", None) or {}).get("assertions") or []
         guards = (getattr(self, "hdl_info", None) or {}).get("valid_guards") or []
         if not asserts and not guards:
@@ -10914,10 +14046,10 @@ class Design:
         return logs
 
     def sat_cast_quiet(self):
-        """Saturation blocks whose cast into the explicit output type is not an overflow event.
+        """recordings: Saturation blocks whose cast into the explicit output type is not an overflow event.
         The engine casts before the clamp; with both limits inside the output type the clamp leaves a
-        value of the type and Simulink counts no saturation there. With a limit outside the type the cast is still
-        counted (not verified)."""
+        value of the type and Simulink counts no saturation there (recordings-free native evidence: recordings,
+        0 events against the engine's 768). With a limit outside the type the cast is still counted (not recorded)."""
         quiet = set()
         for n in self.names:
             t = self.otype.get(n)
@@ -10959,10 +14091,12 @@ class Design:
         """run() that also counts, per block, the values that left a quantisation point's type -- its output and its
         internal ones (accumulator, product, cast) -- wrapped or saturated, with the first step of each, and the
         block's output range. Python path only. Returns (logs, {block: record})."""
-        cur = {"n": None, "t": 0}
+        global CURRENT
+        cur = CURRENT = {"n": None, "t": 0}   # (which block computes)
         ev = {}
         quiet = self.sat_cast_quiet()
-        orig, orig_div0 = fc._overflow, fc._div0
+        orig, orig_div0, orig_lim = fc._overflow, fc._div0, fc._lut_fraction_limited
+        orig_fall = fc._lut_falling_term_wrapped
         EMPTY = {"wraps": 0, "saturations": 0, "first_wrap_step": None, "first_saturation_step": None,
                  "divisions_by_zero": 0, "first_division_by_zero_step": None}
 
@@ -10976,6 +14110,22 @@ class Design:
                 if e["first_division_by_zero_step"] is None:
                     e["first_division_by_zero_step"] = cur["t"]
 
+        def limited():
+            if cur["n"] is None:
+                return
+            if cur["n"] in gated:
+                held.append((cur["n"], cur["t"], "fraction_limited"))
+            else:
+                _note_fraction_limited(ev.setdefault(cur["n"], dict(EMPTY)), 1, cur["t"])
+
+        def falling():
+            if cur["n"] is None:
+                return
+            if cur["n"] in gated:
+                held.append((cur["n"], cur["t"], "falling_term_wrapped"))
+            else:
+                _note_falling_term(ev.setdefault(cur["n"], dict(EMPTY)), cur["t"])
+
         gated = self.es_gated()
         held = []   # (block, step, kind) of a block inside a Classic enabled subsystem, kept if enabled at that step
 
@@ -10988,23 +14138,42 @@ class Design:
                     return orig(n_, s_, wl, om)
                 e = ev.setdefault(cur["n"], dict(EMPTY))
                 e[kind + "s"] += 1
+                if fc.LUT_OUTPUT_CAST[0]:
+                    _note_output_cast(e, cur["t"])
+                elif fc.LUT_SILENT_CAST[0]:
+                    e["silent_cast_wraps"] = e.get("silent_cast_wraps", 0) + 1
+                    if fc.LUT_SILENT_CAST[0] == "start":
+                        e["start_cast_wraps"] = e.get("start_cast_wraps", 0) + 1
+                elif fc.LUT_PRESS_CAST[0]:
+                    k_ = fc.LUT_PRESS_CAST[0]
+                    e[k_] = e.get(k_, 0) + 1
+                    e.setdefault("first_" + k_ + "_step", cur["t"])
                 if e["first_%s_step" % kind] is None:
                     # a Discrete-Time Integrator computes at step t the state its update of step t - 1 produced
                     e["first_%s_step" % kind] = cur["t"] - (1 if self.btype[cur["n"]] == "DiscreteIntegrator" and
-                                                            fc.dti_method(self.params[cur["n"]]) == "FE" else 0)
+                                                            fc.dti_method(self.params[cur["n"]]) == "FE" and
+                                                            cur["n"] not in getattr(self, "dti_wide", ()) else 0)
             return orig(n_, s_, wl, om)
 
         rng = {}
         names = [n for n in self.order if self.btype[n] not in ("Inport", "Outport")]
         wanted = list(dict.fromkeys(list(record) + names + sorted(set(gated.values()))))
-        fc._overflow, fc._div0 = counting, div0
+        fc._overflow, fc._div0, fc._lut_fraction_limited = counting, div0, limited
+        fc._lut_falling_term_wrapped = falling
         try:
             logs = self._run_traced(inputs, nsteps, wanted, cur)
         finally:
-            fc._overflow, fc._div0 = orig, orig_div0
+            fc._overflow, fc._div0, fc._lut_fraction_limited = orig, orig_div0, orig_lim
+            fc._lut_falling_term_wrapped = orig_fall
         for n, t, kind in held:
             if logs[gated[n]][t]:
                 e = ev.setdefault(n, dict(EMPTY))
+                if kind == "fraction_limited":
+                    _note_fraction_limited(e, 1, t)
+                    continue
+                if kind == "falling_term_wrapped":
+                    _note_falling_term(e, t)
+                    continue
                 e["divisions_by_zero" if kind == "division_by_zero" else kind + "s"] += 1
                 if e["first_%s_step" % kind] is None:
                     e["first_%s_step" % kind] = t
@@ -11021,12 +14190,7 @@ class Design:
             if isinstance(t, tuple) and vs:
                 def real(x, f_=t[2], sl_=getattr(self, "slope_types", {}).get(n)):
                     # exact scaling first: a huge stored integer overflows float; a slope type by its slope
-                    try:
-                        if sl_ is not None:
-                            return float(x * sl_)
-                        return float(Fraction(x) / (Fraction(2) ** f_)) if f_ >= 0 else float(x * (1 << -f_))
-                    except OverflowError:
-                        return 1.7976931348623157e308 if x > 0 else -1.7976931348623157e308
+                    return exact_value(Fraction(x) * (Fraction(sl_) if sl_ is not None else Fraction(2) ** -f_))
                 r["min"], r["max"] = real(min(vs)), real(max(vs))
                 r["stored_min"], r["stored_max"] = min(vs), max(vs)
             elif t == BOOL and vs:
@@ -11045,7 +14209,7 @@ class Design:
         names = [n for n in self.order if self.btype[n] not in ("Inport", "Outport")]
         wanted = list(dict.fromkeys(list(record) + names + sorted(set(self.es_gated().values()))))
         if any(isinstance(v, tuple) and v and v[0] in CORE_PY_DIAG_OPS for v in self.vm.values()):
-            # the instructions the C core runs for speed keep diagnostics on the Python reference
+            # the instructions moved to the C core for speed keep diagnostics on the Python reference
             self.c_fallback = True
             return self.run_diagnostics(inputs, nsteps, record)
         try:
@@ -11055,16 +14219,18 @@ class Design:
         # lookup blocks: the C core folds some of their casts into compile-time tables (a Flat / Nearest lookup selects an entry
         # already cast into the output type, so its run-time cast never executes there): their events are counted by
         # the Python kernel itself on the inputs the C run logged -- the reference's own count by construction
-        # (also the linear forms: the C kernel clamps a fraction that rounds to 1 by hand, not through a counted cast)
+        # (also the linear forms: the C kernel clamps a fraction that rounds to 1 by hand, not through a counted cast --
+        # in the regression check)
         # also the blocks whose event rules are the Python kernel's own: a Discrete-Time Integrator (events at the step
         # of the state update) and the counters (a designed wrap is not an event) -- replayed in step order, state
-        # reset first
+        # reset first (the regression check recordings)
         # and the blocks inside a Classic enabled subsystem: replayed the same way, their events counted on the steps
         # the subsystem's enable is true only (es_gated)
         gated = self.es_gated()
         folded = [n for n in names if self.btype[n] in ("Lookup1D", "Lookup2D", "LookupND", "DiscreteIntegrator",
                                                         "CounterFreeRunning", "CounterLimited", "Prelookup",
-                                                        "PrelookupF", "InterpolationUsingPrelookup") or n in gated]
+                                                        "PrelookupF", "InterpolationUsingPrelookup", "BitShift")
+                  or n in gated or self._shift_beyond_core(n)]   # (F6: Simulink reports no wrap for a Bit Shift)
         ev = {}
         if folded:
             cur = {"n": None, "t": 0}
@@ -11077,9 +14243,20 @@ class Design:
                     e = ev.setdefault(cur["n"], dict(EMPTY))
                     kind = "saturation" if om == "Saturate" else "wrap"
                     e[kind + "s"] += 1
+                    if fc.LUT_OUTPUT_CAST[0] and cur["n"] not in gated:
+                        _note_output_cast(e, cur["t"])
+                    elif fc.LUT_SILENT_CAST[0] and cur["n"] not in gated:
+                        e["silent_cast_wraps"] = e.get("silent_cast_wraps", 0) + 1
+                        if fc.LUT_SILENT_CAST[0] == "start":
+                            e["start_cast_wraps"] = e.get("start_cast_wraps", 0) + 1
+                    elif fc.LUT_PRESS_CAST[0] and cur["n"] not in gated:
+                        k_ = fc.LUT_PRESS_CAST[0]
+                        e[k_] = e.get(k_, 0) + 1
+                        e.setdefault("first_" + k_ + "_step", cur["t"])
                     if e["first_%s_step" % kind] is None:
                         e["first_%s_step" % kind] = cur["t"] - (1 if self.btype[cur["n"]] == "DiscreteIntegrator" and
-                                                                fc.dti_method(self.params[cur["n"]]) == "FE" else 0)
+                                                                fc.dti_method(self.params[cur["n"]]) == "FE" and
+                                                            cur["n"] not in getattr(self, "dti_wide", ()) else 0)
                 return orig(n_, s_, wl, om)
 
             orig_div0 = fc._div0
@@ -11094,9 +14271,15 @@ class Design:
                         e["first_division_by_zero_step"] = cur["t"]
                 return orig_div0()
 
+            orig_fall = fc._lut_falling_term_wrapped
+
+            def falling():   # counted here like every other event of a lookup's stages on a C run
+                if cur["n"] is not None and (cur["n"] not in gated or logs[gated[cur["n"]]][cur["t"]]):
+                    _note_falling_term(ev.setdefault(cur["n"], dict(EMPTY)), cur["t"])
+
             def val_of(x, t):
                 return inputs[x][t] if self.btype[x] == "Inport" else logs[x][t]
-            fc._overflow, fc._div0 = counting, div0
+            fc._overflow, fc._div0, fc._lut_falling_term_wrapped = counting, div0, falling
             try:
                 for n in folded:
                     cur["n"] = n
@@ -11106,10 +14289,15 @@ class Design:
                         cur["t"] = t
                         self.kern[n]([val_of(x, t) for x in self.src[n]])
             finally:
-                fc._overflow, fc._div0 = orig, orig_div0
+                fc._overflow, fc._div0, fc._lut_falling_term_wrapped = orig, orig_div0, orig_fall
                 cur["n"] = None
-            counts = {sl: c for sl, c in counts.items() if _slot_owner(self, byslot.get(sl)) not in folded}
+            counts = {sl: c for sl, c in counts.items() if _slot_owner(self, byslot.get(sl)) not in folded or
+                      isinstance(byslot.get(sl), FractionLimit)}
         for sl, (w, sa, fw, fs, dz, fdz) in counts.items():
+            if isinstance(byslot.get(sl), FractionLimit):   # counted by the C core itself (fraction_limit_checks)
+                if sa:
+                    _note_fraction_limited(ev.setdefault(byslot[sl].block, dict(EMPTY)), sa, fs)
+                continue
             n = _slot_owner(self, byslot.get(sl))
             if n is None:
                 raise GraphError("CORE_FAILED", "core", "internal error: diagnostics for an unknown slot")
@@ -11127,6 +14315,22 @@ class Design:
                 if e["first_division_by_zero_step"] is None or fdz < e["first_division_by_zero_step"]:
                     e["first_division_by_zero_step"] = fdz
         return {n: logs[n] for n in record}, self._diag_records(names, logs, ev, EMPTY)
+
+    def _shift_beyond_core(self, n):
+        """F3: a Shift Arithmetic left shift whose word and shift together pass 126 bits: the C core's SHIFT drops
+        the bits above 128 (a shift of 127 or more gives 0) before its overflow test, so it counts no wrap where
+        Simulink warns; its events are counted by the Python kernel (replayed like the folded blocks)"""
+        p = self.params[n]
+        if self.btype[n] != "ShiftArithmetic" or str(p.get("BitShiftNumberSource", "Dialog")) == "Input port":
+            return False
+        try:
+            k = int(p["BitShiftNumber"])
+        except (KeyError, TypeError, ValueError):
+            return False
+        d = p.get("BitShiftDirection")
+        t = self.otype.get(self.src[n][0]) if self.src.get(n) else None
+        left = d == "Left" or (d == "Bidirectional" and k < 0)
+        return bool(left and isinstance(t, tuple) and t[1] + abs(k) > 126)
 
     def _run_traced(self, inputs, nsteps, record, cur):
         """run() with cur["n"] / cur["t"] set to the block and step being evaluated."""
@@ -11297,7 +14501,7 @@ class Design:
                         rm_ = str(p_.get("ExternalReset", "None")).strip()
                         if rm_ not in ("None", "none"):
                             hist_.setdefault("r", []).append(val[self.src[n][2]])
-                        # (clamped; PreventDirectFeedthrough / Rising reset: fxcore.delayport_source)
+                        # (clamped, D; PreventDirectFeedthrough / Rising reset: fxcore.delayport_source, recordings)
                         rh_ = hist_.get("r", [])
                         last_ = None
                         if rm_ == "Rising":
@@ -11617,7 +14821,7 @@ CORE = os.path.join(HERE, "fxgraph_core")
 OPCODE = {"GAIN": 1, "PROD": 2, "CAST": 3, "SAT": 4, "UN": 5, "REL": 6, "SUM": 7, "MINMAX": 8, "COPY": 9,
           "CONST": 10, "SHIFT": 11, "LOGIC": 12, "SWITCH": 13, "MPSW": 14, "PRODN": 15, "BITW": 16, "EXTR": 17,
           "LUT": 18, "LUTL": 19, "LUT2": 20, "PSHIFT": 21, "DEN": 22, "DPORT": 23, "IPL": 30, "PLK": 31, "RSQRT16": 32,
-          "LUTN": 33, "MMCHK": 40}
+          "LUTN": 33, "LUTS": 34, "LUTE": 35, "LUTV": 36, "LAGR": 37, "LAGA": 38, "MMCHK": 40}
 
 
 def _fmt_ins(n, entry, slot):
@@ -11675,6 +14879,33 @@ def _fmt_ins(n, entry, slot):
             OPCODE[op], slot[sl[0]], mode, dims, F, rm, sat, mag, ulast, tsh, it[0], it[1], outc,
             " ".join("%d %d %d" % x for x in dimf), " ".join(str(slot[x]) for x in sl[1:]),
             " ".join(" ".join(map(str, b)) for b in bints), " ".join(map(str, tab)))
+    if op == "LAGR":
+        F, ft, rm, outc, bints, tints = rest
+        return "%d %d %d %d %d %d %d %s %s %s" % (OPCODE[op], slot[sl[0]], slot[sl[1]], len(bints), F, ft, rm, outc,
+                                                 " ".join(map(str, bints)), " ".join(map(str, tints)))
+    if op == "LAGA":
+        F, ft, fo, rm, sat, last, outc, lastc, bints, tints = rest
+        return "%d %d %d %d %d %d %d %d %d %d %s %s %s %s" % (
+            OPCODE[op], slot[sl[0]], slot[sl[1]], len(bints), F, ft, fo, rm, sat, last, outc, lastc,
+            " ".join(map(str, bints)), " ".join(map(str, tints)))
+    if op == "LUTV":
+        mode, dims, F, mag, s_, w_, dimf, bints, tab = rest
+        return "%d %d %d %d %d %d %d %d %s %s %s %s" % (
+            OPCODE[op], slot[sl[0]], mode, dims, F, mag, s_, w_, " ".join("%d %d %d" % x for x in dimf),
+            " ".join(str(slot[x]) for x in sl[1:]), " ".join(" ".join(map(str, b)) for b in bints),
+            " ".join(map(str, tab)))
+    if op == "LUTE":
+        dims, F, rm, sat, ult, mag1, mag2, it, tf, stw, outc, dimf, bints, tab = rest
+        return "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %s %s %s %s %s" % (
+            OPCODE[op], slot[sl[0]], dims, F, rm, sat, ult, mag1, mag2, it[0], it[1], it[2], tf, stw, outc,
+            " ".join("%d %d %d" % x for x in dimf), " ".join(str(slot[x]) for x in sl[1:]),
+            " ".join(" ".join(map(str, b)) for b in bints), " ".join(map(str, tab)))
+    if op == "LUTS":
+        s_, w_, f_, sat, rm, bits, tf, mag0, ovstep, ulim, last, shape, axes, tab = rest
+        return "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %s %s %s" % (
+            OPCODE[op], slot[sl[0]], s_, w_, f_, sat, rm, bits, tf, mag0, ovstep, ulim, last, shape[0], shape[1],
+            shape[2], " ".join(str(slot[x]) for x in sl[1:]), " ".join(" ".join(map(str, a)) for a in axes),
+            " ".join(map(str, tab)))
     if op == "IPL":
         dims, mode, shp, ffs, it, ot, mag, tab = rest
         return "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %s %s" % (
@@ -11739,7 +14970,7 @@ def _shift_factor(p):
 
 def _const_double(p):
     """The ideal (double) reference value of a Constant. A value written fi(v, s, w, f) is the fi object's value --
-    v quantised (nearest, saturating) -- as a double-override run of the model would hold it (previously
+    v quantised (nearest, saturating) -- as a double-override run of the model would hold it (error review
     the reference used v itself, so fi(0.1,1,8,4) was 0.1 against the design's 0.125 and the difference
     0.025 was charged to every plan as an error no word length can remove)."""
     v = p["Value"].strip()
@@ -11825,7 +15056,7 @@ def _vm_double_one(d, n, slot, ins, dly):
             ins.append("12 %d %d %d %s" % (me, code, len(src), " ".join(map(str, src))))
         elif bt in ("CompareToConstant", "CompareToZero"):
             c = slot[_hid(n, "c")]
-            ins.append("10 %d %r" % (c, fc._const_value(p["const"]) if bt == "CompareToConstant" else 0.0))
+            ins.append("10 %d %r" % (c, float(fc._const_value(p["const"])) if bt == "CompareToConstant" else 0.0))
             ins.append("6 %d %d %d %d" % (me, src[0], c, RELCODE[p["relop"]]))
         elif bt == "Hold":
             hd = slot[_hid(n, "hd")]
@@ -11874,7 +15105,7 @@ def _vm_double_one(d, n, slot, ins, dly):
             ins.append("7 %d %d %s" % (me, len(coefs), " ".join("%d 1" % slot[_hid(n, "p%d" % k)]
                                                                for k in range(len(coefs)))))
         elif bt in ("CounterLimited", "CounterFreeRunning"):
-            h = {t: slot[_hid(n, t)] for t in HIDDEN_PARTS[bt]}
+            h = {t: slot[_hid(n, t)] for t in HIDDEN_P4B2[bt]}
             ins += ["10 %d 1.0" % h["one"], "10 %d %r" % (h["lim"], float(_counter_limit(d, n))), "10 %d 0.0" % h["zero"],
                     "6 %d %d %d %d" % (h["eq"], me, h["lim"], RELCODE["=="]),
                     "7 %d 2 %d 1 %d 1" % (h["inc"], me, h["one"]),
@@ -11889,7 +15120,7 @@ def _vm_double_one(d, n, slot, ins, dly):
                                              p.get("InitialConditionSource", "internal") != "internal"):
             raise GraphError("UNSUPPORTED", "design.blocks." + n, "no C double form (Python path)")
         elif bt == "DiscreteIntegrator":
-            h = {t: slot[_hid(n, t)] for t in HIDDEN_PARTS[bt]}
+            h = {t: slot[_hid(n, t)] for t in HIDDEN_P4B2[bt]}
             rec = d.param_record(n)
             ins += ["1 %d %d %r" % (h["inc"], src[0], float(rec.gain)), "7 %d 2 %d 1 %d 1" % (h["sum"], me, h["inc"])]
             if rec.limits is not None:
@@ -11898,7 +15129,7 @@ def _vm_double_one(d, n, slot, ins, dly):
                 ins.append("9 %d %d" % (h["nxt"], h["sum"]))
             dly.append("%d %d %r" % (me, h["nxt"], rec.ic))
         elif bt == "Signum":
-            h = {t: slot[_hid(n, t)] for t in HIDDEN_PARTS[bt]}
+            h = {t: slot[_hid(n, t)] for t in HIDDEN_P4B2[bt]}
             ins += ["10 %d 0.0" % h["zero"], "6 %d %d %d %d" % (h["pos"], src[0], h["zero"], RELCODE[">"]),
                     "6 %d %d %d %d" % (h["neg"], src[0], h["zero"], RELCODE["<"]),
                     "7 %d 2 %d 1 %d -1" % (me, h["pos"], h["neg"])]
@@ -11927,16 +15158,16 @@ def _vm_double_one(d, n, slot, ins, dly):
 
 
 def _valid_guards(d, logs):
-    """An HDL NCO with LUTCompress on lowered to engine blocks (engine/fxhdl.py nco_lower) is
-    verified with valid always 1 only; a run whose valid has a 0 is refused (UNSUPPORTED), as its Python core does
-    (engine/fxhdlnco.py, the valid-gap settings)."""
+    """An HDL NCO with LUTCompress on lowered to engine blocks (engine/fxhdl.py nco_lower) was
+    recorded with valid always 1 only; a run whose valid has a 0 is refused (UNSUPPORTED), as its Python core does
+    (engine/fxhdlnco.py LUTC_GAPS)."""
     for owner, o in (getattr(d, "hdl_info", None) or {}).get("valid_guards") or []:
         bad = [k for k, v in enumerate(logs.get(o) or []) if v == 0]
         if bad:
             raise GraphError("UNSUPPORTED", "design.blocks." + owner, "valid is 0 at step %d: with LUTCompress 'on' "
                              "valid gaps were recorded only with a ufix32 increment port into a 32-bit accumulator, "
                              "Sine and cosine, no other feature, quantiser 12 into 18/16 and 16 into 16/14; "
-                             "every other LUTCompress-on setting has valid "
+                             "every other LUTCompress-on recording has valid "
                              "always 1" % bad[0])
 
 
@@ -11952,7 +15183,7 @@ def _assertions(d, logs, record):
         if bad and stop:
             first[n] = bad[0]
     if first:
-        # the earliest failure of any stopping Assertion stops the run, whatever the blocks' order (once
+        # the earliest failure of any stopping Assertion stops the run, whatever the blocks' order (
         # the first block in the list decided); blocks failing at that same step are named in a fixed order
         k = min(first.values())
         at = sorted(n for n, s_ in first.items() if s_ == k)
@@ -11971,7 +15202,8 @@ def run_double_core(d, ints, in_fl, nsteps, record, timeout_s=600):
     """The ideal double-precision reference of d (same as d.run_double) computed by the C core's double program
     (DREF + DOUT): {block: [float] * nsteps} for the record blocks. ints: {Inport: stored integers}, in_fl: {Inport:
     fraction length}. Returns None when the core cannot take the design (no binary, a block without a double
-    instruction, any core error) -- the caller then uses the Python path. Bit-identical to run_double."""
+    instruction, any core error) -- the caller then uses the Python path. Bit-identical to run_double
+    (the regression check)."""
     import subprocess
     if not os.path.exists(CORE) or nsteps < 1:
         return None
@@ -12011,6 +15243,13 @@ def run_double_core(d, ints, in_fl, nsteps, record, timeout_s=600):
     return out
 
 
+def _note_output_cast(e, first, key="step"):
+    """Marks one event just counted for an internal-rule linear lookup as its conversion into the output type
+    ("output_cast_overflows", ref/fxcore.py LUT_OUTPUT_CAST)."""
+    e["output_cast_overflows"] = e.get("output_cast_overflows", 0) + 1
+    e.setdefault("first_output_cast_overflow_" + key, first)
+
+
 def _slot_owner(d, name):
     """The design block a C-core slot belongs to: the block itself, or for a hidden slot (a reserved-character name)
     the block whose lowering made it."""
@@ -12025,7 +15264,93 @@ def _slot_owner(d, name):
     return None
 
 
+def _note_fraction_limited(e, count, first, key="step"):
+    """Adds an n-D Lookup Table's limited fractions to its diagnostics record: saturations (the fraction left its type
+    and was saturated there), also counted apart ("fraction_limited"): Simulink's warning for them is recorded."""
+    from fractions import Fraction as Q
+    e["fraction_limited"] = e.get("fraction_limited", 0) + count
+    e["saturations"] += count
+    for k in ("first_fraction_limited_" + key, "first_saturation_" + key):
+        if e.get(k) is None or Q(str(first)) < Q(str(e[k])):
+            e[k] = first
+
+
+def _note_falling_term(e, first, key="step"):
+    """Adds a host lookup's falling slope term that left its signed 32-bit type to the record: a wrap, also counted apart
+    ("falling_term_wrapped"): Simulink's warning for it is recorded."""
+    from fractions import Fraction as Q
+    e["falling_term_wrapped"] = e.get("falling_term_wrapped", 0) + 1
+    e["wraps"] += 1
+    for k in ("first_falling_term_wrapped_" + key, "first_wrap_" + key):
+        if e.get(k) is None or Q(str(first)) < Q(str(e[k])):
+            e[k] = first
+
+
+class FractionLimit(str):
+    """The name of a slot fraction_limit_checks adds; block: the lookup it belongs to."""
+
+
+def _lutnd_table_word(d, n):
+    """The word length of an n-D Lookup Table's table type."""
+    t = fc._lut_type(str(d.params[n].get("TableDataTypeStr", "Inherit: Same as output")), d.otype[n])
+    return t[1] if isinstance(t, tuple) else None
+
+
+def fraction_limit_checks(d, slot, nslots):
+    """Diagnostics of a C run: (instructions, {slot: FractionLimit}) that let the C core count the fractions an n-D
+    Lookup Table with UseLastTableValue on keeps below 1 where Simulink's warning for that is recorded
+    (ref/fxcore.py lut_limit_reported; LUTN / LUTS limit them without counting).
+    One existing instruction LUTL per dimension, on an all-zero table over that dimension's breakpoints: it rounds the
+    same fraction with the same rounding, passes over the last breakpoint and saturates the fraction into (0, F, F) --
+    the only event it can count. Its output is read by nothing. A lookup inside a Classic enabled subsystem gets the
+    dimension's first breakpoint where the enable is false (fraction 0, no event)."""
+    ins, names = [], {}
+
+    def new(n, tag):
+        k = nslots + len(names)
+        names[k] = FractionLimit("%s: %s" % (n, tag))
+        names[k].block = n
+        return k
+    asic, gated = fc._asic(d.hw), d.es_gated()
+    for n in d.order:
+        v = d.vm.get(n)
+        if d.btype[n] != "LookupND" or not isinstance(v, tuple) or n in getattr(d, "narrow", ()):
+            continue
+        if v[0] == "LUTN" and v[2][0] == 2 and v[2][6] == 2 and \
+                fc.lut_limit_reported(asic, v[2][1], v[2][2], _lutnd_table_word(d, n)):
+            F, rm, dimf, axes = v[2][2], v[2][3], v[2][10], v[2][11]
+        elif v[0] == "LUTS" and v[2][9] and v[2][10] and \
+                fc.lut_limit_reported(asic, 3, v[2][5], v[2][1], True):
+            F, rm, axes = v[2][5], v[2][4], v[2][12]
+            dimf = [(len(a), 0, 0) for a in axes]
+        elif v[0] == "LUTE" and v[2][4] & 4 and fc.lutnd_same_host_limit_reported(v[2][1], d.otype[n]):
+            F, rm, dimf, axes = v[2][1], v[2][2], v[2][11], v[2][12]
+        else:
+            continue
+        for k, (x, (nb, sa, sb), a) in enumerate(zip(v[1][1:], dimf, axes)):
+            src = slot[x]
+            if n in gated:
+                lo = new(n, "first %d" % (k + 1))
+                gin = new(n, "in %d" % (k + 1))
+                below = (a[0] << sb) >> sa   # at or below the first breakpoint: clipped to it, fraction 0
+                ins.append("%d %d %d" % (OPCODE["CONST"], lo, below))
+                ins.append("%d %d %d %d %d 0 0 0 0 1 126 0 0 0 1 126 0" % (OPCODE["SWITCH"], gin, src, slot[gated[n]], lo))
+                src = gin
+            ins.append("%d %d %d %d %d %d %d 0 %d %d 1 1 126 0 1 0 0 0 1 126 0 %s %s" % (
+                OPCODE["LUTL"], new(n, "dimension %d" % (k + 1)), src, nb, sa, sb, F, F, rm,
+                " ".join("%d 0" % b for b in a), " ".join("0" for _ in a)))
+    return ins, names
+
+
 CORE_PY_DIAG_OPS = ("PSHIFT", "DEN", "DPORT", "MMCHK")   # C-core instructions whose diagnostics stay on the Python reference
+
+
+def diagnostic_slots(d):
+    """How many slots a C run with diagnostics adds to d.slots (fraction_limit_checks, as _run_fast sends them); 0 where
+    Design.run_diagnostics_c keeps the whole run on the Python reference."""
+    if any(isinstance(v, tuple) and v and v[0] in CORE_PY_DIAG_OPS for v in d.vm.values()):
+        return 0
+    return len(fraction_limit_checks(d, {n: i for i, n in enumerate(d.slots)}, len(d.slots))[1])
 
 
 class CoreFallback(Exception):
@@ -12050,7 +15375,9 @@ def _run_fast(d, inputs, nsteps, record, timeout_s=600, diag=False):
     import subprocess
     record = list(dict.fromkeys(record))
     slot, ins, dly = vm_instructions(d)
-    out = ["P %d %d %d" % (len(d.slots), len(ins), nsteps)] + ins
+    extra, limits = fraction_limit_checks(d, slot, len(d.slots)) if diag else ([], {})
+    ins = ins + extra
+    out = ["P %d %d %d" % (len(d.slots) + len(limits), len(ins), nsteps)] + ins
     for n in d.inports:
         out.append("IN %d %s" % (slot[n], " ".join(map(str, inputs[n][:nsteps]))))
     pairs = [x.split() for x in dly]  # 'dslot src ic' for every (possibly hidden) one-sample delay
@@ -12061,7 +15388,18 @@ def _run_fast(d, inputs, nsteps, record, timeout_s=600, diag=False):
     if diag:
         out.append("DIAG")
     out.append("END")
-    p = subprocess.run([CORE], input="\n".join(out).encode(), capture_output=True, timeout=timeout_s)
+    try:
+        p = subprocess.run([CORE], input="\n".join(out).encode(), capture_output=True, timeout=timeout_s)
+    except OSError as e:
+        # the file is there but this system cannot start it (built for another system, no permission to execute): engine
+        # auto answers on the Python path, engine c says so
+        if getattr(d, "c_only", False):
+            raise GraphError("CORE_UNAVAILABLE", "engine/fxgraph_core", "this system cannot start the C core (%s): run "
+                             "sh engine/build.sh once, or use engine auto or python" % (e.strerror or type(e).__name__))
+        d.c_fallback = True
+        if diag:
+            raise CoreFallback("not started")
+        return d.run(inputs, nsteps, record), 0
     first = p.stdout.decode(errors="replace").split("\n", 1)[0]
     if first.startswith("E FALLBACK "):
         # a step the Python reference stops or refuses on (a shift from a port of 2^31 or more, ...): the run is
@@ -12094,7 +15432,9 @@ def _run_fast(d, inputs, nsteps, record, timeout_s=600, diag=False):
     logs, core_ns = parse_core_output(p.returncode, text, {slot[x]: x for x in record},
                                       nsteps, {x: d.otype[x] for x in record})
     if diag:
-        return logs, core_ns, counts, {i: n for n, i in slot.items()}
+        names = {i: n for n, i in slot.items()}
+        names.update(limits)
+        return logs, core_ns, counts, names
     return logs, core_ns
 
 
@@ -12167,7 +15507,7 @@ class IncrementalCompiler:
     """Builds core programs for many type assignments of one design structure. Each block's compiled
     instruction is cached by (block, its type overrides, its input types, its output type); misses are
     compiled by the same Design._kernel as a full compile, so the program text is identical to
-    vm_instructions(full compile)."""
+    vm_instructions(full compile) (checked in the regression check)."""
 
     def __init__(self, spec, hw, in_types):
         self.d = Design(spec, hw)
@@ -12196,11 +15536,14 @@ class IncrementalCompiler:
             if hit is None:
                 d.vm, d.vm_ok, d.vm_fast, d.ic, d.vm_dly, d.dlen = {}, True, True, {}, {}, {}
                 d.vm_why = None
+                d.vm_store_fast = True
                 d._kernel(n)
                 t = d.otype[n]
                 txt = _flat(_fmt_ins_d(d, n, self.slot)) if n in d.vm else []
                 dl = ["%d %d %d" % (self.slot[x], self.slot[s_], ic) for (x, s_, ic) in d.vm_dly.get(n, ())]
-                hit = (txt, d.vm_ok, t == BOOL or t[1] + 1 <= FAST_BITS, d.vm_fast, dl)
+                hit = (txt, d.vm_ok and n not in getattr(d, "narrow", ()) and not d._lagrange_new(n),
+                       (t == BOOL or t[1] + 1 <= FAST_BITS) and d.vm_store_fast,
+                       d.vm_fast, dl)
                 self.cache[key] = hit
             txt, o, store, comp, dl = hit
             if not comp:
@@ -12211,3 +15554,108 @@ class IncrementalCompiler:
             dlys[n] = dl
         dly = [x for n in d.names for x in dlys.get(n, ())]
         return ins, dly, dict(d.otype), ok, fast, wide
+
+
+_CONST_CLASSES = ("int8", "int16", "int32", "uint8", "uint16", "uint32")
+
+
+def _const_value_eval(text):
+    """A Constant's scalar Value as MATLAB evaluates it, for the forms recorded in the SRXKV grid: integer casts
+    and integer / double arithmetic (ref/fxcore.py matlab_int_expr), true / false, logical(x), double(x) anywhere and
+    single(x) as the whole value. Returns (exact value, class) with class an integer class, 'logical', 'single' or
+    None (double), or (text, None) for plain double arithmetic the numeric parser evaluates itself; None when the
+    form is not one of these (left to the parser, which refuses it)."""
+    import struct
+    t = str(text).strip()
+    while t.endswith(";"):
+        t = t[:-1].strip()
+    if not t or len(t) > 200 or re.search(r"[\[\]{}'\"~=<>&|:]", t):
+        return None
+    m = re.fullmatch(r"single\s*\((.*)\)", t)
+    if m:
+        r = _const_value_eval(m.group(1))
+        if r is None or r[1] is not None or isinstance(r[0], str) or (r[0] == 0 and "-" in m.group(1)):
+            return None   # (an exact zero has no sign: single(-0) is -0 in MATLAB)
+        try:
+            v32 = struct.unpack("<f", struct.pack("<f", float(r[0])))[0]
+        except OverflowError:
+            return None
+        if v32 != v32 or abs(v32) == float("inf"):
+            return None
+        if v32 == 0 and r[0] != 0:
+            # independent review (native): single(-1e-50) underflows to -0 (8000000000000000 on a double output);
+            # an exact Fraction has no sign - refused
+            return None
+        return Fraction(v32), "single"
+    inner = re.compile(r"\b(double|logical)\s*\(((?:[^()]|\([^()]*\)|\([^()]*\([^()]*\)[^()]*\))*)\)")
+    for _ in range(8):
+        m = inner.search(t)
+        if not m:
+            break
+        fn, arg = m.group(1), m.group(2)
+        r = fc.matlab_int_expr(arg)
+        if r is None:
+            if fn == "double" and not re.search(r"\b(u?int\d+|true|false|logical|single|double)\b", arg):
+                rep = "(" + arg + ")"
+            else:
+                return None
+        elif fn == "double":
+            if r[0] != Fraction(float(r[0])) or (r[0] == 0 and r[1] is None and "-" in arg):
+                return None   # (an exact zero has no sign: double(-0) is -0 in MATLAB)
+            rep = "(" + repr(float(r[0])) + ")"
+        else:
+            rep = "true" if r[0] != 0 else "false"
+        t = t[:m.start()] + rep + t[m.end():]
+    if re.search(r"\b(double|logical|single)\b", t):
+        return None
+    r = fc.matlab_int_expr(t)
+    if r is not None:
+        if r[1] is None and (r[0] != Fraction(float(r[0])) or (r[0] == 0 and "-" in t)):
+            return None   # (a double zero reached through a minus sign may be -0: -double(0) is -0 in MATLAB)
+        return r
+    if re.search(r"\b(u?int\d+|true|false)\b", t):
+        return None
+    return (t, None) if not isinstance(fxnum.canonical(t, "scalar"), fxnum.NumError) else None
+
+
+_CONST_OLD_FORM = re.compile(r"(true|false|u?int(8|16|32)\(\s*-?[0-9.]+(\s*\^\s*[0-9]+)?\s*\))")
+
+
+def rewrite_const_values(design):
+    """Constant blocks whose scalar Value is one of the MATLAB forms _const_value_eval reads (recordings: SRXKV
+    grid, R2026b, every design Simulink ran equal): the Value becomes the number MATLAB evaluates; an
+    integer class or logical result makes a Constant with an inherited type ('Inherit from Constant value', written or
+    left out) that class / boolean. Values the numeric parser already reads are left as written."""
+    if not isinstance(design, dict) or not isinstance(design.get("blocks"), dict):
+        return design
+    blocks = None
+    for n, b in design["blocks"].items():
+        if not (isinstance(b, dict) and b.get("type") == "Constant" and isinstance(b.get("Value"), str)) or \
+                not isinstance(fxnum.canonical(b["Value"], "typed_any"), fxnum.NumError):
+            continue
+        inh = str(b.get("OutDataTypeStr", "")).strip() in ("", "Inherit: Inherit from 'Constant value'")
+        if (inh and _CONST_OLD_FORM.fullmatch(str(b["Value"]).strip())) or (
+                str(b["Value"]).strip() in ("true", "false") and str(b.get("OutDataTypeStr", "")).strip() == "boolean"):
+            # true / false / one cast of a literal with an inherited type: the older parser answers these itself
+            # (unchanged replies, including the assumed OutDataTypeStr default)
+            continue
+        ev = _const_value_eval(b["Value"])
+        if ev is None or (inh and ev[1] == "single"):
+            continue
+        v, c = ev
+        nb = dict(b)
+        if c == "logical":
+            if inh:
+                nb["OutDataTypeStr"] = "boolean"
+            nb["Value"] = "1" if v else "0"
+        elif c in _CONST_CLASSES:
+            if inh:
+                nb["OutDataTypeStr"] = c
+            nb["Value"] = str(int(v))
+        elif c in (None, "single"):
+            nb["Value"] = v if isinstance(v, str) else repr(float(v))
+        else:
+            continue
+        blocks = blocks or dict(design["blocks"])
+        blocks[n] = nb
+    return design if blocks is None else dict(design, blocks=blocks)

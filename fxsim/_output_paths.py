@@ -96,7 +96,7 @@ def new_entry(path, *, parent=None):
 
 
 def write_slot(path):
-    """Check a path the way the save step opens its summary staging file with 'w' (following the final link)."""
+    """rc7b opens its summary staging file with 'w' (follows the final link)."""
     try:
         info = os.stat(path)
     except FileNotFoundError:
@@ -120,7 +120,7 @@ def replace_file(source, target):
     try:
         parent = os.stat(parent_path)
     except FileNotFoundError:
-        return  # a missing results directory would first be created by the save step
+        return  # a missing results directory would first be created by rc7b
     if _restricted(os.path.realpath(parent_path), parent):
         _fail(errno.EPERM, source, target)
     if not os.access(parent_path, os.W_OK | os.X_OK):

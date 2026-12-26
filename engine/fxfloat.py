@@ -90,7 +90,7 @@ ROUNDINGS = ("Floor", "Ceiling", "Zero", "Nearest", "Convergent", "Round", "Simp
 
 def _round(q, rnd):
     """q (a Fraction) rounded to an integer by the Simulink rounding mode rnd (Simplest: not defined here -- its
-    meaning depends on the block, so it is refused by the caller until supported)."""
+    meaning depends on the block, so it is refused by the caller until recorded)."""
     fl = q.numerator // q.denominator
     if q == fl:
         return fl
@@ -118,9 +118,9 @@ def _round(q, rnd):
 def float_to_fixed(x, s, w, f, rnd, saturate):
     """A float x into the fixed-point type (s, w, f): the exact value of x rounded to the 2^-f grid by rnd, then
     saturated (saturate) or wrapped into w bits. Returns the stored integer. NaN / Inf raise ValueError: what Simulink
-    gives for them is decided elsewhere, not here."""
+    gives for them is decided by the recordings, not here."""
     if math.isnan(x) or math.isinf(x):
-        raise ValueError("a non-finite value (%r) into a fixed-point type: not supported yet" % x)
+        raise ValueError("a non-finite value (%r) into a fixed-point type: not recorded" % x)
     q = Fraction(x) * (Fraction(2) ** f) if f >= 0 else Fraction(x) / (Fraction(2) ** -f)
     n = _round(q, rnd)
     lo, hi = (-(1 << (w - 1)), (1 << (w - 1)) - 1) if s else (0, (1 << w) - 1)
@@ -139,8 +139,15 @@ HOST_NAN = math.inf - math.inf
 
 
 def nan_in(*xs):
-    """The first NaN operand (quieted, with its own sign), else None: a NaN operand propagates as on x86-64. The
-    default NaN of an invalid operation on non-NaN operands is handled by the operations themselves."""
+    """recordings: NaN follows x86-64 -- a NaN operand propagates with its own sign (the first NaN
+    operand), an invalid operation on non-NaN operands (Inf - Inf, 0 * Inf, 0 / 0) gives the host CPU's default NaN
+    (x86-64 negative, arm64 positive); a NaN constant is negative on every host.
+    Returns the first NaN operand, else None. On an arm64 Mac host (Mac recordings, Product '*/', '**/', '*/*') a
+    signalling NaN takes precedence over a quiet one and of two signalling NaNs the second operand's comes out."""
+    if (__import__("sys").platform == "darwin" and __import__("platform").machine().lower() in ("arm64", "aarch64")):
+        sig = [x for x in xs if math.isnan(x) and not (_nan_word(x) >> 51) & 1]
+        if sig:
+            return quiet_nan(sig[-1])
     for x in xs:
         if math.isnan(x):
             return quiet_nan(x)

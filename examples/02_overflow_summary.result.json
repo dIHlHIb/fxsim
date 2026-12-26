@@ -1,0 +1,25 @@
+{
+ "command": "python3 -I engine/fxgraph < examples/02_overflow_summary.json",
+ "exit_code": 0,
+ "note": "Example output captured from fxsim.",
+ "stdout": {
+  "status": "ok",
+  "summary": {
+   "outputs": {
+    "y": {
+     "type": "fixdt(1,16,15)",
+     "steps": 48,
+     "min": -0.975921630859375,
+     "max": 0.962310791015625,
+     "last": 0.37896728515625
+    }
+   }
+  },
+  "hw": {
+   "ProdHWDeviceType": "Intel->x86-64 (Windows64)"
+  },
+  "hw_default": true,
+  "full_result": "runs/graph_results/cb1863813945153751be96248e3fa6416302e3cd989ec63fe046eb38c81ea519.json",
+  "input_sha256": "cb1863813945153751be96248e3fa6416302e3cd989ec63fe046eb38c81ea519"
+ }
+}

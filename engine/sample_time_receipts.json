@@ -2,6 +2,7 @@
  "about": "Public designs for alternate clock spellings. Source and solver grid are one unless source_period is given. The clocked Constant / Downsample cases have explicitly numbered root outputs.",
  "designs": [
   {
+   "recorded": "N_init_DF",
    "design": {
     "blocks": {
      "B": {
@@ -48,6 +49,7 @@
    "steps": 4096
   },
   {
+   "recorded": "IC_DF_ic0_Floor_s16_8",
    "design": {
     "blocks": {
      "B": {
@@ -94,6 +96,7 @@
    "steps": 256
   },
   {
+   "recorded": "IC_DF_ic1_Nearest_s16_8",
    "design": {
     "blocks": {
      "B": {
@@ -140,6 +143,7 @@
    "steps": 256
   },
   {
+   "recorded": "IC_DF_ic2_Floor_s16_8",
    "design": {
     "blocks": {
      "B": {
@@ -186,6 +190,7 @@
    "steps": 256
   },
   {
+   "recorded": "F1dA_min_uminus_st2",
    "design": {
     "blocks": {
      "a": {
@@ -222,6 +227,7 @@
    "steps": 8
   },
   {
+   "recorded": "F1dA_min_sum_st2",
    "design": {
     "blocks": {
      "a": {
@@ -270,6 +276,7 @@
    "steps": 8
   },
   {
+   "recorded": "F1dA_min_gain_st2",
    "design": {
     "blocks": {
      "a": {
@@ -307,6 +314,7 @@
    "steps": 8
   },
   {
+   "recorded": "decimator/whole",
    "design": {
     "blocks": {
      "x": {
@@ -375,6 +383,7 @@
    "source_period": "1"
   },
   {
+   "recorded": "decimator/slow",
    "design": {
     "blocks": {
      "x": {
@@ -443,6 +452,7 @@
    "source_period": "2"
   },
   {
+   "recorded": "decimator/audio",
    "design": {
     "blocks": {
      "x": {
@@ -511,6 +521,7 @@
    "source_period": "1/48000"
   },
   {
+   "recorded": "decimator/decimal",
    "design": {
     "blocks": {
      "x": {
@@ -581,6 +592,7 @@
  ],
  "baseline_edge_comma": [
   {
+   "baseline": "c1c289b and 64c0f18, Gain 3 with a leading or trailing vector comma",
    "design": {
     "blocks": {
      "a": {

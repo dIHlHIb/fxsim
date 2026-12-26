@@ -1,7 +1,7 @@
 """Zero-Order Hold: one input, SampleTime -1 / 1 (the base step: the input passes
 unchanged) or an integer k >= 2 (output at t = 0, k, 2k, ...: the input's value at that time, offset 0; the output
 type is the input type). Lowered before the engine sees the design: a Signal Specification (identity) at the base
-step, a Downsample by k (offset 0, sample based, multirate) otherwise. The supported input is an Inport at the base
+step, a Downsample by k (offset 0, sample based, multirate) otherwise. The recorded input was an Inport at the base
 step; other sources are refused."""
 TYPES = ("ZeroOrderHold",)
 
@@ -32,16 +32,16 @@ def rewrite(spec, info):
             s_ = blocks.get(src[0]["src"])
             if not (isinstance(s_, dict) and s_.get("type") == "Inport" and str(s_.get("SampleTime", "-1")).strip()
                     in ("-1", "1")):
-                raise G.GraphError("UNSUPPORTED", where + ".SampleTime", ('Zero-Order Hold at SampleTime 1 fed by %s: only '
-                    'an Inport at the base step is supported (after '
-                    'a slower signal Simulink holds at the base step)') % src[0]["src"])
+                raise G.GraphError("UNSUPPORTED", where + ".SampleTime", ('Zero-Order Hold at SampleTime 1 fed by %s: '
+                    'not recorded; answered only when fed straight by a root Inport whose SampleTime is 1 '
+                    'or -1') % src[0]["src"])
             blocks[n] = {"type": "SignalSpecification"}
             continue
         try:
             k = int(ts)
             if str(k) != ts or k < 2:
                 raise ValueError
-            if k > 4:   # 2, 3, 4 supported (supported shapes only)
+            if k > 4:   # 2, 3, 4 recorded (recorded shapes only)
                 raise G.GraphError("UNSUPPORTED", where + ".SampleTime", "Zero-Order Hold SampleTime %d: 2, 3 and 4 "
                                    "are supported." % k)
         except ValueError:
@@ -49,9 +49,9 @@ def rewrite(spec, info):
         s_ = blocks.get(src[0]["src"])
         if not (isinstance(s_, dict) and s_.get("type") == "Inport" and str(s_.get("SampleTime", "-1")).strip()
                 in ("-1", "1")):
-            raise G.GraphError("UNSUPPORTED", where, "Zero-Order Hold at SampleTime %s fed by %s: only an Inport at the "
-                               "base step is supported; feed it from an Inport or use a Downsample"
-                               % (ts, src[0]["src"]))
+            raise G.GraphError("UNSUPPORTED", where, "Zero-Order Hold at SampleTime %s fed by %s: not recorded; "
+                               "answered only when fed straight by a root Inport whose SampleTime is 1 or "
+                               "-1" % (ts, src[0]["src"]))
         blocks[n] = {"type": "Downsample", "DownsamplingFactor": str(k), "SampleOffset": "0", "InitialConditions": "0",
                      "InputProcessing": "Elements as channels (sample based)",
                      "RateOptions": "Allow multirate processing"}

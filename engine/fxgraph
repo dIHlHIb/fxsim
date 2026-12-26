@@ -2,8 +2,8 @@
 """fxgraph: AI-native CLI for bit-exact simulation of a supported subset of fixed-point block diagrams.
 
 stdin: one JSON request (or a JSONL batch, one request per line); stdout: one JSON result per
-request. Schema: docs/en/GRAPH.md. Errors carry a stable code. Answered runs are logged to runs/graph_runs.jsonl;
-the Python / MATLAB interfaces also log errors to runs/graph_errors.jsonl (FXGRAPH_ERRLOG overrides the path).
+request. Schema: docs/en/GRAPH.md. Errors carry a stable code and are appended to
+runs/graph_errors.jsonl (FXGRAPH_ERRLOG overrides the path).
 """
 import hashlib
 import json
@@ -19,9 +19,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import fxgraph_lib as G  # noqa: E402
+import parameter_door  # noqa: E402
 
 ERRLOG = os.environ.get("FXGRAPH_ERRLOG", os.path.join(ROOT, "runs", "graph_errors.jsonl"))
-# every successful run is logged too (one summary line), and summary-detail results keep the full
+# the error reporting contract: every successful run is recorded too (one summary line), and summary-detail results keep the full
 # result on disk under its input hash (same input, same file: retry-safe, no shared state between processes)
 RUNLOG = os.environ.get("FXGRAPH_RUNLOG", os.path.join(ROOT, "runs", "graph_runs.jsonl"))
 RESULTS = os.environ.get("FXGRAPH_RESULTS", os.path.join(ROOT, "runs", "graph_results"))
@@ -33,11 +34,13 @@ MAX_WORK = int(os.environ.get("FXGRAPH_MAX_WORK", str(300_000_000)))  # block-st
 
 
 def _ts_text(d, x, v):
-    """a block's sample time as reported: the period, or "[period offset]" (Simulink's notation) with an offset
-    (Inport SampleTime [0.3 0.1] is reported as 0.3, not 3/10)."""
+    """a block's sample time as reported: the period, or "[period offset]" (Simulink's notation) with an offset --
+    recordings: Inport SampleTime [0.3 0.1] was reported as 3/10 and the export check expected 0.3."""
     if v is None:
         return "constant"
     o = getattr(d, "mr_offsets", {}).get(x)
+    o = (getattr(d, "mr_native_offset", None) or {}).get(o, o)
+    v = (getattr(d, "mr_native_clock", None) or {}).get(v, v)
     return "[%s %s]" % (v, o) if o else str(v)
 
 def _inputs(req, d):
@@ -64,6 +67,10 @@ def _inputs(req, d):
             continue
         if isinstance(v, dict) and isinstance(v.get("type"), dict) and not ({"s", "wl", "fl"} & set(v)):
             # fxopt's form {"type": {s, wl, fl}, "ints"} is accepted too
+            extra = sorted(set(v["type"]) - {"s", "wl", "fl"})
+            if extra:   # "ints" written inside type would take the place of the samples beside it
+                raise G.GraphError("BAD_INPUT", where + ".type." + extra[0], "unknown field %s; a type is "
+                                   "{\"s\": 1, \"wl\": 16, \"fl\": 14}, the samples \"ints\" stand beside it" % extra[0])
             v = dict({k: x for k, x in v.items() if k != "type"}, **v["type"])
         if not isinstance(v, dict) or not isinstance(v.get("ints"), list):
             raise G.GraphError("MISSING_FIELD", where, "{s, wl, fl, ints} required")
@@ -148,7 +155,7 @@ def _compiled_types(d, vinfo=None):
     # character) are not part of the design the caller wrote
     return {x: v for x, v in out.items() if not any(ch in x for ch in G.RESERVED_CHARS)}
 def _compiled_port_types(d, design, ct=None):
-    """The compiled type of every output port k >= 2 a line of the request leaves from
+    """recordings: the compiled type of every output port k >= 2 a line of the request leaves from
     ({block: {"k": type or None}}; None when the engine cannot name the block carrying that port, so the exporter
     cannot claim the type was checked)."""
     info = getattr(d, "hdl_info", None) or {}
@@ -242,7 +249,7 @@ def _compiled_port_types(d, design, ct=None):
             if t_ is not None:
                 out.setdefault(n_, {})[str(k_ + 1)] = t_
     # a Complex to Real-Imag's port 2 (into a Real-Imag to Complex, or left open) is the imaginary
-    # part of its input -- the complex pass removed the block, so the port has no engine block of its own
+    # part of its input -- the complex pass removed the block, so the port had no engine block and was 'unknown'
     for c_, prs in (info.get("cplx_parts") or {}).items():
         b_ = ((design or {}).get("blocks") or {}).get(c_) if isinstance(design, dict) else None
         if not isinstance(b_, dict) or b_.get("type") != "ComplexToRealImag" or len(prs) < 2 or \
@@ -302,7 +309,7 @@ def design_cost(d):
         est = {"status": "unavailable", "reason": str(e)[:200]}
     # cost by the user's design -- a lowering's helper blocks ('<name>\x1d...',
     # '\x1e', '\x1f') and the elements of a vector block ('G[1]', 'G[2]' ...) are reported under the user block
-    # rather than listed on their own; the total is unchanged
+    # (recorded sweep of 693 exported designs found these listed on their own); the total is unchanged
     users = {}
     for b_, v_ in per.items():
         o_ = G.user_block_of(b_, d.names)
@@ -401,7 +408,7 @@ def _table_type(b, res, n):
 
 
 def table_reading_check(req, res):
-    """Lookup tables: for each table literal whose reading by this block's table reader, a, differs from
+    """Revision 4 item 1 (lookup): for each table literal whose reading by this block's table reader, a, differs from
     b, its binary64 value (two spellings of one double compare by the literal itself), the answer stands only when,
     with the actual table type tt, _quant_param(a, *tt) == _quant_param(b, *tt) for a fixed-point table (a == b for a
     double table), and the request with b written out gives the same answer -- status, refusal, sign / overflow /
@@ -441,7 +448,7 @@ def table_reading_check(req, res):
                 continue
             if not isinstance(tt, tuple):
                 raise G.GraphError("UNSUPPORTED", w + ".Table", head + ", and the comparison of those two readings "
-                                   "is not verified for table type %s; write the value as that double" % tt)
+                                   "is not recorded for table type %s; write the value as that double" % tt)
             qa, qb = G.fc._quant_param(a, *tt), G.fc._quant_param(binary, *tt)
             if qa != qb:
                 raise G.GraphError("UNSUPPORTED", w + ".Table", head + ", which %s stores as the integer %d, not %d; "
@@ -467,6 +474,51 @@ def table_reading_check(req, res):
 
 
 def handle(req):
+    """The request's reply; a design whose inherited-address RAMs all take their write address straight from a root
+    Inport is run a second time with the port-free address probe only when the first run (the earlier probe)
+    refused, and only an answer of that second run replaces the first refusal (recorded RAM designs; every other
+    outcome, location and text stays the first run's)."""
+    try:
+        return _handle_entered(req)
+    except G.GraphError as e:
+        # which block a refusal names must not hang on the order of the JSON: beside floating-point or vector signals the design is asked once more
+        # with its blocks and lines in the order of their names, and that refusal stands
+        design = req.get("design") if isinstance(req, dict) else None
+        if not str(e.where).startswith("design.blocks.") or not isinstance(design, dict) or not isinstance(design.get("blocks"), dict) or \
+                not isinstance(design.get("lines"), list) or not ("vector" in e.message or any(
+                    isinstance(v, dict) and v.get("type") in ("double", "single") for v in (req.get("inputs") or {}).values())):
+            raise
+        same = dict(design, blocks=dict(sorted(design["blocks"].items())), lines=sorted(design["lines"], key=lambda x: json.dumps(x, sort_keys=True)))
+        try:
+            _handle_entered(dict(req, design=same))
+        except G.GraphError as other:
+            raise other from None
+        raise
+
+
+def _handle_entered(req):
+    import entrance   # floating-point inputs that end in conversions at once: converted here, the rest is fixed-point
+    res = entrance.run(req, _handle_first)
+    return _handle_first(req) if res is None else res
+
+
+def _handle_first(req):
+    import fxhdl
+    try:
+        return _handle_once(req)
+    except G.GraphError as first:
+        if not fxhdl.ram_portfree_shape(req.get("design") if isinstance(req, dict) else None):
+            raise
+        fxhdl.RAM_PORTFREE[0] = True
+        try:
+            return _handle_once(req)
+        except G.GraphError:
+            raise first
+        finally:
+            fxhdl.RAM_PORTFREE[0] = False
+
+
+def _handle_once(req):
     G.TABLE_READINGS_CHECKED[0] = True
     try:
         res = _handle_readings(req)
@@ -482,16 +534,18 @@ def handle(req):
 # Simulink's run-time overflow warnings (default diagnostics: IntegerOverflowMsg / IntegerSaturationMsg 'warning'), from
 # the engine's own overflow events (diagnostics). Simulink warns once per overflowing operation of a block and names
 # the block (a wrap warning that names '<model>/<block>' as its source); an entry here is one per block
-# and id. A block warns if and only if the engine counts an event in it, for the block types below; elsewhere the
-# engine's count and Simulink's warning can differ, or the warning is not verified, and the block is listed as
-# unchecked instead.
+# and id. Ground truth: a recording (472 designs: accumulator Sum, boolean Sum, Discrete-Time
+# Integrator with an external reset) and every other answered recording that logs its warnings per block
+# (engine/check_overflow_warn.py replays them). A block warns if and only if the engine counts an event in it, for the
+# block types below; elsewhere the engine's count and Simulink's warning differ in some recording, or no recording
+# shows the warning, and the block is listed as unchecked instead.
 OVF_WRAP = "SimulinkFixedPoint:util:Overflowoccurred"
 OVF_WRAP_INT = "Simulink:DataType:WarningOverFlowDetected"   # a Sum of builtin integers of one type
 OVF_SAT = "SimulinkFixedPoint:util:Saturationoccurred"
 OVF_EXACT = {"wrap": ("Sum", "DiscreteIntegrator", "DataTypeConversion", "Gain", "Switch", "MultiportSwitch",
                       "ShiftArithmetic", "FIRDecimation", "FIRInterpolation"),
              "saturation": ("Sum", "Gain", "FIRDecimation")}
-# block types Simulink can warn on although the engine counts no event of that kind there
+# block types Simulink warns on in some recording although the engine counts no event of that kind there
 OVF_UNCOUNTED = {"wrap": ("InterpolationUsingPrelookup",), "saturation": ("ShiftArithmetic", "MinMax")}
 OVF_BREAK = ("UnitDelay", "Delay", "Memory")   # a conditional input branch does not reach back through these
 
@@ -504,8 +558,8 @@ def _ovf_fixdt(t):
 def _ovf_branch_blocks(blocks, lines):
     """The blocks with a direct (delay-free) path into a data port of a Switch or a Multiport Switch. Simulink runs
     such a block only on the steps the switch selects its branch (conditional input branch execution, on by default):
-    its warning comes later than the engine's first event, or not at all. Which blocks Simulink takes into the branch
-    is not known, so all of them are left unchecked."""
+    in the recordings its warning comes later than the engine's first event, or not at all. Which blocks Simulink
+    takes into the branch is not recorded, so all of them are left unchecked."""
     out = {}
     for ln in lines:
         if isinstance(ln, dict) and isinstance(ln.get("src"), str) and isinstance(ln.get("dst"), str):
@@ -533,6 +587,63 @@ def _ovf_branch_blocks(blocks, lines):
     return hit
 
 
+def _lookup_output_casts(dg, blocks, levels, branch):
+    """(the diagnostics records without them, {(block, warning id): (key, first)}): the overflows of internal-rule
+    linear lookups on conversion into the output type, for which Simulink's warning is recorded (ref/fxcore.py
+    LUT_OUTPUT_CAST). Where a block's warnings are not evaluated for another reason its record stays whole."""
+    out, casts, pressed = dict(dg), {}, {}
+    for b, r in dg.items():
+        n = r.get("output_cast_overflows") if isinstance(r, dict) else None
+        m = r.get("silent_cast_wraps") if isinstance(r, dict) else None
+        if m and isinstance(blocks.get(b), dict) and not levels and b not in branch:
+            r = out[b] = dict(r, wraps=r["wraps"] - m)   # wraps without a Simulink warning (ref/fxcore.py LUT_SILENT_CAST)
+        k = r.get("pressed_fractions_silent") if isinstance(r, dict) else None
+        if k and isinstance(blocks.get(b), dict) and not levels and b not in branch:
+            r = out[b] = dict(r, saturations=r["saturations"] - k)   # kept below one without a Simulink warning
+        k = r.get("pressed_fractions") if isinstance(r, dict) else None
+        if k and isinstance(blocks.get(b), dict) and not levels and b not in branch:
+            key = "first_step" if "first_pressed_fractions_step" in r else "first_time"
+            pressed[b] = (key, r["first_pressed_fractions_" + key[6:]])
+            r = out[b] = dict(r, saturations=r["saturations"] - k)   # listed below (ref/fxcore.py LUT_PRESS_CAST)
+        if not n or not isinstance(blocks.get(b), dict) or levels or b in branch:
+            continue
+        kind = "saturation" if r.get("saturations", 0) >= n and not r.get("wraps", 0) >= n else "wrap"
+        key = "first_step" if "first_output_cast_overflow_step" in r else "first_time"
+        casts[b, OVF_SAT if kind == "saturation" else OVF_WRAP] = (key, r["first_output_cast_overflow_" + key[6:]])
+        out[b] = dict(r, **{kind + "s": r[kind + "s"] - n})
+    for b, (key, first) in pressed.items():
+        old = casts.get((b, OVF_SAT))
+        if old is None or Fraction(str(first)) < Fraction(str(old[1])):
+            casts[b, OVF_SAT] = (key, first)
+    for b, r in dg.items():   # start values whose warning is not settled: left to be named, unless the block warns of a wrap
+        k = r.get("start_cast_wraps") if isinstance(r, dict) else None
+        if k and out[b] is not r and (b, OVF_WRAP) not in casts:
+            out[b] = dict(out[b], wraps=out[b]["wraps"] + k)
+    return out, casts
+
+
+def _same_output_table_rounded(req, blocks, ct, lines, notes):
+    """ x86-64 host 3-D lookup tables with the intermediate type 'Same as output' and either inputs other than
+    three of one type of 6 to 20 or 32 bits, or a breakpoint type written out, that have a table value their type cannot
+    hold exactly (parameter_quantization). Simulink reports a parameter precision loss there (all 13 recorded designs of these
+    forms, and no other); the engine predicts no such message for a lookup, so it is named as not evaluated. Decided by the types and by that property."""
+    out = set()
+    if G.fc._asic(req.get("hw")):
+        return out
+    for b, blk in blocks.items():
+        if not isinstance(blk, dict) or blk.get("type") != "LookupND" or \
+                str(blk.get("NumberOfTableDimensions", "")).strip() != "3" or \
+                str(blk.get("IntermediateResultsDataTypeStr", "Inherit: Same as output")).strip() != "Inherit: Same as output" or \
+                not any(str(k).startswith("design.blocks.%s.Table" % b) for k in notes):
+            continue
+        ts = set(_ovf_fixdt(ct.get(ln.get("src"))) for ln in lines if isinstance(ln, dict) and ln.get("dst") == b)
+        t = next(iter(ts)) if len(ts) == 1 else None
+        if any(str(blk.get("BreakpointsForDimension%dDataTypeStr" % k, "")).strip().startswith("fixdt") for k in (1, 2, 3)) or \
+                t is None or not (6 <= t[1] <= 20 or t[1] == 32):
+            out.add(b)
+    return out
+
+
 def _overflow_warnings(req, res):
     """Adds Simulink's overflow warnings to res["simulink_warnings"] (see OVF_EXACT above). They are evaluated from
     the overflow events, so only when the request asks for diagnostics: "overflow_evaluated" says whether they were.
@@ -541,6 +652,8 @@ def _overflow_warnings(req, res):
     sw = res.get("simulink_warnings") if isinstance(res, dict) else None
     if not isinstance(sw, dict) or res.get("status") != "ok":
         return res
+    if sw.get("overflow_evaluated") is True:
+        return res   # the floating-point path evaluated them (fxlookup_double_c.warning_free)
     design = req.get("design") if isinstance(req, dict) else None
     blocks = design.get("blocks") if isinstance(design, dict) else None
     dg = (res.get("diagnostics") or {}).get("blocks")
@@ -551,13 +664,27 @@ def _overflow_warnings(req, res):
     ct = res.get("compiled_types") or {}
     levels = any("/" in str(b) for b in blocks)
     branch = _ovf_branch_blocks(blocks, lines)
+    dg, casts = _lookup_output_casts(dg, blocks, levels, branch)
     feeds = {}
     for ln in lines:
         if isinstance(ln, dict) and isinstance(ln.get("dst"), str):
             feeds.setdefault(ln["dst"], []).append(ln.get("src"))
     ev = {}   # (block, kind) -> [first, by element]
+    exp, unch = [], {}
+    falling = {}   # host lookup: the first falling slope term beyond its signed 32-bit type (Simulink reports a wrap)
+    limited = {}   # n-D Lookup Table: the first fraction kept below 1 (Simulink reports that limit as a saturation)
     for x, r in dg.items():
         own = x if x in blocks else str(x).split("[")[0]
+        if own == x and isinstance(r, dict) and r.get("fraction_limited"):
+            limited[own] = r.get("first_fraction_limited_step", r.get("first_fraction_limited_time"))
+            if r.get("saturations", 0) > r["fraction_limited"]:   # it saturates elsewhere too: not evaluated, as before
+                unch[own] = ["the block saturates (engine diagnostics) also apart from the fraction it keeps below 1; "
+                             "whether Simulink warns of that as well is not evaluated"]
+        if own == x and isinstance(r, dict) and r.get("falling_term_wrapped"):
+            falling[own] = r.get("first_falling_term_wrapped_step", r.get("first_falling_term_wrapped_time"))
+            if r.get("wraps", 0) > r["falling_term_wrapped"]:   # it wraps elsewhere too: not evaluated, as before
+                unch[own] = unch.get(own, []) + ["the block wraps (engine diagnostics) also apart from its falling "
+                                                 "slope terms; whether Simulink warns of that as well is not evaluated"]
         for kind in ("wrap", "saturation"):
             if isinstance(r, dict) and r.get(kind + "s"):
                 first = r.get("first_%s_step" % kind) if "first_%s_step" % kind in r else r.get("first_%s_time" % kind)
@@ -565,7 +692,6 @@ def _overflow_warnings(req, res):
                 e[1] = e[1] or own != x
                 if first is not None and (e[0] is None or Fraction(str(first)) < Fraction(str(e[0]))):
                     e[0] = first
-    exp, unch = [], {}
 
     def tyof(x):
         # a block on a vector signal has one compiled type per element ("G[1]", "G[2]"): its type if they agree
@@ -585,39 +711,63 @@ def _overflow_warnings(req, res):
         why = wid = None
         if blk is None or levels:
             why = "in a model with subsystem levels"
-        elif bt not in OVF_EXACT[kind]:
-            why = "a %s block: Simulink's warning does not always follow the engine's count, or is not " \
-                "verified" % bt
+        elif bt not in OVF_EXACT[kind] and not (kind == "saturation" and b in limited) and \
+                not (kind == "wrap" and b in falling) and not (
+                # be2 (isolated, unsigned): the saturation warning of a Backward Euler integrator with an explicit
+                # fixdt output and no output limits follows the engine's saturation count (increment conversion and
+                # every accumulation): the recordings / _CHECK_1 limit-free explicit BE, 65 / 65 presence and kind (
+                # section 350) and the 6 entry keys d154 d267 d341 d478 d064 d150
+                kind == "saturation" and bt == "DiscreteIntegrator"
+                and str(blk.get("IntegratorMethod", "")).strip() in ("Integration: Backward Euler", "Accumulation: Backward Euler")
+                and str(blk.get("OutDataTypeStr", "")).strip().startswith("fixdt")
+                and str(blk.get("LimitOutput", "off")).strip() == "off"):
+            why = "a %s block: Simulink's warning does not follow the engine's count in the recordings, or is not " \
+                "recorded" % bt
         elif element and bt != "Gain":
-            why = "on a vector signal (verified for a Gain only)"
+            why = "on a vector signal (recorded for a Gain only)"
         elif b in branch:
             why = "feeds a data port of a Switch / Multiport Switch: Simulink runs it only when the switch selects " \
                 "it (conditional input branch execution), so it warns later or not at all"
         elif len(ts) < 2 or any(f is None and t != "boolean" for f, t in zip(fx, ts)):
             why = "with a port that is not fixed-point or boolean"
+        elif all(builtin) and kind == "saturation" and b in limited:
+            wid = OVF_SAT   # an n-D Lookup Table gives the fixed-point warning with builtin ports too (15 recordings)
         elif all(builtin):
-            # a Sum of builtin integers: one type on every port gives the integer warning, mixed
-            # types the fixed-point one (e.g. 32-bit inputs into a uint16 accumulator)
+            # a Sum of builtin integers: one type on every port gives the integer warning (17 recordings), mixed
+            # types the fixed-point one
             if kind == "wrap" and bt == "Sum":
                 wid = OVF_WRAP_INT if len(set(fx)) == 1 else OVF_WRAP
             elif kind == "wrap" and bt == "ShiftArithmetic":
                 wid = OVF_WRAP
             else:
                 why = "with builtin integer ports only: which of Simulink's two warnings (integer / fixed-point) " \
-                    "it gives is verified for a Sum and a Shift Arithmetic only"
+                    "it gives is recorded for a Sum and a Shift Arithmetic only"
         else:
             wid = OVF_WRAP if kind == "wrap" else OVF_SAT
         if why:
             unch.setdefault(b, []).append("the block %s (engine diagnostics) %s; whether Simulink warns is not "
                                           "evaluated" % (word(kind), why))
         else:
-            exp.append({"block": b, "id": wid, "when": "run", ("first_step" if steps else "first_time"): first})
+            exp.append({"block": b, "id": wid, "when": "run", ("first_step" if steps else "first_time"):
+                        limited[b] if kind == "saturation" and b in limited else
+                        falling[b] if kind == "wrap" and b in falling else first})
     for b, blk in sorted(blocks.items()):
         for kind in ("wrap", "saturation"):
             if isinstance(blk, dict) and blk.get("type") in OVF_UNCOUNTED[kind] and (b, kind) not in ev:
-                unch.setdefault(b, []).append("a %s block can warn of a %s the engine does not count; "
+                unch.setdefault(b, []).append("a %s block can warn of a %s the engine does not count (recorded); "
                                               "whether Simulink warns is not evaluated"
                                               % (blk.get("type"), "wrap" if kind == "wrap" else "saturation"))
+    for (b, wid), (key, first) in sorted(casts.items()):
+        same = [e for e in exp if (e["block"], e["id"]) == (b, wid)]
+        if not same:
+            exp.append({"block": b, "id": wid, "when": "run", key: first})
+        elif Fraction(str(first)) < Fraction(str(same[0][key])):   # one entry per block and id, the earliest event
+            same[0][key] = first
+    for b in sorted(_same_output_table_rounded(req, blocks, ct, lines, res.get("parameter_quantization") or {})):
+        unch.setdefault(b, []).append("a table value is rounded to the table's type; whether Simulink warns of a parameter "
+                                      "precision loss is not evaluated")
+    for b, why in (res["diagnostics"].get("not_counted") or {}).items():
+        unch.setdefault(b, []).append(why + "; whether Simulink warns is not evaluated")
     old = {u.get("block"): u for u in sw.get("unchecked") or []}
     for b, v in unch.items():
         if b in old:
@@ -626,14 +776,61 @@ def _overflow_warnings(req, res):
             old[b] = {"block": b, "why": "; ".join(v)}
     sw["expected"] = sorted(list(sw.get("expected") or []) + exp, key=lambda e: (str(e.get("block")), str(e.get("id"))))
     sw["unchecked"] = sorted(old.values(), key=lambda u: str(u.get("block")))
-    sw["overflow_evaluated"] = True
+    sw["overflow_evaluated"] = not res["diagnostics"].get("not_counted")
     return res
+
+
+def _explicit_clock_count(req):
+    design = req.get("design") if isinstance(req, dict) else None
+    blocks = design.get("blocks") if isinstance(design, dict) else None
+    blocks = blocks if isinstance(blocks, dict) else {}
+    return len({str(b.get("SampleTime")).strip() for b in blocks.values() if isinstance(b, dict)
+                and str(b.get("SampleTime", "-1")).strip() not in ("-1", "", "inf", "Inf")})
+
+
+def _float_reason_text(req, design, where, message):
+    """a review: the float path is taken for the whole design when any source is floating-point (a separate
+    double Constant too); its generic refusal named a block as if its own signals were floating-point. State the
+    design's own condition instead."""
+    import fxfloatsim
+    bn_ = str(where or "").split(".")[-1]
+    blocks = (design or {}).get("blocks") if isinstance(design, dict) else None
+    if not (isinstance(blocks, dict) and bn_ in blocks and isinstance(blocks[bn_], dict) and
+            str(message).startswith("%s with floating-point signals is not recorded" % blocks[bn_].get("type"))):
+        return message
+    srcs_ = sorted(k_ for k_, b_ in blocks.items() if isinstance(b_, dict) and
+                   fxfloatsim.looks_float({}, {"blocks": {k_: b_}}))
+    fin_ = sorted(k_ for k_, v_ in (req.get("inputs") or {}).items()
+                  if isinstance(v_, dict) and v_.get("type") in ("single", "double")) \
+        if isinstance(req.get("inputs"), dict) else []
+    return ("%s %s on the floating-point path is not recorded; this design takes that path because of its "
+            "floating-point %s" % (blocks[bn_].get("type"), bn_, "inputs " + ", ".join(fin_) if fin_ else
+                                   "or default-typed blocks " + ", ".join(srcs_)))
 
 
 def _handle_readings(req):
     try:
         return _handle(req)
     except G.GraphError as e:
+        if e.code == "UNSUPPORTED":
+            # a lookup table that automatic Outports resolve to double: asked only where every other path refused
+            import fxlookup_exit
+            exit_ = fxlookup_exit.answer(req, e)
+            if exit_ is None:
+                exit_ = fxlookup_exit.beside(req, e, _handle)
+            if exit_ is not None:
+                return _float_options(req, exit_)
+        hw_ = req.get("hw") if isinstance(req, dict) else None
+        mode_ = str((hw_ if isinstance(hw_, dict) else {}).get("SolverMode", "SingleTasking")).strip()
+        if (e.code == "PORT_TYPE_INVALID" and "does not fit" in e.message and mode_ in ("Auto", "MultiTasking")
+                and _explicit_clock_count(req) >= 2):
+            # a review: in an
+            # Auto / MultiTasking design on two or more explicit clocks native may stop first for an illegal rate
+            # crossing (Simulink:DataTransfer:IllegalIPortRateTrans) rather than for the parameter overflow - which
+            # error comes first is not established here: refused instead of claiming one
+            raise G.GraphError("UNSUPPORTED_RATE", e.where, "this multirate design has a parameter that does not fit "
+                               "its type and possibly an illegal rate crossing; which error Simulink reports first is "
+                               "not recorded") from None
         # (a parameter one rule set's table does not list -- the engine's Prelookup dialog names the recorded one does not
         # take -- is a refusal of that rule set, not of the request)
         alt = _pl_other(req) if e.code == "UNSUPPORTED" or (e.code == "BAD_PARAM" and "unknown parameter" in
@@ -703,13 +900,16 @@ def _handle(req):
         return {"status": "ok", "blocks": G.catalogue(),
                 "note": "parameter names as accepted in design JSON; defaults = the value of a parameter left out; "
                         "required = no default; must_write = left out, the library default is refused"}
-    G.check_request_fields(req, ("design", "inputs", "hw", "nsteps", "engine", "outputs", "stop_time", "diagnostics", "cost", "detail"))
+    G.check_request_fields(req, G.REQUEST_FIELDS)
     t0 = time.monotonic()
     design = req.get("design")
-    if os.environ.get("FXSIM_TRUSTED_CALLER") != "fxopt-verify":
+    if not parameter_door.trusted():
         # user JSON may not carry reserved names, internal parameters or internal block types;
         # fxopt's own re-simulation of its lowered / scalarised solution is the one trusted caller
         G.check_user_design(design)
+    if isinstance(design, dict):
+        design = G.rewrite_const_values(design)
+        req = dict(req, design=design)
     step_refusal = receipt = None
     if isinstance(design, dict) and isinstance(design.get("blocks"), dict):
         import fxreceipts
@@ -756,9 +956,11 @@ def _handle(req):
                     raise G.GraphError("TYPE_MISMATCH", str(constraint.get("where", port)),
                                        "Input %s must match the declared port type %s." % (port, declared))
         # floating-point signals: designs inside the recorded domain run on the float
-        # path (Python only); everything else goes on to the fixed-point engine
+        # path (Python only); everything else goes on to the fixed-point engine as before
         design, inferred = _input_dimensions(req, design)
         import fxfloatsim
+        import fxconst
+        design = fxconst.singles(design)
         for k_, v_ in (req.get("inputs") or {}).items() if isinstance(req.get("inputs"), dict) else ():
             if isinstance(v_, dict) and v_.get("type") in ("single", "double") and isinstance(v_.get("hex"), list):
                 want_ = 8 if v_["type"] == "single" else 16
@@ -768,10 +970,16 @@ def _handle(req):
         if fxfloatsim.looks_float(req, design):
             try:
                 float_design = fxfloatsim.elementwise_design(req, design)
-                fr = fxfloatsim.handle(req, float_design, G.fc._asic(req.get("hw")), float_reason, receipt=receipt)
+                # inc7: "optional" diagnostics are not a field the floating-point path
+                # takes; it sees the request exactly as without the key (its C plan refuses any diagnostics key)
+                freq_ = {k_: v_ for k_, v_ in req.items() if not (k_ == "diagnostics" and v_ == "optional")}
+                fr = fxfloatsim.handle(freq_, float_design, G.fc._asic(req.get("hw")), float_reason, receipt=receipt)
             except fxfloatsim.FloatError as e:
-                raise G.GraphError(e.code, e.where or "design", e.message)
+                msg_ = _float_reason_text(req, design, e.where, e.message)
+                raise G.GraphError(e.code, e.where or "design", msg_)
             if fr is not None:
+                if receipt == "dcsum":
+                    fxfloatsim.dcsum_report(req, fr)
                 if step_refusal is not None and not any(
                         isinstance(b_, dict) and b_.get("type") == "DiscreteIntegrator"
                         for b_ in float_design.get("blocks", {}).values()):
@@ -779,7 +987,7 @@ def _handle(req):
                 if inferred:
                     fr["inferred_port_dimensions"] = inferred
                 return _float_options(req, fr)
-            # a default (double) Constant into verified Data Type Conversions only -- folded into a
+            # recordings of a default (double) Constant into recorded Data Type Conversions only -- folded into a
             # fixed-point Constant of the converted value, then simulated as usual
             low_, fv_ = fxfloatsim.fold_const_dtc(req, design, G.fc._asic(req.get("hw")))
             if isinstance(fv_, dict):
@@ -787,33 +995,38 @@ def _handle(req):
     if step_refusal is not None:
         raise step_refusal   # the fixed-point path: the step must be the design's base period
     design = _fxh_dl.expand_dlut_column(design)   # a fixed-point Column Direct Lookup: a Mux of row lookups
+    design = G.rule_forms(design)
+    if isinstance(design, dict):
+        import block_lowering
+        block_lowering.check_type_givers(design)
+        block_lowering.check_constant_times(design, req.get("hw"))
     import fxvector
     if isinstance(design, dict) and isinstance(design.get("blocks"), dict) and \
-            os.environ.get("FXSIM_TRUSTED_CALLER") != "fxopt-verify":
+            not parameter_door.trusted():
         fxvector.check_ports(design)
         _bl = design["blocks"]
         for n_, b_ in _bl.items():
             if isinstance(b_, dict) and b_.get("type") == "BusAssignment" and "SampleTime" in b_:
-                # Bus Assignment has no SampleTime (Simulink set_param: ParamUnknown)
+                # Bus Assignment has no SampleTime (Simulink set_param: ParamUnknown); it was ignored
                 raise G.GraphError("BAD_PARAM", "design.blocks.%s.SampleTime" % n_, "Bus Assignment has no parameter "
                                    "SampleTime (Simulink rejects it); it inherits its rate")
         if any(isinstance(b_, dict) and b_.get("type") == "BusAssignment" for b_ in _bl.values()) and any(
                 isinstance(b_, dict) and (b_.get("type") in G.MR_BLOCKS or str(b_.get("SampleTime", "-1")).strip()
                                           not in ("-1", "1", "", "[1 0]", "[1,0]")) for b_ in _bl.values()):
             # an assigned signal at another period than the element it replaces stops Simulink
-            # (BusComp_SampleTimeError); Bus Assignment is verified single-rate only
+            # (BusComp_SampleTimeError); Bus Assignment was recorded single-rate only
             raise G.GraphError("UNSUPPORTED", "design.blocks." + sorted(n_ for n_, b_ in _bl.items() if isinstance(
                 b_, dict) and b_.get("type") == "BusAssignment")[0], "a Bus Assignment in a design with more than one "
                                "rate: an assigned signal at another period stops Simulink (BusComp_SampleTimeError); "
-                               "Bus Assignment is supported single-rate only")
+                               "Bus Assignment was recorded single-rate only")
         import fxhdl as _fxh
-        _fxh.complex_consumer_check(design)
+        _fxh.complex_consumer_check(design)   # 
     _vinfo = None
     if isinstance(design, dict) and isinstance(design.get("blocks"), dict) and (fxvector.has_vectors(design) or (
             fxvector.vec_const_outport(design) is not None and not G.fc._asic(req.get("hw")))):
         # (the recorded vector Constant into the one Outport, host: one Constant per element)
         import fxhdl as _fxhdl
-        _fxhdl.complex_mix_check(design)   # before the vector pass
+        _fxhdl.complex_mix_check(design)   # recordings (before the vector pass)
         design, _vinfo = fxvector.scalarise(design)   # vector signals: element k of block B is "B[k]"
     d = G.Design(design, req.get("hw"))
     types, ints, n = _inputs(req, d)
@@ -827,8 +1040,9 @@ def _handle(req):
             by_port[source] = signal_type
     nsteps = req.get("nsteps", n)
     if nsteps is None and "stop_time" in req:
-        # a design without Inports (e.g. a counter -> Downsample): with stop_time the multirate branch decides;
-        # a single-rate design is told to use nsteps there
+        # recorded / recordings (a counter -> Downsample, no Inport): the request was told to give nsteps here and
+        # stop_time by the multirate branch -- a design without Inports could not run at all. With stop_time the
+        # multirate branch decides; a single-rate design is told to use nsteps there
         nsteps = 1
     if nsteps is None:
         raise G.GraphError("MISSING_FIELD", "nsteps", "nsteps is required when the design has no Inport (stop_time for "
@@ -850,6 +1064,7 @@ def _handle(req):
                 "output type (the library default" in e.message or
                 (float_reason[0] == e.where and float_reason[1].startswith("Fixed-to-double conversion"))):
             where, message = float_reason[:2]
+            message = _float_reason_text(req, design, where, message)
             code = float_reason[2] if len(float_reason) > 2 else "UNSUPPORTED"
             raise G.GraphError(code or "UNSUPPORTED", where or e.where, message) from e
         raise
@@ -860,7 +1075,7 @@ def _handle(req):
     if want == "outports":
         rec = user_outs
     elif want == "all":
-        # internal blocks of a lowering (names with reserved characters, e.g. "\x1dDe1/d1") are
+        # recordings: internal blocks of a lowering (names with reserved characters, e.g. "\x1dDe1/d1") are
         # not the model's own and are not listed
         rec = [x for x in d.names if d.btype[x] != "Outport" and not any(ch in x for ch in G.RESERVED_CHARS)] + \
             user_outs
@@ -869,8 +1084,8 @@ def _handle(req):
             if x not in d.btype:
                 els = [y for y in d.btype if y.startswith(x + "[") and y[len(x) + 1:-1].isdigit() and y.endswith("]")]
                 if els:
-                    # a block with a vector output (a Column Direct Lookup Table, a vector Gain) is
-                    # logged element by element, as outputs "all" lists it
+                    # a review: a block with a vector output (a Column Direct Lookup Table, a vector Gain) is
+                    # recorded element by element, as outputs "all" lists it
                     raise G.GraphError("BAD_PARAM", "outputs", "block %r has a vector output: name its elements "
                                        "%r .. %r" % (x, x + "[1]", "%s[%d]" % (x, len(els))))
                 raise G.GraphError("BAD_PARAM", "outputs", "unknown block %r" % x)
@@ -878,8 +1093,10 @@ def _handle(req):
     else:
         raise G.GraphError("BAD_PARAM", "outputs", "outports, all, or a list of block names")
     diag_on = req.get("diagnostics", False)
+    if diag_on == "optional":   #: this single-rate path computes them
+        diag_on = True
     if not isinstance(diag_on, bool):
-        raise G.GraphError("BAD_PARAM", "diagnostics", "true or false")
+        raise G.GraphError("BAD_PARAM", "diagnostics", "true, false or \"optional\"")
     cost_on = req.get("cost", False)
     if not isinstance(cost_on, bool):
         raise G.GraphError("BAD_PARAM", "cost", "true or false")
@@ -897,9 +1114,26 @@ def _handle(req):
     eng = req.get("engine", "auto")
     if eng not in ("auto", "c", "python"):
         raise G.GraphError("BAD_PARAM", "engine", "auto, c or python")
-    # diagnostics on the C core wherever the design runs there -- equal to the Python reference (outputs,
+    # recorded item 0: diagnostics on the C core wherever the design runs there -- equal
+    # to the Python reference on every design of the lane corpora (the regression check: 2,893 designs, outputs,
     # compiled types and every diagnostics field); engine python keeps the reference
     use_c = eng != "python" and d.vm_ok and os.path.exists(G.CORE)
+    if use_c:
+        # the n-D Lookup Table C forms added after the recorded-design list (LUTE / LUTS / LUTV, LUTN on a narrow
+        # table) are not extended to a listed design's one-setting neighbourhood (recorded_restore.near): there the
+        # engine answers on its Python path and engine c refuses, naming that rule (no per-design native recording
+        # there)
+        late = [n_ for n_, e_ in d.vm.items() if isinstance(e_, tuple) and len(e_) == 3 and
+                (e_[0] in ("LUTE", "LUTS", "LUTV") or (e_[0] == "LUTN" and e_[2][7] < 0))]
+        if late:
+            import recorded_restore
+            if recorded_restore.near(req):
+                if eng == "c":
+                    raise G.GraphError("UNSUPPORTED_WIDTH", "design.blocks." + late[0], "engine c: block %s: the "
+                                       "design is a listed recorded design's text or one setting away from it, and "
+                                       "next to a listed recorded design this lookup is answered on the Python path "
+                                       "only (engine/recorded_restore.json); use engine auto or python" % late[0])
+                use_c = False
     nco_plan = None
     if eng == "c" and not use_c and os.path.exists(G.CORE) and any(
             b.get("type") == "HDLNCO" for b in design["blocks"].values()):
@@ -907,7 +1141,7 @@ def _handle(req):
         nco_plan = fxnco_c.plan(req, types, ints, rec, nsteps)
         use_c = nco_plan is not None
     if eng == "c" and not use_c:
-        # report the cause and the block, one at a time -- the first block that
+        # recordings (the error reporting contract): the cause and the block, one at a time -- the first block that
         # keeps the design off the C core (the diagnostic uses "> 126-bit intermediates" for the width cause)
         if not os.path.exists(G.CORE):
             raise G.GraphError("UNSUPPORTED_WIDTH", "engine", "the C core is not built: run sh engine/build.sh once")
@@ -923,6 +1157,16 @@ def _handle(req):
                                "part): %s; use engine auto or python" % (own, G.Design.VM_WHY.get(vw[1], vw[1])))
         raise G.GraphError("UNSUPPORTED_WIDTH", "engine", "engine c: this design runs on the Python path only; "
                            "use engine auto or python")
+    d.c_only = eng == "c"
+    if use_c and diag_on and nco_plan is None:
+        # the same work limit on the slots the C run really gets: its diagnostics add some (engine auto does not
+        # change to the Python path for it: the request states a run that is over the limit)
+        added = G.diagnostic_slots(d)
+        if added and nsteps * (len(d.slots) + added) > MAX_WORK and req.get("diagnostics") == "optional":
+            diag_on = False   # not asked for by the user: answered without them (overflow_evaluated stays false)
+        elif added and nsteps * (len(d.slots) + added) > MAX_WORK:
+            raise G.GraphError("LIMIT_EXCEEDED", "nsteps", "steps x expanded slots (%d, %d of them for the diagnostics "
+                               "on the C core) exceeds %d (FXGRAPH_MAX_WORK)" % (len(d.slots) + added, added, MAX_WORK))
     t1 = time.monotonic()
     diag = None
     watch = _mps_ctrl_watch(d)
@@ -950,12 +1194,13 @@ def _handle(req):
            "ignored_parameters": {x: v for x, v in sorted(d.ignored_params.items()) if v},
            # the parameters each block left out and the values assumed (Simulink library defaults for JSON designs)
            "assumed_defaults": _assumed(d, req),   # the model's own blocks only
-           # parameters not used as written (rounded to their type, or saturated; Simulink warns)
+           # the error reporting contract: parameters not used as written (rounded to their type, or saturated; Simulink warns)
            "parameter_quantization": _pq(d, req),
            # the warnings Simulink gives on this design (recorded rules), and shapes not yet recorded
            "simulink_warnings": _user_warnings(_sim_warnings(d, ctrl_logs), req),
            "accumulator_types": {x: "fixdt(%d,%d,%d)" % t for x, t in sorted(getattr(d, "acc_types", {}).items())
-                                 if ((req.get("design") or {}).get("blocks", {}).get(x) or {}).get("type", "Sum") == "Sum"},
+                                 if not any(ch in x for ch in G.RESERVED_CHARS)   # never a lowering's internal block
+                                 and ((req.get("design") or {}).get("blocks", {}).get(x) or {}).get("type", "Sum") == "Sum"},
            # a Discrete FIR's types inside the block
            # (one coefficient: the accumulator is not used and there are no states)
            "internal_types": {x: {k_: v_ for k_, v_ in zip(("coefficient", "product", "accumulator", "state"),
@@ -963,11 +1208,11 @@ def _handle(req):
                                   if len(d.param_record(x).coefs) > 1 or k_ in ("coefficient", "product")}
                               for x, ts in sorted(getattr(d, "fir_types", {}).items())
                               if not any(ch in x for ch in G.RESERVED_CHARS)},
-           "schedule": d.order,
-           "outputs": {x: _value(d, x, logs[x]) for x in rec},
-           "metrics": {"nsteps": nsteps, "nblocks": len(d.names), "engine": "c" if use_c and not getattr(d, "c_fallback", False) else "python"},
+           "schedule": _user_schedule(d, req),
+           "outputs": _with_period({x: _value(d, x, logs[x]) for x in rec}, req),
+           "metrics": {"nsteps": nsteps, "nblocks": _nblocks(d, req), "engine": "c" if use_c and not getattr(d, "c_fallback", False) else "python"},
            # the target the inheritance rules used
-           # (passable back as "hw" unchanged; hw_default, outside it, says it was not given)
+           # (passable back as "hw" unchanged; hw_default says it was not given -- recorded: a marker inside broke export)
            "hw": dict(req.get("hw") or {}) or {"ProdHWDeviceType": "Intel->x86-64 (Windows64)"},
            "hw_default": not req.get("hw"),
            "timing_ms": {"compile": round((t1 - t0) * 1e3, 3), "run": round((t2 - t1) * 1e3, 3)}}
@@ -979,6 +1224,13 @@ def _handle(req):
         out["inferred_port_dimensions"] = inferred   # Inport widths taken from the input data (see handle)
     if cost_on:
         out["cost"] = design_cost(d)
+        bare = {n: "a %s block: %s" % (b.get("type"), "its inside is not estimated" if "Lookup" not in str(b.get("type")) else
+                                       "hw_estimate does not count it") for n, b in
+                ((req.get("design") or {}).get("blocks") or {}).items() if isinstance(b, dict) and b.get("type") in (
+                    "Lookup1D", "Lookup2D", "LookupND", "DirectLookupND", "PreLookup", "Interpolation_n-D", "DiscreteFilter",
+                    "DiscreteTransferFcn", "BiquadFilter", "MATLABFunction", "Sqrt", "Trigonometry", "Math")}
+        if bare:   # the figures leave these out; a 0 is not an estimate
+            out["cost"]["not_estimated"] = bare
     if diag is not None:
         # events at the same step are ordered as the blocks execute (Simulink names the first
         # block to overflow in its execution order), not by name
@@ -1005,12 +1257,16 @@ def _handle(req):
                           "a division by zero (saturated by the dividend's sign) is counted apart; min / max = the block's output "
                           "over the run",
             "blocks": diag}
+        left = not_counted(d, (req.get("design") or {}).get("blocks") or {})
+        if left:
+            out["diagnostics"]["not_counted"] = left
+            out["diagnostics"]["summary"].update(total_wraps=None, total_saturations=None)
     return out
 
 
 def _mr_c(spec, hw, types, ints, st, rec, per, d):
     """Multirate on the C core: the design lowered to the
-    base step (engine/fxlower.py), its inputs held between their
+    base step (engine/fxlower.py -- checked against the multirate recordings by the regression check), its inputs held between their
     hits, run by the C interpreter; each recorded block's carrier read at that block's own hit times. Returns
     {block: (times, values)} as fxmultirate.run, or None when the lowering or the C core does not take the design
     (the Python path then answers)."""
@@ -1055,16 +1311,16 @@ def _mr_c(spec, hw, types, ints, st, rec, per, d):
     return out
 
 
-def _native_stamps(ts, period, offset):
+def _native_stamps(ts, period, offset, start=None):
     """The time stamps native logs for a port's hits: the k-th hit at fl(fl(o) + fl(k * fl(h))), h and o of the
-    port's own sample time (bit-exact on every logging path). Where the exact schedule already rounds to
+    port's own sample time. Where the exact schedule already rounds to
     that double its exact value is kept; elsewhere (an offset grid, a slow port whose period is not an exact multiple
     of the base step) the stamp is the native double, written exactly. An irregular hit list is reported as it runs."""
     exact = [Fraction(t) for t in ts]
     if period is None or not exact:
         return [str(t) for t in ts]
     h, o = float(Fraction(period)), float(Fraction(offset or 0))
-    if float(exact[0]) != o or any(exact[i] != exact[0] + i * (exact[1] - exact[0]) for i in range(2, len(exact))):
+    if (float(exact[0]) != o if start is None else exact[0] != start) or any(exact[i] != exact[0] + i * (exact[1] - exact[0]) for i in range(2, len(exact))):
         return [str(t) for t in ts]
     out = []
     for k, t in enumerate(exact):
@@ -1087,16 +1343,29 @@ def _handle_multirate(req, d, ints, n, rec, t0, vinfo=None, spec=None, types=Non
     per = MR.rates(d)
     G.fixed_step_check(req.get("hw"), (req.get("design") or {}).get("blocks"), periods=per)
     import fxhdl
-    fxhdl.check_control_rates(req.get("design") or {}, per, d.mr_offsets)
+    import fxdelayrate
+    fxhdl.check_control_rates(fxdelayrate.rewrite(req.get("design") or {}, req.get("hw")), per, d.mr_offsets)
+    if not parameter_door.trusted():
+        import rate_shapes   # (several rates: the recorded shapes only)
+        rate_shapes.check(req.get("design"), d, per)
+    for n_, a_, b_ in (getattr(d, "hdl_info", None) or {}).get("equal_types") or []:
+        # a Manual Switch runs at the fastest rate of BOTH inputs; its lowering keeps the selected signal at its own rate
+        if n_ in ((req.get("design") or {}).get("blocks") or {}):
+            pa_, pb_ = per.get(a_[0], "unknown"), per.get(b_[0], "unknown")
+            oa_, ob_ = (d.mr_offsets.get(x_[0]) or 0 for x_ in (a_, b_))
+            if None not in (pa_, pb_) and (pa_ != pb_ or oa_ != ob_ or "unknown" in (pa_, pb_)):
+                raise G.GraphError("UNSUPPORTED_RATE", "design.blocks." + n_, "a Manual Switch whose two inputs run at "
+                                   "different sample times: not supported (Simulink runs it at the faster one); bring "
+                                   "both inputs to one rate first with a Rate Transition block")
     for blocks_, where_ in getattr(d, "same_types", []):
-        # a Mux of signals at different rates is one
+        # recordings (a Rate Transition variant on main): a Mux of signals at different rates is one
         # vector at the fastest rate in Simulink (the slow element held); a scalar lowering would keep each element
         # at its own rate -- silently wrong, refused
         ts_ = sorted({d.type_str(x) for x in blocks_ if x in getattr(d, "otype", {})})
         if len(ts_) > 1:
             # the mixed-type Mux check also applies to multirate designs (Simulink: InputPortDataTypeMismatch)
             raise G.GraphError("UNSUPPORTED", where_, "a Mux of signals with different data types (%s): Simulink "
-                               "rejects this (InputPortDataTypeMismatch); convert the "
+                               "rejected every recorded case (InputPortDataTypeMismatch); convert the "
                                "inputs to one type first" % ", ".join(ts_))
         rs_ = {per.get(x) for x in blocks_ if per.get(x) is not None}   # constants join any rate
         if len(rs_) > 1:
@@ -1110,11 +1379,14 @@ def _handle_multirate(req, d, ints, n, rec, t0, vinfo=None, spec=None, types=Non
         st = min((len(ints[x]) - 1) * per[x] for x in d.inports)
     else:
         st = MR.stop_value(st)
+    if getattr(d, "rt_base_step", None) is not None:
+        MR.check_base_step_form(d, req.get("hw"), st, types)
     t1 = time.monotonic()
     diag = None
     engine_used = "python-multirate"
-    if req.get("diagnostics"):
-        # multirate designs: the same per-block events and ranges, first times in seconds
+    if req.get("diagnostics") and not (req.get("diagnostics") == "optional" and eng == "c"):
+        #
+        # the error reporting contract for multirate designs: the same per-block events and ranges, first times in seconds
         # (counted at each block's own hits: the Python path; the lowered C run repeats held values)
         if eng == "c":
             raise G.GraphError("UNSUPPORTED", "engine", "multirate diagnostics are computed on the Python path only; "
@@ -1122,8 +1394,24 @@ def _handle_multirate(req, d, ints, n, rec, t0, vinfo=None, spec=None, types=Non
         logs, diag = MR.run_diagnostics(d, ints, st, rec)
         diag = _fold_internal_blocks(d, diag, (req.get("design") or {}).get("blocks") or {})
     else:
-        # SolverMode Auto: the C lowering implements the SingleTasking timing only, so an Auto design stays on the Python multirate path, which implements Auto
-        auto_ = str((req.get("hw") or {}).get("SolverMode", "SingleTasking")).strip() == "Auto"
+        # SolverMode Auto (a previous version: an Upsample delays by one slow sample): recorded C lowering is the
+        # SingleTasking timing, so an Auto design stays on the Python multirate path, which implements Auto
+        auto_ = MR._sim_mode(d) == "Auto"   # MultiTasking simulates as Auto (it fell to the C core: wrong timing)
+        # and where the lowering's timing differs: a rate block fed only by constants, or a block on its own slower clock
+        # with a faster reader or a rate-changing block behind it (fxmultirate.lowering_differs, which fxopt asks too)
+        auto_ = auto_ or MR.lowering_differs(d, per) is not None
+        for n_ in d.names:
+            # a faster reader sees such an output before its own first hit; the
+            # initial value it gets there is not Simulink's
+            in_ = [per[s_] for s_ in d.src[n_] if s_ is not None and per.get(s_) is not None]
+            if d.btype.get(n_) == "RateTransition" and d.mr_offsets.get(n_, 0) and in_ and per[n_] > in_[0]:
+                try:
+                    zero_ = all(float(v_) == 0 for v_ in G.fc._vec(d.params[n_].get("InitialCondition", "0")))
+                except (ValueError, TypeError):
+                    zero_ = False
+                if not zero_:
+                    raise G.GraphError("UNSUPPORTED_RATE", "design.blocks." + n_, "a fast-to-slow Rate Transition with an "
+                                       "offset of its own output and an initial condition other than 0 is not supported")
         logs = _mr_c(spec, req.get("hw"), types, ints, st, rec, per, d) if eng != "python" and not auto_ else None
         if logs is not None:
             engine_used = "c-lowered"
@@ -1137,14 +1425,25 @@ def _handle_multirate(req, d, ints, n, rec, t0, vinfo=None, spec=None, types=Non
     for x in rec:
         ts, vs = logs[x]
         o = _value(d, x, vs)
-        o["t"] = _native_stamps(ts, per[x], (getattr(d, "mr_offsets", {}) or {}).get(x))
-        o["period"] = str(per[x]) if per[x] is not None else "constant"
+        # (G2, fxmultirate._decimal_offset_clocks: a clock scheduled on the decimal step is stamped and reported as
+        # its own binary64 period and native offset)
+        nat_ = (getattr(d, "mr_native_clock", None) or {}).get(per[x], per[x])
+        off_ = (getattr(d, "mr_offsets", {}) or {}).get(x)
+        o["t"] = _native_stamps(ts, nat_, (getattr(d, "mr_native_offset", None) or {}).get(off_, off_),
+                                off_ if getattr(d, "mr_native_offset", None) else None)
+        o["period"] = str(nat_) if per[x] is not None else "constant"
+        if per[x] is not None and (nat_ != per[x] or off_ and
+                                   (getattr(d, "mr_native_offset", None) or {}).get(off_, off_) != off_):
+            # (also a clock whose period is its own double but whose offset is not: [0.4 0.25] on the step
+            # fl(0.05) schedules 0.25 as 5 fl(0.05) and stamps fl(0.25) + k fl(0.4), a recording b018)
+            o["clock"] = "decimal"
         if getattr(d, "mr_offsets", {}).get(x):
-            # an Inport [period offset] runs on the offset grid; the offset is reported too
-            o["offset"] = str(d.mr_offsets[x])
+            # an Inport [period offset] runs on the offset grid; the offset was dropped from the report
+            o["offset"] = str((getattr(d, "mr_native_offset", None) or {}).get(d.mr_offsets[x], d.mr_offsets[x]))
         outs[x] = o
-    # the vector blocks the vector pass removed (a Tapped Delay in a slow domain) keep their
-    # elements' type here too, as on the single-rate path (the export's check needs them)
+    left_ = not_counted(d, (req.get("design") or {}).get("blocks") or {}) if diag is not None else {}
+    # recordings (recorded): the vector blocks the vector pass removed (a Tapped Delay in a slow domain) keep their
+    # elements' type here too, as on the single-rate path (the export's check was left INCOMPLETE without it)
     return {"status": "ok", "compiled_types": _compiled_types(d, vinfo),
             "compiled_port_types": _compiled_port_types(d, req.get("design"), _compiled_types(d, vinfo)),
             "ignored_parameters": {x: v for x, v in sorted(d.ignored_params.items()) if v},
@@ -1153,11 +1452,40 @@ def _handle_multirate(req, d, ints, n, rec, t0, vinfo=None, spec=None, types=Non
             "parameter_quantization": _pq(d, req),
             "simulink_warnings": _user_warnings(_sim_warnings(d), req),
             "sample_times": {x: _ts_text(d, x, v) for x, v in sorted(per.items())},
-            "schedule": d.order, "outputs": outs,
-            "metrics": {"stop_time": str(st), "nblocks": len(d.names), "engine": engine_used},
+            "schedule": _user_schedule(d, req), "outputs": outs,
+            "metrics": {"stop_time": str(st), "nblocks": _nblocks(d, req), "engine": engine_used,
+                        **({"rt_base_step": str(d.rt_base_step)} if getattr(d, "rt_base_step", None) is not None
+                           else {}),
+                        # (G2) decimal clocks without a common binary64 step: native's fundamental step
+                        **({"decimal_clock_base": str(d.mr_decimal_base), "decimal_offset_clock": True}
+                           if getattr(d, "mr_decimal_base", None) is not None else {})},
+            # the target the inheritance rules used, as on the single-rate path
+            "hw": dict(req.get("hw") or {}) or {"ProdHWDeviceType": "Intel->x86-64 (Windows64)"},
+            "hw_default": not req.get("hw"),
             "timing_ms": {"compile": round((t1 - t0) * 1e3, 3), "run": round((t2 - t1) * 1e3, 3)},
-            **({"diagnostics": _mr_diag(diag, sorted(d.tie_rank(), key=d.tie_rank().get) if hasattr(d, "tie_rank")
-                                       else getattr(d, "order", None))} if diag is not None else {})}
+            **({"diagnostics": _totals_unknown(left_, _mr_diag(diag, sorted(d.tie_rank(), key=d.tie_rank().get) if hasattr(d, "tie_rank")
+                                       else getattr(d, "order", None)),
+                                )} if diag is not None else {})}
+
+
+def _totals_unknown(left, dg):
+    """dg with the blocks whose events are not counted named, and no totals beside them"""
+    return dict(dg, not_counted=left, summary=dict(dg["summary"], total_wraps=None, total_saturations=None)) if left else dg
+
+
+def not_counted(d, user_blocks):
+    """{block: why} of the blocks whose overflow events are not counted: a MATLAB Function (its branches are all worked out,
+    taken or not) and, with several rates, the blocks of a conditional subsystem."""
+    def kept(n):   # one that runs as a whole in the interpreter: nothing in it is counted
+        return any(d.btype.get(x) == "MLFn" and str(d.params[x].get("Owner")) == n for x in d.names)
+    out = {n: "a MATLAB Function: overflow events inside its code are not counted; its output words are not affected"
+           for n, b in user_blocks.items() if isinstance(b, dict) and b.get("type") == "MATLABFunction" and
+           (kept(n) or re.search(r"\b(if|elseif|switch|while|for)\b|&&|[|][|]", str(b.get("Script", ""))))}
+    if getattr(d, "multirate", False) and hasattr(d, "es_gated"):
+        gated = d.es_gated()
+        out.update({n: "inside a conditional subsystem in a design with several sample times: its overflow events are not "
+                       "counted" for n in user_blocks if n in gated})
+    return out
 
 
 def _fold_internal_blocks(d, diag, user_blocks):
@@ -1166,7 +1494,8 @@ def _fold_internal_blocks(d, diag, user_blocks):
     starts with a reserved character) is folded into the user block it belongs to (the longest user block name it
     starts with): its wraps / saturations / divisions by zero are added there, the first steps are the earliest.
     The internal blocks of an HDL Counter or an HDL NCO are dropped instead: their counter / phase-accumulator wraps
-    are the block's design, as a Counter Free-Running's wrap is not an event.
+    are the block's design, as a Counter Free-Running's wrap is not an event (
+    the NCO mixer example reported 288 wraps in '\\x1dN/l/sum', an HDL Counter in its 'C/up' and 'C/down').
     So are the helpers of a counter another lowering made for itself -- a FIR Decimator's phase counter wrapping
     back to 0 once per decimation period is its design, not an overflow of the block. A Bit Reduce's internal blocks
     are dropped too: its output is one bit computed from the input's bit pattern (read as an unsigned integer of the
@@ -1200,6 +1529,8 @@ def _fold_internal_blocks(d, diag, user_blocks):
             if bare.startswith(p_ + "/"):
                 return p_
         return None
+    left = not_counted(d, user_blocks)
+    diag = {x: v for x, v in diag.items() if x not in left}   # no record at all, rather than a count of 0
     out = {x: dict(v) for x, v in diag.items() if not internal(x)}
     for x, v in diag.items():
         if not internal(x):
@@ -1209,10 +1540,11 @@ def _fold_internal_blocks(d, diag, user_blocks):
             if v.get("wraps") or v.get("saturations") or v.get("divisions_by_zero"):
                 out[x.replace("\x1d", "/").replace("\x1e", "/").replace("\x1f", "/").lstrip("/")] = dict(v)
             continue
-        if (user_blocks.get(u) or {}).get("type") in designed or counter_helper(x):
+        if u in left or (user_blocks.get(u) or {}).get("type") in designed or counter_helper(x):
             continue
         e = out.setdefault(u, {"wraps": 0, "saturations": 0, "divisions_by_zero": 0})
-        for k in ("wraps", "saturations", "divisions_by_zero"):
+        for k in ("wraps", "saturations", "divisions_by_zero") + tuple(k for k in ("fraction_limited",
+                                                                                 "falling_term_wrapped") if k in v):
             e[k] = e.get(k, 0) + v.get(k, 0)
         for k in [k for k in v if k.startswith("first_")]:
             if v[k] is not None and (e.get(k) is None or Fraction(str(v[k])) < Fraction(str(e[k]))):
@@ -1248,11 +1580,17 @@ def _mr_diag(diag, order=None):
 
 
 def _float_options(req, fr):
-    """The floating-point path logs its Outports only and computes no overflow diagnostics and no
+    """A review: the floating-point path records its Outports only and computes no overflow diagnostics and no
     cost; a request asking for them is refused with that reason instead of answered without them."""
     if not isinstance(fr, dict) or fr.get("status") != "ok":
         return fr
     for k in ("diagnostics", "cost"):
+        if k == "diagnostics" and "diagnostics" in fr:
+            continue   # computed for this design (fxfloatsim.dcsum_report)
+        if k == "diagnostics" and req.get(k) == "optional":
+            #: "optional" asks for diagnostics only where the path computes
+            # them; this path does not, so the design is answered once without them (overflow_evaluated stays false)
+            continue
         if not isinstance(req.get(k, False), bool):
             raise G.GraphError("BAD_PARAM", k, "true or false")
         if req.get(k, False) is True:
@@ -1271,7 +1609,7 @@ def _float_options(req, fr):
         raise G.GraphError("UNSUPPORTED", "outputs", "%r is unavailable as an output key on this floating-point path. "
                            "Select from %s, or use outputs 'outports'." % (miss[0], ", ".join(sorted(outs))))
     if want == "all":
-        raise G.GraphError("UNSUPPORTED", "outputs", "this design runs on the floating-point path, which logs its "
+        raise G.GraphError("UNSUPPORTED", "outputs", "this design runs on the floating-point path, which records its "
                            "Outports only; use outputs \"outports\"")
     raise G.GraphError("BAD_PARAM", "outputs", "outports, all, or a list of block names")
 
@@ -1290,9 +1628,10 @@ def _pq(d, req=None):
                 (any(ch in m_.group(1) for ch in G.RESERVED_CHARS) or re.match(r"[^\x1d\x1e\x1f]+\[\d+\]$",
                                                                                m_.group(1))) and \
                 not re.match(r"[^\x1d\x1e\x1f]+\x1dd\d+$", m_.group(1)):
-            # a note of a lowered copy -- element k of a vector / matrix block (B[k]: Gain, Constant, Unit Delay
-            # ...), a Gain Matrix product (\x1dB/gI_J), a complex Gain's real / imaginary part (\x1dB/re) -- belongs
-            # to the user block's own parameter, element by element (not to the internal name)
+            # a note of a lowered
+            # copy -- element k of a vector / matrix block (B[k]: Gain, Constant, Unit Delay ...), a Gain Matrix
+            # product (\x1dB/gI_J), a complex Gain's real / imaginary part (\x1dB/re) -- was dropped or reported
+            # under the internal name; it belongs to the user block's own parameter, element by element
             for loc in _user_locs(ub, _owner(m_.group(1)), m_.group(2), v):
                 out.setdefault(loc, dict(v))
             continue
@@ -1336,7 +1675,7 @@ def _pq(d, req=None):
 
 
 def _pq_param_names(ub, out):
-    """An initial value lowered onto a delay's InitialCondition is reported under the parameter the
+    """A review: an initial value lowered onto a delay's InitialCondition is reported under the parameter the
     user wrote -- an HDL RAM's RAMInitialValue; a Data Store Read's note (its lowering holds the store) under the
     Data Store Memory of that store, InitialValue."""
     import re
@@ -1423,8 +1762,9 @@ def _mps_ports(p):
     return set(range(base, base + int(p.get("Inputs", "2"))))
 
 
-# a verified rule answers only the shapes it covers; anything else is listed as unchecked. Coverage:
-SW_THRESHOLDS = (-1.0, -0.5, 0.0, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0)   # boolean-control Switch thresholds verified
+# a recorded rule answers only the shapes its recordings cover; anything else is listed as
+# unchecked with the design to record. Coverage:
+SW_THRESHOLDS = (-1.0, -0.5, 0.0, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0)   # boolean-control Switch thresholds recorded
 MPS_CTRLS = {(0, 1, 0): 6, (0, 2, 0): 6, (0, 4, 0): 4, (0, 8, 0): 4, (1, 8, 0): 4, (1, 16, 0): 4}   # control -> max ports
 MPS_BOOL_PORTS = 4
 
@@ -1455,8 +1795,9 @@ def _user_warnings(w, req):
 
 
 def _sim_warnings(d, ctrl_logs=None):
-    """The warnings Simulink gives on this accepted design -- "expected": a verified
-    rule says Simulink warns; "unchecked": a shape it may warn on that the verified rules do not cover. The values are not affected; an export check that fails on any warning reads this."""
+    """recordings (the error reporting contract): the warnings Simulink gives on this accepted design -- "expected": a recorded
+    rule says Simulink warns; "unchecked": a shape it may warn on that the recordings do not cover (with the design to
+    record). The values are not affected; an export check that fails on any warning reads this."""
     from fractions import Fraction
     exp, unch = [], {}
     seen = set()
@@ -1471,10 +1812,26 @@ def _sim_warnings(d, ctrl_logs=None):
     for n in d.names:
         bt, p = d.btype[n], d.params.get(n) or {}
         src = d.src.get(n) or []
+        if n in getattr(d, "dti_wide", ()):
+            import fxdtiwide
+            note(_owner(n), fxdtiwide.MARK + "whether Simulink warns is not evaluated")
+        if n in getattr(d, "minmax_new", ()):
+            note(_owner(n), "a MinMax opened by its type rule: whether Simulink warns is not evaluated")
+        if n in getattr(d, "lagrange_asic", ()):
+            note(_owner(n), "a Linear Lagrange table on ASIC / FPGA hardware: whether Simulink warns is not evaluated")
+        if n in getattr(d, "lagrange_wide", ()):
+            note(_owner(n), "a Linear Lagrange table with an input outside 8 .. 16 bits: whether Simulink warns is not evaluated")
+        if n in getattr(d, "irule", ()):
+            import fxirule
+            note(_owner(n), fxirule.MARK + "whether Simulink warns is not evaluated")
+        elif n in getattr(d, "narrow", ()):
+            import fxnarrow
+            note(_owner(n), (fxnarrow.MARK_WIDER if n in getattr(d, "narrow_wider", ()) else fxnarrow.MARK) +
+                 "whether Simulink warns is not evaluated")
         if bt == "ShiftArithmetic" and str(p.get("BitShiftNumberSource", "Dialog")) == "Input port" and \
                 str(p.get("CheckOORBitShift", "off")) == "on" and \
                 str(p.get("DiagnosticForOORShift", "Warning")) == "Warning":
-            # once per block, at the
+            # recordings (16 Warning designs): once per block, at the
             # first step whose net shift is outside 0 .. 31 (Left / Right) or -31 .. 31 (Bidirectional); the values
             # are those of the check off
             own = _owner(n)
@@ -1489,7 +1846,7 @@ def _sim_warnings(d, ctrl_logs=None):
                     break
             continue
         if bt == "DelayPort" and p.get("_DlyWarn") == "clamp":
-            # Simulink warns at every step whose length from the port is outside
+            # recordings (10 'Warning' designs): Simulink warns at every step whose length from the port is outside
             # 0 .. DelayLengthUpperLimit (twice per such step in its log; its message names the value); the values
             # are those of 'None' (clamped). One entry: the first such step, its value and the number of such steps
             own = _owner(n)
@@ -1504,6 +1861,13 @@ def _sim_warnings(d, ctrl_logs=None):
                 add(own, "SimulinkBlocks:Delay:ParameterDelayLengthIsLessThanLowerLimitOrLargerThanUpperLimit", "run",
                     first_step=bad_[0][0], length_value=str(bad_[0][1]), steps=len(bad_))
             continue
+        if bt == "LookupND" and p.get("_NDRule") == "same_output_host" and any(
+                k.startswith(("design.blocks.%s.Table" % n, "design.blocks.%s.BreakpointsForDimension" % n))
+                for k in (getattr(d, "param_notes", None) or {})):
+            # the Same-as-output host rule: a table value or breakpoint its type cannot hold exactly
+            note(_owner(n), "a table value or breakpoint is rounded into its type; whether Simulink warns of that parameter "
+                            "precision loss is not evaluated")
+            continue
         if bt not in ("Switch", "MultiportSwitch"):
             continue
         own, vec = _owner(n), any(ch in n for ch in G.RESERVED_CHARS) or "[" in n
@@ -1517,7 +1881,8 @@ def _sim_warnings(d, ctrl_logs=None):
                 th = None
             if vec or th not in SW_THRESHOLDS:
                 note(own, "Switch with a boolean control, %s and threshold %s%s: Simulink ignores the threshold and "
-                          "may warn SwitchIgnoringThreshold; verified for scalar Switches with thresholds %s only" % (crit, p.get("Threshold"), " on a vector" if vec else "",
+                          "may warn SwitchIgnoringThreshold; recorded for scalar Switches with thresholds %s only -- "
+                          "record this Switch to cover it" % (crit, p.get("Threshold"), " on a vector" if vec else "",
                                                                ", ".join("%g" % x for x in SW_THRESHOLDS)))
                 continue
             # a boolean control ignores the threshold
@@ -1531,14 +1896,14 @@ def _sim_warnings(d, ctrl_logs=None):
             contiguous = p.get("DataPortOrder") in ("Zero-based contiguous", "One-based contiguous")
             maxk = MPS_BOOL_PORTS if ct == G.BOOL else MPS_CTRLS.get(tuple(ct) if ct else None)
             if p.get("DataPortOrder") == "Specify indices" and not vec and ct in ((0, 8, 0), (0, 16, 0), (1, 8, 0)):
-                # with DiagnosticForDefault Warning a control matching no index
-                # warns MPSwitchInvalidControlPortValue once at run time; None gives nothing; every
-                # verified index was representable by its control type
+                # recordings (18): with DiagnosticForDefault Warning a control matching no index
+                # warns MPSwitchInvalidControlPortValue once at run time (9 / 9); None gives nothing (9 / 9); every
+                # recorded index was representable by its control type
                 ix = G.fc.mps_indices(p)
                 lo, hi = (0, (1 << ct[1]) - 1) if not ct[0] else (-(1 << (ct[1] - 1)), (1 << (ct[1] - 1)) - 1)
                 if not all(lo <= x <= hi for x in ix):
                     note(own, "Multiport Switch 'Specify indices' with an index its control %s cannot represent: "
-                              "not supported yet" % d.type_str(src[0]))
+                              "not recorded -- record this switch to cover it" % d.type_str(src[0]))
                     continue
                 if p.get("DiagnosticForDefault", "None") == "Warning":
                     if ctrl_logs is None or src[0] not in ctrl_logs:
@@ -1554,9 +1919,9 @@ def _sim_warnings(d, ctrl_logs=None):
                 continue
             if vec or not contiguous or k is None or maxk is None or not 2 <= k <= maxk:
                 note(own, "Multiport Switch with control %s, %s, %s data ports%s: whether Simulink warns (dead ports, "
-                          "or an out-of-range control with DiagnosticForDefault Warning) is verified for scalar "
+                          "or an out-of-range control with DiagnosticForDefault Warning) is recorded for scalar "
                           "zero- / one-based switches with boolean, ufix1 / ufix2 (up to 6 ports), uint8 / int8 / "
-                          "ufix4 / int16 (up to 4 ports) controls only"
+                          "ufix4 / int16 (up to 4 ports) controls only -- record this switch to cover it"
                      % (d.type_str(src[0]) if ct else "?", p.get("DataPortOrder"), p.get("Inputs"),
                         " on a vector" if vec else ""))
                 continue
@@ -1587,11 +1952,65 @@ def _sim_warnings(d, ctrl_logs=None):
 
 
 
+def _with_period(outs, req):
+    """a single-rate design without Inports whose written sample times all name one period P other than 1: its
+    outputs are logged at 0, P, 2P ... (native search recordings: a Unit Delay with SampleTime 2 after a Constant logs
+    at 0 2 4 6); the answer says so ("period"), as a multirate answer does, instead of leaving readers to assume 1"""
+    blocks = (req.get("design") or {}).get("blocks") or {}
+    if not isinstance(blocks, dict) or any(isinstance(b, dict) and b.get("type") == "Inport" for b in blocks.values()):
+        return outs
+    if any(isinstance(b, dict) and "tsamp" in b for b in blocks.values()):
+        return outs
+    pers = set()
+    for b in blocks.values():
+        st = str(b.get("SampleTime", "-1")).strip() if isinstance(b, dict) else "-1"
+        if st in ("-1", "inf", "Inf"):
+            continue
+        try:
+            pers.add(Fraction(st))
+        except (ValueError, ZeroDivisionError):
+            return outs
+    if len(pers) != 1 or next(iter(pers)) in (0, 1) or next(iter(pers)) < 0:
+        return outs
+    p_ = str(next(iter(pers)))
+    for o in outs.values():
+        if isinstance(o, dict):
+            o.setdefault("period", p_)
+    return outs
+
+def _user_blocks(req):
+    b = (req.get("design") or {}).get("blocks") if isinstance(req, dict) else None
+    return set(b) if isinstance(b, dict) else set()
+
+
+def _user_schedule(d, req):
+    """The execution order by the user's own blocks (a lowering's internal blocks under the block they belong to)."""
+    ub = _user_blocks(req)
+    if not ub:
+        return list(d.order)
+    carrier_of = {v: k for k, v in ((getattr(d, "mr_info", None) or {}).get("carrier") or {}).items()}
+    return G.user_schedule(d.order, ub, d.names, carrier_of)
+
+
+def _nblocks(d, req):
+    """The number of blocks in the user's design (not the compiled design's lowering helpers)."""
+    ub = _user_blocks(req)
+    return len(ub) if ub else len(d.names)
+
+
 def _err(code, where, message, sha):
     e = {"status": "error", "code": code, "where": where, "message": message, "input_sha256": sha}
     G.with_next_step(e)
-    if G.lookup_hits_fd() is not None:
-        e["_facade_log"] = (ERRLOG, json.dumps(e) + "\n")
+    line = json.dumps(e) + "\n"
+    if G.lookup_hits_fd() is not None:   # the facade operation that started this run writes it
+        e["_facade_log"] = (ERRLOG, line)
+    else:   # the command line: one line per error
+        try:
+            os.makedirs(os.path.dirname(ERRLOG), exist_ok=True)
+            with open(ERRLOG, "a", encoding="utf-8") as f:
+                f.write(line)
+        except OSError:
+            pass
     return e
 
 
@@ -1611,13 +2030,12 @@ def _mem_limit():
 
 
 def _real(n, f):
-    """n * 2^-f as a float without converting a huge stored integer first (a very wide Sum output would
-    otherwise raise OverflowError in the summary); beyond the float range: +-inf is not JSON, so the nearest finite float."""
+    """n * 2^-f"""
     from fractions import Fraction
-    try:
-        return float(Fraction(n) / (Fraction(2) ** f) if f >= 0 else Fraction(n) * (Fraction(2) ** -f))
-    except OverflowError:
-        return 1.7976931348623157e308 if n > 0 else -1.7976931348623157e308
+    return _exact(Fraction(n) * Fraction(2) ** -f)
+
+
+_exact = G.exact_value
 
 
 def _summary(res, req):
@@ -1642,7 +2060,7 @@ def _summary(res, req):
             if xs and v.get("slope"):   # a slope type: stored integer * slope
                 from fractions import Fraction
                 sl = Fraction(v["slope"])
-                outs[name].update(min=float(min(xs) * sl), max=float(max(xs) * sl), last=float(xs[-1] * sl))
+                outs[name].update(min=_exact(min(xs) * sl), max=_exact(max(xs) * sl), last=_exact(xs[-1] * sl))
             elif xs:
                 outs[name].update(min=_real(min(xs), f), max=_real(max(xs), f), last=_real(xs[-1], f))
         # Preserve the clock of each multirate output in its summary.
@@ -1662,10 +2080,21 @@ def _summary(res, req):
     blocks = (req.get("design") or {}).get("blocks", {}).values() if isinstance(req.get("design"), dict) else ()
     lookup = any(isinstance(b, dict) and b.get("type") in
                  ("Lookup1D", "Lookup2D", "InterpolationUsingPrelookup") for b in blocks)
-    if not lookup and any(row.get("type") in ("double", "single") for row in res.get("outputs", {}).values()):
-        sm["exportable"] = False
-        sm["export_reason"] = {"code": "UNSUPPORTED_EXPORT", "where": "outputs",
-                               "message": "Native replay packages support fixed-point and boolean outputs."}
+    if not lookup and (any(row.get("type") in ("double", "single") for row in res.get("outputs", {}).values()) or
+                       (res.get("metrics") or {}).get("engine") == "python-float" or
+                       any(t in ("double", "single") for t in (res.get("compiled_types") or {}).values())):
+        # a floating-point answer: the export's own domain test (the natively checked package axes) decides
+        why = None
+        try:
+            sys.path.insert(0, os.path.join(ROOT, "ref"))
+            import fxexport_lib
+            why = fxexport_lib._float_export_shape(req["design"], req, res, bool(req.get("observe")))
+        except Exception:   # any failure of the test: no exportability claim either way
+            why = "lookup"
+        if why not in (None, "lookup"):
+            sm["exportable"] = False
+            sm["export_reason"] = {"code": "UNSUPPORTED_EXPORT", "where": "design",
+                                   "message": "no verified export for this floating-point design: " + why}
     if "diagnostics" in res:
         sm["diagnostics"] = res["diagnostics"]["summary"]
     if "cost" in res:
@@ -1673,8 +2102,169 @@ def _summary(res, req):
     return sm
 
 
+PRECISION_NOTE = "a parameter value is not exact in its type"
+
+
+# block types whose rounded parameters are not all in parameter_quantization: named by type, always. The
+# Biquad Filter and the HDL FIR Decimator are not here: their recordings show no such warning (fxiir, fxhdlfir)
+PRECISION_NOT_LISTED = ("RateLimiter", "HDLNCO", "CICDecimation", "CICInterpolation", "FIRInterpolation", "MATLABFunction")
+
+
+def _boolean_rounded(blocks, types):
+    """The constants and initial values a boolean type cannot hold: any value but 0 and 1 (Simulink warns of them, seven
+    recordings); a text that is not read here as a number is named too, unless it is written as a logical."""
+    import fxnum
+    for b, blk in sorted(blocks.items()):
+        # (a vector block is listed element by element, B[1], B[2] ...)
+        if not isinstance(blk, dict) or types.get(b, types.get(b + "[1]")) != "boolean":
+            continue
+        for k in ("Value", "InitialCondition", "InitialOutput", "vinit"):
+            text = str(blk.get(k, "0")).strip()
+            if k == "Value" and blk.get("type") != "Constant" or text.strip("() ").lower() in ("true", "false", "0", "1") or                     text.startswith(("logical(", "true(", "false(")):
+                continue
+            v = fxnum.canonical(text, "scalar")
+            if isinstance(v, fxnum.NumError) or str(v) in ("true", "false"):
+                if isinstance(v, fxnum.NumError) and set(text) - set("[] ,;01"):
+                    yield b, k
+            elif float(str(v)) not in (0.0, 1.0):
+                yield b, k
+
+
+def _inexact(text, types):
+    """whether a parameter text may hold a number that one of these signal types cannot hold exactly; a text or type not read here: yes"""
+    from fractions import Fraction
+    import fxnum
+    values = []
+    for x in [x for x in re.split(r"[\s,;]+", str(text).strip().strip("[]")) if x]:
+        try:
+            values.append(Fraction(x))
+        except (ValueError, ZeroDivisionError):
+            return True
+    for t in types:
+        if t in ("double", "single", None):
+            continue
+        m = re.fullmatch(r"fixdt\([01],\s*\d+,\s*(-?\d+)\)", str(t))
+        fl = int(m[1]) if m else 0 if re.fullmatch(r"u?int\d+", str(t)) else None
+        if fl is None or any((v * Fraction(2) ** fl).denominator != 1 for v in values):
+            return True
+    return False
+
+
+def _rounded_unlisted(design, types):
+    """Parameters of blocks that round them and do not list them. Simulink warns of any
+    difference, however small (native, the recordings: 26 parameters of 17 block types; not of a Rate Transition's initial value)."""
+    blocks, lines = design["blocks"], design.get("lines") or []
+    kind = lambda b: types.get(b, types.get("%s[1]" % b))
+    fed = lambda b, port: [kind(l["src"]) for l in lines if l.get("dst") == b and int(l.get("dport", 1)) == port]
+    for b, blk in sorted(blocks.items()):
+        if not isinstance(blk, dict):
+            continue
+        t = blk.get("type")
+        if t == "Switch" and str(blk.get("Criteria", "u2 >= Threshold")).strip() != "u2 ~= 0":
+            check = [("Threshold", "0", fed(b, 2))]
+        elif t == "Saturation":
+            check = [(k, d, fed(b, 1) + [kind(b)]) for k, d in (("UpperLimit", "0.5"), ("LowerLimit", "-0.5"))]
+        elif t == "Prelookup":
+            check = [("BreakpointsData", "[]", fed(b, 1))]
+        elif t == "Downsample":
+            check = [("InitialConditions", "0", [kind(b)])]
+        elif t == "DiscreteIntegrator" and "_S" in str(kind(b)):
+            check = [("gainval", "1", ["?"])]
+        else:
+            continue
+        for k, default, held in check:
+            if "boolean" not in held and _inexact(blk.get(k, default), held):
+                yield b, k
+
+
+def _boolean_used(blocks, name, key):
+    """parameter_quantization of one such parameter: every written number but 0 and 1 is used as 1 (native, BOOL_PARAM_1: any value but 0 is
+    true); nothing for a text that is not a list of plain numbers"""
+    text = str(blocks[name].get(key)).strip()
+    parts = [x for x in re.split(r"[\s,;]+", text.strip("[] ")) if x]
+    out = {}
+    for j, x in enumerate(parts, 1):
+        try:
+            value = float(x)
+        except ValueError:
+            return {}
+        if value not in (0.0, 1.0):
+            out["design.blocks.%s.%s%s" % (name, key, "[%d]" % j if len(parts) > 1 else "")] = {
+                "written": x, "type": "boolean", "used": "1", "why": "any value but 0 is taken as true"}
+    return out
+
+
+def _precision_notes(req, res):
+    """ Simulink warns of a parameter precision loss where a block's own parameter -- a table
+    value, breakpoint, gain, constant, start value, limit, threshold, coefficient -- is rounded into its type. The answer
+    lists each of them (parameter_quantization); one common condition names their blocks as not evaluated, unless a
+    note on the block says so already. Only the command line's answer: no value, gate, export or other note moves."""
+    notes = res.get("parameter_quantization") if isinstance(res, dict) else None
+    sw = res.get("simulink_warnings") if isinstance(res, dict) else None
+    if res.get("status") != "ok" if isinstance(res, dict) else True:
+        return res
+    notes = notes if isinstance(notes, dict) else {}
+    design = req.get("design") if isinstance(req, dict) else None
+    blocks = design.get("blocks") if isinstance(design, dict) else None
+    blocks = blocks if isinstance(blocks, dict) else {}
+    sw = dict(sw) if isinstance(sw, dict) else {"expected": []}
+    unch = [dict(u) for u in sw.get("unchecked") or []]
+    by = {}
+    for key, how in notes.items():
+        if isinstance(how, dict) and "gives no precision-loss warning" in str(how.get("why")):
+            continue   # (recorded: this block rounds without that warning, fxiir.WHY_BIQUAD)
+        rest = str(key)[len("design.blocks."):] if str(key).startswith("design.blocks.") else None
+        if rest is None:
+            continue
+        own = [b for b in blocks if rest.startswith(b + ".")]
+        b = max(own, key=len) if own else _owner(rest.rsplit(".", 1)[0])
+        name = rest[len(b) + 1:].split("[")[0].split(".")[-1] if own else rest.rsplit(".", 1)[-1].split("[")[0]
+        by.setdefault(b, set()).add(name)
+    booleans = {}
+    for b, name in _boolean_rounded(blocks, res.get("compiled_types") or {}):
+        by.setdefault(b, set()).add(name)
+        booleans.update(_boolean_used(blocks, b, name))
+    listed = set(by)
+    for b, name in _rounded_unlisted({"blocks": blocks, "lines": design.get("lines")} if blocks else {"blocks": {}}, res.get("compiled_types") or {}):
+        if b not in listed:
+            by.setdefault(b, set()).add(name)
+    for b, blk in blocks.items():
+        if isinstance(blk, dict) and blk.get("type") in PRECISION_NOT_LISTED:
+            by.setdefault(b, set()).add("or it is not known here: a %s does not list them" % blk["type"])
+    if res.get("outputs") == {}:
+        # (recorded: Constant, Gain, Abs, Saturation warn NoNonVirtualBlocksInModel; Unit Delay, Delay, an integrator do not)
+        unch.append({"block": "(the whole model)", "why": "the design has no output; whether Simulink warns that nothing is left to "
+                     "simulate (Simulink:Engine:NoNonVirtualBlocksInModel) is not evaluated"})
+        sw["unchecked"] = sorted(unch, key=lambda u: str(u.get("block")))
+        res = dict(res, simulink_warnings=sw)
+    if not by:
+        return res
+    for b, names in sorted(by.items()):
+        mine = [u for u in unch if u.get("block") == b]
+        if any("precision loss is not evaluated" in str(u.get("why")) for u in mine):
+            continue
+        why = "%s (%s); whether Simulink warns of that parameter precision loss is not evaluated" % (
+            PRECISION_NOTE, ", ".join(sorted(names)))
+        if mine:
+            mine[0]["why"] = "; ".join([str(mine[0].get("why")), why])
+        else:
+            unch.append({"block": b, "why": why})
+    sw["unchecked"] = sorted(unch, key=lambda u: str(u.get("block")))
+    res = dict(res, simulink_warnings=sw)
+    if booleans:
+        res["parameter_quantization"] = dict(sorted({**booleans, **notes}.items()))
+    return res
+
+
+def _told(res, req):
+    """the reply as it goes out (engine/reply_keeps.py); the engine's own callers read it whole"""
+    import reply_keeps
+    return res if parameter_door.trusted() else reply_keeps.kept(res, req)
+
+
 def _layered(req, res, sha, refusal=None):
     """Build the response and publish answered summaries using the normal writer."""
+    res = _precision_notes(req, res)
     res = dict({"status": "ok", "summary": _summary(res, req)}, **{k: v for k, v in res.items() if k != "status"})
     if req.get("detail", "full") == "summary":
         path = os.path.join(RESULTS, sha + ".json")
@@ -1685,8 +2275,8 @@ def _layered(req, res, sha, refusal=None):
         if refusal is not None:
             raise refusal
         os.makedirs(RESULTS, exist_ok=True)
-        with open(tmp, "w") as f:
-            json.dump(res, f)
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(_told(res, req), f)
         os.replace(tmp, path)
         res = {"status": "ok", "summary": res["summary"], "hw": res.get("hw"), "hw_default": res.get("hw_default"),
                "full_result": os.path.relpath(path, ROOT) if path.startswith(ROOT) else path,
@@ -1695,13 +2285,13 @@ def _layered(req, res, sha, refusal=None):
     if refusal is not None:
         raise refusal
     line = json.dumps({"status": "ok", "input_sha256": sha, "time": round(time.time(), 3),
-                       "summary": res["summary"]}) + "\n"
+                       "summary": _told(res, req)["summary"]}) + "\n"
     if G.lookup_hits_fd() is not None:
         res["_facade_log"] = (RUNLOG, line)
     else:
         try:
             os.makedirs(os.path.dirname(RUNLOG), exist_ok=True)
-            with open(RUNLOG, "a") as f:
+            with open(RUNLOG, "a", encoding="utf-8") as f:
                 f.write(line)
         except OSError:
             pass
@@ -1739,23 +2329,33 @@ def main():
             if hasattr(signal, "SIGALRM"):
                 signal.setitimer(signal.ITIMER_REAL, TIMEOUT_S)
             try:
-                req = json.loads(line)
+                req = json.loads(line, object_pairs_hook=G.no_duplicate_keys, parse_constant=G.no_constant)
             except ValueError as e:
                 raise G.GraphError("BAD_JSON", "stdin", "invalid JSON: %s" % e)
             if isinstance(req, dict) and req.get("detail", "full") not in ("full", "summary"):
                 raise G.GraphError("BAD_PARAM", "detail", "full or summary")
+            import fxrequest
+            req, left_ = fxrequest.model_settings(req)   # (settings of the saved model that nothing reads)
             hits_ = []   # this request's own record
             token_ = G.fc.LUT1D_UNSUPPORTED_HITS.set(hits_)
+            wide_ = G.ASIC_SAME_WIDE.set(G.asic_same_wide_admission(req, os.environ))   # this request's simulation only
             try:
                 import recorded_restore   # a listed recorded design, exact design text only
                 res = recorded_restore.answer(req)
                 if res is None and isinstance(req, dict) and req.get("engine") == "c" \
+                        and not __import__("fxlookup_double_c").terminal_exit_request(req) \
                         and recorded_restore.answer(dict(req, engine="python")) is not None:
                     # (the request itself checked first: a malformed one gets this engine's own error below)
                     raise G.GraphError("UNSUPPORTED", "engine", recorded_restore.C_MESSAGE)
                 if res is None:
-                    res = handle(req)
+                    import fxrequest   # Terminators, stop_time on one rate, outputs of Constants only
+                    import fxsources   # Step, Sine Wave, Pulse Generator, Ramp stand in the design as inputs
+                    res = fxrequest.answer(req, lambda q_: fxsources.answer(handle, q_), G.GraphError, hits_fd is None)
+                if not parameter_door.trusted():
+                    import meeting   # (the last step before an answer goes out, whatever road made it)
+                    meeting.check(req, res)
             finally:
+                G.ASIC_SAME_WIDE.reset(wide_)
                 G.fc.LUT1D_UNSUPPORTED_HITS.reset(token_)
             hit_ = refusal_ = None
             if hits_:   # the answer is ready: a not-yet-supported 1-D Lookup Table refuses it at the answer
@@ -1764,12 +2364,14 @@ def main():
                 if hits_fd is None:
                     refusal_ = G.GraphError("UNSUPPORTED", *hit_)
             res["input_sha256"] = sha
-            res = _layered(req, res, sha, refusal_)
+            res = fxrequest.tell(_layered(req, res, sha, refusal_), left_)
             if hit_ is not None:   # the facade that started this run refuses at its own answer
                 G.report_lookup_hits(hits_fd, [hit_])
+            res = _told(res, req)   # (the last step: what is not on the list of the reply stays inside)
         except G.GraphError as e:
             import error_locations   # located on the request's own block
             res, rc = _err(e.code, *error_locations.user_loc(locals().get("req"), e.where, e.message), sha=sha), 1
+            res.update(getattr(e, "more", {}))
         except _Timeout:
             res, rc = _err("TIMEOUT", "run", "request exceeded %gs (FXGRAPH_TIMEOUT_S)" % TIMEOUT_S, sha), 1
         except MemoryError:

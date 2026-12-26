@@ -1,5 +1,4 @@
-/* Type-parameterised stage kernel, instantiated by including it with TY / SUF defined (TY=i128 in the C cores).
-   No include guard on purpose: each inclusion is one instance. */
+/* Type-parameterised stage kernel; included twice (TY=i128, TY=int64_t). No include guard on purpose. */
 #define CAT_(a, b) a##b
 #define CAT(a, b) CAT_(a, b)
 #define CastN CAT(Cast, SUF)

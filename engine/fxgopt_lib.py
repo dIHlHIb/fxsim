@@ -1,4 +1,4 @@
-"""fxopt for general block diagrams: word-length search on the fxgraph engine.
+"""fxopt for general block diagrams : word-length search on the fxgraph engine.
 
 Decision variables: OutDataTypeStr of every non-fixed Gain / Sum / Product / DataTypeConversion / Saturation / Abs /
 MinMax block, ParamDataTypeStr of every Gain, AccumDataTypeStr of every Sum. Signedness and fraction
@@ -10,6 +10,7 @@ Outports (booleans count 1) + Gain parameter word lengths + Sum accumulator word
 """
 import json
 import math
+import re
 import os
 import subprocess
 import threading
@@ -159,22 +160,21 @@ def _ints_from_spec(name, spec, prefix="inputs"):
 
 
 
-_PDELAY = "Delay with an enable / reset port"   # not checked in fxopt
+_PDELAY = "Delay with an enable / reset port"   # recordings (engine/fxhdl.py _port_delay): not checked in fxopt
 _EXT_NOT_OPTIMISED = {"HDLRAM", "DetectRisePositive", "HDLCounter", "Repeat", _PDELAY,
-                       # lowered under the user's name into a Gain / Sum, fxopt wrote that block's
+                       # recordings (recorded): lowered under the user's name into a Gain / Sum, fxopt wrote that block's
                        # ParamDataTypeStr onto them (BAD_PARAM); their output type is their input's anyway
                        "Bias", "IncrementRealWorld", "DecrementRealWorld", "IncrementStoredInteger",
                        "DecrementStoredInteger",
-                       # lowered into internal blocks under the user's
+                       # recordings (engine/fxiir.py, fxzoh.py): lowered into internal blocks under the user's
                        # name; their types stay as the design gives them (not decision variables: only two explicit
-                       # type sets are supported). Biquad Filter was missing: fxopt wrote OutDataTypeStr onto it and
+                       # type sets are recorded). Biquad Filter was missing: fxopt wrote OutDataTypeStr onto it and
                        # blamed the request (BAD_PARAM)
                        "DiscreteFilter", "DiscreteTransferFcn", "BiquadFilter", "ZeroOrderHold"}
 
 
 def _ext_types(spec):
-    """The block types of a design that come from the extended block set (fxhdl, block_lowering and the blocks the
-    vector pass replaces), plus the port-delay marker."""
+    """the extended blocks types of a design (fxhdl / block_lowering / the vector pass's the extended blocks), 'Math' excepted."""
     import fxhdl
     import block_lowering
     kinds = set(fxhdl.TYPES + fxhdl.ES_TYPES + fxhdl.CPLX_TYPES + fxhdl.CORDIC_TYPES + ("HDLNCO",) + block_lowering.UNTYPED + block_lowering.TYPED +
@@ -190,16 +190,16 @@ def _ext_types(spec):
 
 def _with_vec_key(spec, base):
     """a candidate design keeps the vector pass's record of the extended blocks it replaced
-    (parameter_bounds.VEC_KEY), so their supported word lengths are checked on every candidate as in fxgraph."""
+    (parameter_bounds.VEC_KEY), so their recorded word lengths are checked on every candidate as in fxgraph."""
     import parameter_bounds
-    # and the rows it found fed by a vector (VEC_ROWS_KEY: the boolean-vector rule)
+    # and the rows it found fed by a vector (VEC_ROWS_KEY: the boolean-vector rule of recordings)
     for key in (parameter_bounds.VEC_KEY, parameter_bounds.VEC_ROWS_KEY):
         if isinstance(base, dict) and key in base:
             spec[key] = base[key]
     return spec
 
 def _variant(kind, ints, types):
-    """A cheap variant of one input set: every Inport negated (saturating; unsigned: mirrored inside the type,
+    """A cheap variant of one input set (G9): every Inport negated (saturating; unsigned: mirrored inside the type,
     lo + hi - x) or time-reversed."""
     out = {}
     for name, xs in ints.items():
@@ -246,7 +246,7 @@ def hook_cost(d, v):
 
 
 def cost_hooks(d):
-    """The block-cost hook for blocks a lowering replaces (supported HDL blocks, including lowering): an optional
+    """The block-cost hook for blocks a lowering replaces (recorded HDL blocks, including lowering): an optional
     engine/fxhdl.py may define
       cost_owner(d, name) -> the user block an internal block of the lowered design belongs to, or None;
       inner_bits(d, owner) -> (bits, explanation) for that user block's whole count (its output registers and every
@@ -256,7 +256,7 @@ def cost_hooks(d):
     per_signal {block of d: count}: the owner then costs bits + sum(count x that block's output word length), linear
     in fxopt's decision variables (the signal's weight grows by count). Returns ({internal block: owner} skipped by the counter,
     {owner: (bits, explanation)}); a block whose owner's inner_bits is None stays counted as before. Without fxhdl
-    both are empty."""
+    (main) both are empty."""
     try:
         import fxhdl
     except ImportError:
@@ -272,7 +272,7 @@ def cost_hooks(d):
         if o not in owners:
             r = bits_of(d, o)
             # (bits, explanation[, per_signal]): per_signal = {block of d: count} adds count x the word length of that
-            # block's output signal (supported: a RAM / HDL FIR whose words follow its input type)
+            # block's output signal (recorded: a RAM / HDL FIR whose words follow its input type)
             owners[o] = None if r is None else (int(r[0]), str(r[1]),
                                                 {str(k): int(v) for k, v in (r[2] if len(r) > 2 and r[2] else {}).items()})
         if owners[o] is not None:
@@ -280,7 +280,70 @@ def cost_hooks(d):
     return skip, {o: v for o, v in owners.items() if v is not None}
 
 
+# / (a trial: a conversion to
+# boolean was planned as fixdt(0,8,5) and passed the re-check)
+def boolean_blocks(spec, hw, in_types):
+    """({blocks of spec whose given or compiled output is boolean}, whether the design compiled). Start types double /
+    single are compiled as fixdt(1,32,16); a design that does not compile gives the blocks whose text says boolean."""
+    d = G.Design(spec, hw)
+    given = {b for b in d.names if str(d.params[b].get("OutDataTypeStr", "")).strip() == "boolean"}
+    fixed = {b: {k: "fixdt(1,32,16)" if k.endswith("DataTypeStr") and str(v).strip() in ("double", "single") else v
+                 for k, v in p.items()} for b, p in spec["blocks"].items()}
+    for blocks in (spec["blocks"], fixed):
+        try:
+            d = G.Design(dict(spec, blocks=blocks), hw)
+            d.compile(in_types)
+            return {b for b in given | {b for b in d.names if d.otype.get(b) == G.BOOL} if b in spec["blocks"]}, True
+        except Exception:   # noqa: BLE001 -- a design that does not compile is reported where it is today
+            continue
+    return {b for b in given if b in spec["blocks"]}, False
+
+
 class GraphProblem:
+    def _booleans(self):
+        """boolean_blocks of the design, with the blocks the request itself writes as boolean (_pin_typed_ports may have
+        put a typed Outport's type over that text)."""
+        bools, compiled = boolean_blocks(self.spec, self.hw, self.in_types)
+        return bools | {b for b, p in self.req["design"]["blocks"].items() if b in self.spec["blocks"] and
+                        str(p.get("OutDataTypeStr", "")).strip() == "boolean" and
+                        p.get("type") in ("DataTypeConversion", "Constant")}, compiled
+
+    def _refuse_booleans(self):
+        """Before any search: a Data Type Conversion or a Constant whose compiled (or given) output is boolean is no
+        fixed-point type to choose. A design without a boolean passes untouched."""
+        d0, blocks = self.d0, self.spec["blocks"]
+        bools, compiled = self._booleans()
+        unknown = not compiled and (bools or any(d0.is_bool_signal(b) for b in d0.names))
+        for b in d0.names:
+            if b in blocks and blocks[b].get("type") in ("DataTypeConversion", "Constant") and (b in bools or (
+                    unknown and str(d0.params[b].get("OutDataTypeStr", "")).strip().endswith("back propagation"))):
+                u = G.user_block_of(b, d0.names)
+                raise OptError("UNSUPPORTED", "design.blocks.%s.OutDataTypeStr" % u, "block %s: a boolean output cannot "
+                               "be optimised as a fixed-point type%s" % (u, "" if b in bools else " (the design has "
+                               "boolean signals and does not compile as given, so the type this block takes by back "
+                               "propagation is not known: write it out)"))
+
+    def check_as_written(self, dsol, dref):
+        """The re-check's reference for the design as the user wrote it, whatever _refuse_booleans let through: a block
+        that is boolean there must be boolean in the plan, and a conversion to boolean counts as (input ~= 0). A design
+        without a boolean gets dref back unchanged."""
+        if getattr(self, "_written", None) is None:   # once per plan, on its own (not taken from _refuse_booleans)
+            self._written = self._booleans()[0]
+        bools, blocks = self._written, self.spec["blocks"]
+        lost = sorted(b for b in bools if dsol.otype.get(b) != G.BOOL)
+        if lost:
+            u = G.user_block_of(lost[0], self.d0.names)
+            raise OptError("VERIFY_FAILED", "design.blocks.%s.OutDataTypeStr" % u, "the plan changes the boolean output "
+                           "of block %s; no plan is returned" % u)
+        conv = {b for b in bools if blocks[b].get("type") == "DataTypeConversion"}
+        if self.reference != "ideal" or not conv:
+            return dref
+        d = G.Design(dict(self.spec, blocks={b: {"type": "CompareToConstant", "relop": "~=", "const": "0",
+                                                 "OutDataTypeStr": "boolean"} if b in conv else p
+                                             for b, p in blocks.items()}), self.hw)
+        return d.run_double({n: [math.ldexp(v, -self.in_types[n][2]) for v in self.in_ints[n]] for n in d.inports},
+                            self.nsteps, list(self.tols))
+
     def _pin_typed_ports(self):
         """a typed Outport (or a typed subsystem port, design.port_types) is a constraint -- the block
         driving it must output exactly that type. Its output type is pinned to the declared one and not optimised
@@ -355,22 +418,36 @@ class GraphProblem:
         self.mr_info = None
         ext_types = _ext_types(getattr(self, "spec_vec", None) or self.spec)
         if d0.multirate and ext_types:
-            # the multirate lowering removes the extended blocks before their supported word lengths are
+            # the multirate lowering removes the extended blocks before their recorded word lengths are
             # checked (a 24-bit Gain into a 16-bit Reshape / DTD / Manual Switch row was accepted); not supported
             raise OptError("UNSUPPORTED", "design", "the extended blocks (%s) in a design with several sample rates are "
                            "not optimised (fxgraph runs it)" % ", ".join(sorted(ext_types)))
         if ext_types & _EXT_NOT_OPTIMISED:
-            # these would end in INTERNAL errors in fxopt
+            # recordings (asides): these ended in INTERNAL errors in fxopt
             raise OptError("UNSUPPORTED", "design", "%s is not optimised by fxopt (fxgraph runs it)"
                            % ", ".join(sorted(ext_types & _EXT_NOT_OPTIMISED)))
         if d0.multirate and self.vec_info is not None:
-            # the multirate lowering of a scalarised vector design (a Tapped Delay / Concatenate next to a
-            # Downsample) is not supported here
+            # recordings (aside): the multirate lowering of a scalarised vector design ended in INTERNAL 'D' (a
+            # Tapped Delay / Concatenate next to a Downsample); not supported here
             raise OptError("UNSUPPORTED", "design", "a design with vector signals and several sample rates is not "
                            "optimised (fxgraph runs it)")
         if d0.multirate:
             # optimise the single-rate lowering (engine/fxlower.py); the solution keeps the original blocks
+            import block_lowering
             import fxlower
+            import fxmultirate
+            try:
+                block_lowering.check_constant_times(self.spec, self.hw)
+                why = fxmultirate.lowering_differs(d0, fxmultirate.rates(d0))
+                delays = [n for n in d0.names if d0.btype.get(n) in ("Upsample", "RateTransition", "FIRInterpolation", "CICInterpolation")]
+                if why is None and delays and fxmultirate._sim_mode(d0) == "Auto":
+                    why = "%s under SolverMode Auto / MultiTasking" % ", ".join(delays)
+            except G.GraphError as e:
+                raise OptError(e.code, e.where, e.message)
+            if why:
+                # the candidates run on the single-rate lowering, whose timing is another one here
+                raise OptError("UNSUPPORTED", "design", "a design with several sample rates and %s is not optimised: its "
+                               "error would be measured with another timing (fxgraph runs it)" % why)
             first = req.get("inputs") or (req.get("input_sets") or [None])[0] or {}
             if L.is_set_wrapper(first, d0.inports):
                 first = first.get("inputs") or {}   # a set with its own tolerance multiple
@@ -487,7 +564,7 @@ class GraphProblem:
                 if label != where and any(self._same(sc["ints"], vints) for sc in self.scenarios):
                     continue   # e.g. a symmetric signal: its variant is already judged
                 self.scenarios.append({"label": label, "ints": vints, "nsteps": vn, "scale": scale})
-        if isinstance(self.range_spec, dict):   # the variants stay inside explicitly given input ranges (saturated)
+        if isinstance(self.range_spec, dict):   # G9 variants stay inside explicitly given input ranges (saturated)
             for sc in self.scenarios:
                 if "~" not in sc["label"]:
                     continue
@@ -527,6 +604,10 @@ class GraphProblem:
         per = err.get("outports")
         if per is not None and not isinstance(per, dict):
             raise OptError("BAD_PARAM", "error.outports", "object {Outport: tolerance} required")
+        for name_, v in [("max_abs", tol)] + [("outports.%s" % o, v) for o, v in (per or {}).items()]:
+            # true was taken as the tolerance 1, Infinity as no tolerance at all
+            if isinstance(v, bool) or isinstance(v, float) and v in (float("inf"), float("-inf")):
+                raise OptError("BAD_PARAM", "error." + name_, "positive finite number required")
         self.tols = {}
         for o in d0.outports:
             v = per.get(o, tol) if isinstance(per, dict) else tol
@@ -570,12 +651,13 @@ class GraphProblem:
                 while _passes(dorig, src) or dorig.btype[src] in ("Downsample", "Upsample", "RateTransition"):
                     src = dorig.src[src][0]
                 self.fixed.add(self.mr_info["carrier"].get(src, src))
+        self._refuse_booleans()
         self.vars = []
         for b in d0.names:
             if b in self.fixed:
                 continue
             if any(ch in b for ch in G.RESERVED_CHARS) and b not in self.spec["blocks"]:
-                # an internal block a supported lowering created (a synchronous delay's reset
+                # recordings (recorded): an internal block a recorded lowering created (a synchronous delay's reset
                 # select '\x1dD/rst') is not in the user's design -- its type follows the lowering, as the
                 # cost-hook owners' internals do; it was a variable and fxopt stopped with KeyError
                 continue
@@ -682,8 +764,29 @@ class GraphProblem:
         self._weights()
         self.incr = G.IncrementalCompiler(self.spec, self.hw, self.in_types)
 
+    def _user_names(self, obj):
+        """A copy of a report with every internal block name (a lowering's helpers, written with U+001D / U+001E /
+        U+001F) replaced by the user's block it belongs to."""
+        ub = set(((getattr(self, "req", None) or {}).get("design") or self.spec or {}).get("blocks") or {})
+        carrier_of = {v: k for k, v in ((getattr(self, "mr_info", None) or {}).get("carrier") or {}).items()}
+        names = tuple(getattr(getattr(self, "d0", None), "names", ()) or ())
+
+        def one(m):
+            u = G.user_name(m.group(0), ub, names, carrier_of)
+            return u if u is not None else "an internal block"
+
+        def walk(o):
+            if isinstance(o, dict):
+                return {walk(k): walk(v) for k, v in o.items()}
+            if isinstance(o, list):
+                return [walk(v) for v in o]
+            if isinstance(o, str) and any(ch in o for ch in G.RESERVED_CHARS):
+                return _INTERNAL_NAME.sub(one, o)
+            return o
+        return walk(obj)
+
     def guarantees(self, proof=None):
-        """What the result guarantees: overflow and error are reported separately, each with a status
+        """What the result guarantees : overflow and error are reported separately, each with a status
         bounded | sampled | unknown | unsupported; passing tests never upgrades a status to bounded."""
         # a set judged against a relaxed tolerance (tolerance_scale / stress_tolerance_scale) says so
         sets = [dict({"label": sc["label"], "samples": sc["nsteps"]},
@@ -716,8 +819,9 @@ class GraphProblem:
             ov = {"status": proof["status"] if proof else "unknown", "input_sets": sets,
                   "ideal_bounds_used_for_sizing": self.bound_method + " (search heuristic, not part of the proof)"}
             if proof:
-                ov["proof"] = {k: proof[k] for k in ("fingerprint", "points_checked", "loops", "points_not_proven",
-                                                    "reasons", "reason", "witness") if k in proof}
+                ov["proof"] = self._user_names({k: proof[k] for k in ("fingerprint", "points_checked", "loops",
+                                                                      "points_not_proven", "reasons", "reason",
+                                                                      "witness") if k in proof})
             ov["claim"] = {"violated": "an input sequence inside input_ranges overflows a quantisation point (see "
                                        "proof.witness); the design is NOT overflow-free for these ranges",
                            "bounded": "proven for every input sequence inside input_ranges, at every time step: no "
@@ -740,7 +844,7 @@ class GraphProblem:
         self.cur_scale = sc.get("scale", 1.0)   # the set's tolerance multiple (tolerance_scale)
 
     def _add_range_scenarios(self, req):
-        """Range mode: set up input_ranges; implemented in fxrange (bounds) and here (stress sets)."""
+        """Range mode : set up input_ranges; implemented in fxrange (bounds) and here (stress sets)."""
         import fxrange as R
         R.add_range_scenarios(self, req)
 
@@ -836,7 +940,8 @@ class GraphProblem:
             if b in self.fixed:
                 # only costed blocks: the lowering's internal blocks of a multirate FIR / CIC filter (Gains, Sums,
                 # conversions) are not counted by compiled_hwbits either -- counting their inner word lengths here
-                # would end every fxopt run on such a design INTERNAL "structural cost != compiled cost" (multirate)
+                # ended every fxopt run on such a design INTERNAL "structural cost != compiled cost" (multirate
+                # recordings)
                 if self.costed(b):
                     c += self.fixed_inner_wl.get(b, 0)
             elif d0.btype[b] in LUTS and (b, LUT1D_TAB) not in self.vindex and not _lut_table_follows_output(d0.params[b]):
@@ -891,7 +996,8 @@ class GraphProblem:
                 q[base] = (min(a0, a1), max(b0, b1))
             if base:
                 # ... and so do the copies' hidden slots (a Discrete FIR's per-tap products): sized from element 1
-                # alone, a vector FIR whose first element has the smaller range would come out INFEASIBLE (overflow)
+                # alone, a vector FIR whose first element has the smaller range came out INFEASIBLE (overflow
+                # recordings)
                 pre = b + "\x1f"
                 for hk in [k for k in q if k.startswith(pre)]:
                     bk = base + "\x1f" + hk[len(pre):]
@@ -1064,7 +1170,7 @@ class GraphProblem:
 
     def reference_waveforms(self):
         """Judged outputs as floats: ideal double simulation, or the bit-exact output of the design with the
-        data types given in the request (the usual yardstick when starting from an existing fixed-point design)."""
+        data types given in the request (fxpopt's yardstick when it starts from an existing fixed-point design)."""
         d0 = self.d0
         if self.reference == "ideal":
             return d0.run_double({n: [math.ldexp(v, -self.in_types[n][2]) for v in self.in_ints[n]]
@@ -1398,7 +1504,7 @@ class GraphProblem:
                     continue
                 fs_ = d0.params[b].get("FilterStructure", "Direct form")
                 if fs_ in ("Direct form symmetric", "Direct form antisymmetric"):
-                    # one multiplier per coefficient pair, fed by the tap sum (an explicit
+                    # recordings (pre-existing): one multiplier per coefficient pair, fed by the tap sum (an explicit
                     # tap-sum type has its own word; an inherited one follows the input), plus the centre tap
                     tts = str(d0.params[b].get("TapSumDataTypeStr", "Inherit: Same as input"))
                     tw = G._fixdt(tts, "") if not tts.startswith("Inherit") else None
@@ -1461,8 +1567,12 @@ class GraphPool:
         data = ("\n".join(head) + "\n").encode()
         self.procs = []
         for _ in range(nworkers):
-            p = subprocess.Popen([G.CORE, "-s"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                 stderr=subprocess.DEVNULL, bufsize=1 << 16)
+            try:
+                p = subprocess.Popen([G.CORE, "-s"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.DEVNULL, bufsize=1 << 16)
+            except OSError as e:
+                raise OptError("CORE_UNAVAILABLE", "engine/fxgraph_core", "this system cannot start the C core (%s): run "
+                               "sh engine/build.sh once" % (e.strerror or type(e).__name__))
             p.stdin.write(data)
             p.stdin.flush()
             self.procs.append(p)
@@ -1517,7 +1627,8 @@ class GraphPool:
         try:
             if full:
                 d = pb.design(wl)
-                ok, fast, otype = d.vm_ok, d.vm_fast, d.otype
+                ok, fast, otype = d.vm_ok and not getattr(d, "narrow", ()), d.vm_fast, d.otype
+                ok = ok and not any(d._lagrange_new(n) for n in d.order)
                 slot, ins, dly = G.vm_instructions(d)
                 wide, k = [], 0
                 for n in d.order:
@@ -1628,6 +1739,9 @@ class GraphPool:
         return res
 
 
+_INTERNAL_NAME = re.compile("[^\\s,;:'\"()]*[\x1d\x1e\x1f][^\\s,;:'\"()]*")
+
+
 def prove_and_repair(pb, pool, wl, max_rounds=24):
     """Range mode: prove the absence of overflow on the final candidate; for every quantisation point
     the proof cannot fit, widen the decision variable whose declared type holds it (fraction length kept, so the
@@ -1693,7 +1807,7 @@ def prove_and_repair(pb, pool, wl, max_rounds=24):
 
 
 class MultiPool:
-    """One GraphPool per input set. A candidate's error is its worst (tolerance-normalised) error over all
+    """One GraphPool per input set . A candidate's error is its worst (tolerance-normalised) error over all
     sets; ranges are the hull over all sets, widened by the proven bounds in range mode."""
 
     def __init__(self, pb, nworkers):
@@ -1800,12 +1914,14 @@ def uniform(pb, F, pw):
 MULTISTART = int(os.environ.get("FXOPT_MULTISTART", "2"))
 
 
-# Warm re-optimisation starts from the preceding solution. It can reduce search time; the hardware cost may come
-# out higher or lower than a cold run's. Cold re-optimisation remains the default.
+# Warm re-optimisation starts from the preceding solution.
+# It can reduce search time at the expense of hardware cost.
+# Cold re-optimisation remains the default.
 
 WARM_REOPT = os.environ.get("FXOPT_WARM_REOPT", "0") != "0"
 WARM_REOPT_ENV = WARM_REOPT   # the process setting; a request's "reoptimisation" sets WARM_REOPT for that request
-# Select warm re-optimisation per request with "reoptimisation": "warm".
+# Warm re-optimisation can also improve both time and hardware cost.
+# Select it per request with "reoptimisation": "warm".
 
 WARM_WIDEN_STEPS = 4
 

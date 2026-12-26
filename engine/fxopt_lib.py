@@ -131,6 +131,80 @@ def tz(n):
 
 
 # ---------------------------------------------------------------- problem definition
+# parameters a block of the chain form may carry: the ones read, the types fxopt chooses itself, and the settings it has at their only value
+_CHAIN_TYPES = ("OutDataTypeStr", "ParamDataTypeStr", "AccumDataTypeStr")
+_CHAIN_ONLY = {"RndMeth": ("Floor",), "SaturateOnIntegerOverflow": ("off",), "Multiplication": ("Element-wise", "Element-wise(K.*u)")}
+
+
+def _chain_gain(v, where):
+    try:
+        ok = isinstance(v, (str, int, float)) and not isinstance(v, bool) and math.isfinite(float(v))
+    except (ValueError, OverflowError):
+        ok = False
+    if not ok:
+        raise OptError("BAD_PARAM", where, "a finite number (or its text) required, got %r" % (v,))
+
+
+def check_chain(req):
+    """The chain form (design.nstages / ntaps): every field it does not read, and every value of a type it does not take, is refused"""
+    d = req["design"]
+    check_fields(d, ("nstages", "ntaps", "gains"), "design")
+    for k in ("nstages", "ntaps"):
+        if not isinstance(d[k], int) or isinstance(d[k], bool):
+            raise OptError("BAD_PARAM", "design." + k, "integer required, got %r" % (d[k],))
+    e = req.get("error", {})
+    if not isinstance(e, dict):
+        raise OptError("BAD_PARAM", "error", '{"max_abs": number} required')
+    if "outports" in e:
+        raise OptError("BAD_PARAM", "error.outports", "the chain form has one output; give error.max_abs")
+    check_fields(e, ("max_abs",), "error")
+    if "max_abs" in e:
+        strict_number(e, "max_abs", "error")
+    i = req.get("input")
+    if isinstance(i, dict) and i.get("kind", "ints") in ("ints", "sine"):
+        kind = i.get("kind", "ints")
+        for k in ("amplitude", "omega", "n") if kind == "ints" else ("ints",):
+            if k in i:
+                raise OptError("BAD_PARAM", "input." + k, "not used with input.kind %s" % kind)
+    if "gains" in d:
+        if "blocks" in req:
+            raise OptError("BAD_PARAM", "blocks", "design.gains gives the gains; blocks beside it is not read")
+        for s, row in enumerate(d["gains"] if isinstance(d["gains"], list) else ()):
+            for k, v in enumerate(row if isinstance(row, list) else ()):
+                _chain_gain(v, "design.gains[%d][%d]" % (s, k))
+            if not isinstance(row, list):
+                _chain_gain(row, "design.gains[%d]" % s)
+        return
+    blocks = req.get("blocks")
+    if not isinstance(blocks, dict):
+        return   # (refused by the reader of the gains)
+    names = {"G%d_%d" % (s, k): "Gain" for s in range(1, d["nstages"] + 1) for k in range(1, d["ntaps"] + 1)}
+    names.update({"Acc%d" % s: "Sum" for s in range(1, d["nstages"] + 1)})
+    for n, p in blocks.items():
+        w = "blocks." + n
+        if n not in names:
+            raise OptError("BAD_PARAM", w, "no such block in a chain of %d stages and %d taps (G<stage>_<tap> and Acc<stage>)"
+                           % (d["nstages"], d["ntaps"]))
+        if not isinstance(p, dict):
+            raise OptError("BAD_PARAM", w, "object of parameters required")
+        own = "Gain" if names[n] == "Gain" else "Inputs"
+        for k, v in p.items():
+            if k == own and k == "Gain":
+                _chain_gain(v, w + ".Gain")
+            elif k == own or k in _CHAIN_TYPES and k != ("AccumDataTypeStr" if own == "Gain" else "ParamDataTypeStr"):
+                if not isinstance(v, str):
+                    raise OptError("BAD_PARAM", w + "." + k, "text value required")
+            elif k == "type" and v == names[n]:
+                pass
+            elif k in _CHAIN_ONLY and (own == "Gain" or k != "Multiplication"):
+                if v not in _CHAIN_ONLY[k]:
+                    raise OptError("UNSUPPORTED", w + "." + k, "%r: the chain form supports %s only; write the design as a graph "
+                                   "(design.blocks / lines) for other settings" % (v, " / ".join(_CHAIN_ONLY[k])))
+            else:
+                raise OptError("BAD_PARAM", w + "." + k, "%s is not read by the chain form; write the design as a graph (design.blocks / lines)"
+                               % k)
+
+
 class Problem:
     def __init__(self, req):
         d = req.get("design")
@@ -142,6 +216,7 @@ class Problem:
             raise OptError("MISSING_FIELD", "design", "design.nstages and design.ntaps are required")
         if not (1 <= self.ns <= 16 and 1 <= self.nt <= 256):
             raise OptError("LIMIT_EXCEEDED", "design", "nstages 1..16 and ntaps 1..256 supported by fxopt")
+        check_chain(req)
         self.gstr = self._gains(req)
         self.g = [[float(v) for v in row] for row in self.gstr]
         for s in range(self.ns):
@@ -259,6 +334,19 @@ class Problem:
         self.IBy = [int_bits(m + slack) for m in self.ymax]
         self._ibg = {}
         self._par = {}
+        # engine/fxchain_core measures the error against the double cascade held as 126-bit integers with 60
+        # fraction bits (DREF): an output fraction length above 60 is finer than that reference (the reported
+        # max_abs_diff was off by up to 2^-61: 1e-20 called INFEASIBLE at 4.3e-19), and outputs of 2^45 or more can
+        # overflow its integers and sums (gains 1e20: INFEASIBLE at 2^67, a converted overflow) -- refused
+        top = max(self.wls) - self.IBy[-1]
+        if top > 60:
+            raise OptError("UNSUPPORTED", "wordlengths", "word length %d gives the output fraction length %d, finer "
+                           "than the 60 fraction bits of the reference the error is measured against; use word "
+                           "lengths up to %d" % (max(self.wls), top, 60 + self.IBy[-1]))
+        if self.IBy[-1] > 46:
+            raise OptError("UNSUPPORTED", "design.gains", "outputs up to %.3g need %d integer bits; the reference "
+                           "the error is measured against holds 126 bits with 60 fraction bits, and its sums can "
+                           "overflow beyond 46 integer bits" % (self.ymax[-1], self.IBy[-1]))
 
     # ---- types from word lengths
     def param(self, s, k, w):
@@ -630,8 +718,12 @@ class Pool:
         cs = " ".join(repr(c) for row in pb.g for c in row)
         dref = "DREF %d %d %s\n" % (pb.ns, pb.nt, cs)
         for _ in range(nworkers):
-            p = subprocess.Popen([CORE, "-s"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                 stderr=subprocess.DEVNULL, bufsize=1 << 16)
+            try:
+                p = subprocess.Popen([CORE, "-s"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.DEVNULL, bufsize=1 << 16)
+            except OSError as e:
+                raise OptError("CORE_UNAVAILABLE", "engine/fxchain_core", "this system cannot start the C core (%s): run "
+                               "sh engine/build.sh once" % (e.strerror or type(e).__name__))
             p.stdin.write((xline + dref).encode())
             p.stdin.flush()
             self.procs.append(p)
@@ -829,7 +921,7 @@ class Log:
 
     def __init__(self, path):
         self.path = path
-        self.f = open(path, "x") if path else None  # a fresh file per attempt, never appended to
+        self.f = open(path, "x", encoding="utf-8") if path else None  # a fresh file per attempt, never appended to
         self.n = 0
 
     def add(self, phase, pb, wl, rec):
@@ -950,6 +1042,9 @@ def refine(pb, pool, log, best, deadline, max_rounds, stats, progress=None):
                     for f in (0.9, 0.6):
                         combos.append(_knapsack(c, downs, lower, f * (slack - de), i, pb.tol))
         combos = [c for c in combos if c is not None and _cost(pb, c) < c0]
+        if os.environ.get("FXOPT_DEBUG"):
+            print("dbg round", stats["rounds"], "feas", len(feas), "neg", sum(1 for d in feas if d[0] < 0),
+                  "combos", len(combos), "slack", slack / pb.tol, flush=True)
         uniq = []
         for c in combos:
             if c not in uniq:
@@ -959,6 +1054,8 @@ def refine(pb, pool, log, best, deadline, max_rounds, stats, progress=None):
             cres = pool.evaluate(cur, uniq)
             for c, r in zip(uniq, cres):
                 log.add("refine-combo", pb, c, r)
+                if os.environ.get("FXOPT_DEBUG"):
+                    print("   combo", c0 - _cost(pb, c), r["err"] / pb.tol, flush=True)
                 if r["err"] <= pb.tol and (chosen is None or _cost(pb, c) < _cost(pb, chosen[0])):
                     chosen = (c, r)
         if chosen is None and feas:

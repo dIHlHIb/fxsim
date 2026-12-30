@@ -553,7 +553,7 @@ def _handle_once(req):
 # Simulink's run-time overflow warnings (default diagnostics: IntegerOverflowMsg / IntegerSaturationMsg 'warning'), from
 # the engine's own overflow events (diagnostics). Simulink warns once per overflowing operation of a block and names
 # the block (a wrap warning that names '<model>/<block>' as its source); an entry here is one per block
-# and id. Ground truth: a recording (472 designs: accumulator Sum, boolean Sum, Discrete-Time
+# and id. Ground truth: golden/rc10_f_crossings_native (472 designs: accumulator Sum, boolean Sum, Discrete-Time
 # Integrator with an external reset) and every other answered golden recording that logs its warnings per block
 # (engine/check_overflow_warn.py replays them). A block warns if and only if the engine counts an event in it, for the
 # block types below; elsewhere the engine's count and Simulink's warning differ in some recording, or no recording
@@ -642,7 +642,7 @@ def _lookup_output_casts(dg, blocks, levels, branch):
 
 
 def _same_output_table_rounded(req, blocks, ct, lines, notes):
-    """ x86-64 host 3-D lookup tables with the intermediate type 'Same as output' and either inputs other than
+    """(lab1 WIN-236) x86-64 host 3-D lookup tables with the intermediate type 'Same as output' and either inputs other than
     three of one type of 6 to 20 or 32 bits, or a breakpoint type written out, that have a table value their type cannot
     hold exactly (parameter_quantization). Simulink reports a parameter precision loss there (all 13 recorded designs of these
     forms, and no other); the engine predicts no such message for a lookup, so it is named as not evaluated. Decided by the types and by that property."""
@@ -672,7 +672,7 @@ def _overflow_warnings(req, res):
     if not isinstance(sw, dict) or res.get("status") != "ok":
         return res
     if sw.get("overflow_evaluated") is True:
-        return res   # the floating-point path evaluated them (fxlookup_double_c.warning_free)
+        return res   # (lab1 WIN-102) the floating-point path evaluated them (fxlookup_double_c.warning_free)
     design = req.get("design") if isinstance(req, dict) else None
     blocks = design.get("blocks") if isinstance(design, dict) else None
     dg = (res.get("diagnostics") or {}).get("blocks")
@@ -732,10 +732,10 @@ def _overflow_warnings(req, res):
             why = "in a model with subsystem levels"
         elif bt not in OVF_EXACT[kind] and not (kind == "saturation" and b in limited) and \
                 not (kind == "wrap" and b in falling) and not (
-                # be2 (isolated, unsigned): the saturation warning of a Backward Euler integrator with an explicit
+                # lab1 be2 (isolated, unsigned): the saturation warning of a Backward Euler integrator with an explicit
                 # fixdt output and no output limits follows the engine's saturation count (increment conversion and
-                # every accumulation): the recordings / _CHECK_1 limit-free explicit BE, 65 / 65 presence and kind (
-                # section 350) and the 6 entry keys d154 d267 d341 d478 d064 d150
+                # every accumulation): DTIRST_1 / _CHECK_1 limit-free explicit BE, 65 / 65 presence and kind (lab2
+                # T347_BE_VERIFY section 350) and the 6 entry keys d154 d267 d341 d478 d064 d150
                 kind == "saturation" and bt == "DiscreteIntegrator"
                 and str(blk.get("IntegratorMethod", "")).strip() in ("Integration: Backward Euler", "Accumulation: Backward Euler")
                 and str(blk.get("OutDataTypeStr", "")).strip().startswith("fixdt")
@@ -753,7 +753,7 @@ def _overflow_warnings(req, res):
             wid = OVF_SAT   # an n-D Lookup Table gives the fixed-point warning with builtin ports too (15 recordings)
         elif all(builtin):
             # a Sum of builtin integers: one type on every port gives the integer warning (17 recordings), mixed
-            # types the fixed-point one
+            # types the fixed-point one (golden/rc10_f_crossings_native, 32-bit inputs into a uint16 accumulator)
             if kind == "wrap" and bt == "Sum":
                 wid = OVF_WRAP_INT if len(set(fx)) == 1 else OVF_WRAP
             elif kind == "wrap" and bt == "ShiftArithmetic":
@@ -808,7 +808,7 @@ def _explicit_clock_count(req):
 
 
 def _float_reason_text(req, design, where, message):
-    """a review: the float path is taken for the whole design when any source is floating-point (a separate
+    """review T334 #3: the float path is taken for the whole design when any source is floating-point (a separate
     double Constant too); its generic refusal named a block as if its own signals were floating-point. State the
     design's own condition instead."""
     import fxfloatsim
@@ -843,7 +843,7 @@ def _handle_readings(req):
         mode_ = str((hw_ if isinstance(hw_, dict) else {}).get("SolverMode", "SingleTasking")).strip()
         if (e.code == "PORT_TYPE_INVALID" and "does not fit" in e.message and mode_ in ("Auto", "MultiTasking")
                 and _explicit_clock_count(req) >= 2):
-            # a review: in an
+            # review T328 (native receipts V012_CLK3 / CLK4: c3_bli_242, c4_bli_289, c4_nei_155, c4_nei_224): in an
             # Auto / MultiTasking design on two or more explicit clocks native may stop first for an illegal rate
             # crossing (Simulink:DataTransfer:IllegalIPortRateTrans) rather than for the parameter overflow - which
             # error comes first is not established here: refused instead of claiming one
@@ -1060,7 +1060,7 @@ def _handle_plain(req, ahead=True):
             import fxfloatsim
             try:
                 float_design = fxfloatsim.elementwise_design(req, design)
-                # inc7: "optional" diagnostics are not a field the floating-point path
+                # lab1 inc7 (isolated candidate): "optional" diagnostics are not a field the floating-point path
                 # takes; it sees the request exactly as without the key (its C plan refuses any diagnostics key)
                 freq_ = {k_: v_ for k_, v_ in req.items() if not (k_ == "diagnostics" and v_ == "optional")}
                 fr = fxfloatsim.handle(freq_, float_design, G.fc._asic(req.get("hw")), float_reason, receipt=receipt)
@@ -1183,7 +1183,7 @@ def _handle_plain(req, ahead=True):
     else:
         raise G.GraphError("BAD_PARAM", "outputs", "outports, all, or a list of block names")
     diag_on = req.get("diagnostics", False)
-    if diag_on == "optional":   #: this single-rate path computes them
+    if diag_on == "optional":   # lab1 T401-MAC-345 (isolated candidate): this single-rate path computes them
         diag_on = True
     if not isinstance(diag_on, bool):
         raise G.GraphError("BAD_PARAM", "diagnostics", "true, false or \"optional\"")
@@ -1431,7 +1431,7 @@ def _mr_c(spec, hw, types, ints, st, rec, per, d):
 
 def _native_stamps(ts, period, offset, start=None):
     """The time stamps native logs for a port's hits: the k-th hit at fl(fl(o) + fl(k * fl(h))), h and o of the
-    port's own sample time. Where the exact schedule already rounds to
+    port's own sample time (LAB2-188, bit-exact on every logging path). Where the exact schedule already rounds to
     that double its exact value is kept; elsewhere (an offset grid, a slow port whose period is not an exact multiple
     of the base step) the stamp is the native double, written exactly. An irregular hit list is reported as it runs."""
     exact = [Fraction(t) for t in ts]
@@ -1503,7 +1503,7 @@ def _handle_multirate(req, d, ints, n, rec, t0, vinfo=None, spec=None, types=Non
     diag = None
     engine_used = "python-multirate"
     if req.get("diagnostics") and not (req.get("diagnostics") == "optional" and eng == "c"):
-        #
+        # (lab1 T401-MAC-345: "optional" on the C multirate path, which has no diagnostics, answers without them)
         # the error reporting contract for multirate designs: the same per-block events and ranges, first times in seconds
         # (counted at each block's own hits: the Python path; the lowered C run repeats held values)
         if eng == "c":
@@ -1519,7 +1519,7 @@ def _handle_multirate(req, d, ints, n, rec, t0, vinfo=None, spec=None, types=Non
         # with a faster reader or a rate-changing block behind it (fxmultirate.lowering_differs, which fxopt asks too)
         auto_ = auto_ or MR.lowering_differs(d, per) is not None
         for n_ in d.names:
-            # a faster reader sees such an output before its own first hit; the
+            # (lab1 WIN-577, MULTIRATE_BLIND_1 e00, e01) a faster reader sees such an output before its own first hit; the
             # initial value it gets there is not Simulink's
             in_ = [per[s_] for s_ in d.src[n_] if s_ is not None and per.get(s_) is not None]
             if d.btype.get(n_) == "RateTransition" and d.mr_offsets.get(n_, 0) and in_ and per[n_] > in_[0]:
@@ -1553,7 +1553,7 @@ def _handle_multirate(req, d, ints, n, rec, t0, vinfo=None, spec=None, types=Non
         if per[x] is not None and (nat_ != per[x] or off_ and
                                    (getattr(d, "mr_native_offset", None) or {}).get(off_, off_) != off_):
             # (also a clock whose period is its own double but whose offset is not: [0.4 0.25] on the step
-            # fl(0.05) schedules 0.25 as 5 fl(0.05) and stamps fl(0.25) + k fl(0.4), a recording b018)
+            # fl(0.05) schedules 0.25 as 5 fl(0.05) and stamps fl(0.25) + k fl(0.4), V013_CLK1 b018)
             o["clock"] = "decimal"
         if getattr(d, "mr_offsets", {}).get(x):
             # an Inport [period offset] runs on the offset grid; the offset was dropped from the report
@@ -1706,7 +1706,7 @@ def _float_options(req, fr):
         if k == "diagnostics" and "diagnostics" in fr:
             continue   # computed for this design (fxfloatsim.dcsum_report)
         if k == "diagnostics" and req.get(k) == "optional":
-            #: "optional" asks for diagnostics only where the path computes
+            # lab1 T401-MAC-345 (isolated candidate): "optional" asks for diagnostics only where the path computes
             # them; this path does not, so the design is answered once without them (overflow_evaluated stays false)
             continue
         if not isinstance(req.get(k, False), bool):
@@ -1982,7 +1982,7 @@ def _sim_warnings(d, ctrl_logs=None):
         if bt == "LookupND" and p.get("_NDRule") == "same_output_host" and any(
                 k.startswith(("design.blocks.%s.Table" % n, "design.blocks.%s.BreakpointsForDimension" % n))
                 for k in (getattr(d, "param_notes", None) or {})):
-            # the Same-as-output host rule: a table value or breakpoint its type cannot hold exactly
+            # (lab1 WIN-267) the Same-as-output host rule: a table value or breakpoint its type cannot hold exactly
             note(_owner(n), "a table value or breakpoint is rounded into its type; whether Simulink warns of that parameter "
                             "precision loss is not evaluated")
             continue
@@ -2072,7 +2072,7 @@ def _sim_warnings(d, ctrl_logs=None):
 
 def _with_period(outs, req):
     """a single-rate design without Inports whose written sample times all name one period P other than 1: its
-    outputs are logged at 0, P, 2P ... (native search recordings: a Unit Delay with SampleTime 2 after a Constant logs
+    outputs are logged at 0, P, 2P ... (native hunt receipts: a Unit Delay with SampleTime 2 after a Constant logs
     at 0 2 4 6); the answer says so ("period"), as a multirate answer does, instead of leaving readers to assume 1"""
     blocks = (req.get("design") or {}).get("blocks") or {}
     if not isinstance(blocks, dict) or any(isinstance(b, dict) and b.get("type") == "Inport" for b in blocks.values()):
@@ -2224,7 +2224,7 @@ def _summary(res, req):
 PRECISION_NOTE = "a parameter value is not exact in its type"
 
 
-# block types whose rounded parameters are not all in parameter_quantization: named by type, always. The
+# block types whose rounded parameters are not all in parameter_quantization (lab1 WIN-390): named by type, always. The
 # Biquad Filter and the HDL FIR Decimator are not here: their recordings show no such warning (fxiir, fxhdlfir)
 PRECISION_NOT_LISTED = ("RateLimiter", "HDLNCO", "CICDecimation", "CICInterpolation", "FIRInterpolation", "MATLABFunction")
 
@@ -2270,8 +2270,8 @@ def _inexact(text, types):
 
 
 def _rounded_unlisted(design, types):
-    """Parameters of blocks that round them and do not list them. Simulink warns of any
-    difference, however small (native, the recordings: 26 parameters of 17 block types; not of a Rate Transition's initial value)."""
+    """Parameters of blocks that round them and do not list them (a sweep over every block type, WIN-1846). Simulink warns of any
+    difference, however small (native, SCRIPT_1B_1: 26 parameters of 17 block types; not of a Rate Transition's initial value)."""
     blocks, lines = design["blocks"], design.get("lines") or []
     kind = lambda b: types.get(b, types.get("%s[1]" % b))
     fed = lambda b, port: [kind(l["src"]) for l in lines if l.get("dst") == b and int(l.get("dport", 1)) == port]
@@ -2314,7 +2314,7 @@ def _boolean_used(blocks, name, key):
 
 
 def _precision_notes(req, res):
-    """ Simulink warns of a parameter precision loss where a block's own parameter -- a table
+    """(lab1 WIN-363 / WIN-373) Simulink warns of a parameter precision loss where a block's own parameter -- a table
     value, breakpoint, gain, constant, start value, limit, threshold, coefficient -- is rounded into its type. The answer
     lists each of them (parameter_quantization); one common condition names their blocks as not evaluated, unless a
     note on the block says so already. Only the command line's answer: no value, gate, export or other note moves."""
@@ -2531,6 +2531,8 @@ def established(req, hits_fd):
         import fxrequest   # Terminators, stop_time on one rate, outputs of Constants only
         import fxsources   # Step, Sine Wave, Pulse Generator, Ramp stand in the design as inputs
         res = fxrequest.answer(req, lambda q_: fxsources.answer(handle, q_), G.GraphError, hits_fd is None)
+        import told_values   # (the width that an Outport states, as behind every later road: fxroutes)
+        told_values.widths(req, res)
         if not parameter_door.trusted():
             import meeting   # (the last step before an answer goes out, whatever road made it)
             meeting.check(req, res)
@@ -2722,7 +2724,9 @@ def main():
         except MemoryError:
             res, rc = _err("OOM", "run", "out of memory", sha), 1
         except (OverflowError, ValueError) as e:
-            if "cannot convert Infinity" in str(e) or "cannot convert NaN" in str(e):
+            if isinstance(e, OverflowError) and re.search(r"float|math range|out of range", str(e)):   # (a Numerator of 1.79e308: exact fractions on the way back to a double)
+                res, rc = _err("UNSUPPORTED", "design", "a number of this design, or one that is reckoned from its settings, is beyond the range of a double, 1.797e308: not computed here", sha), 1
+            elif "cannot convert Infinity" in str(e) or "cannot convert NaN" in str(e):
                 # a parameter that evaluates to Inf / -Inf / NaN / beyond the double range (1e400): native Simulink
                 # rejects such parameter settings; not modelled, so refused (not an engine defect)
                 res, rc = _err("UNSUPPORTED", "design", "a block parameter evaluates to a non-finite value (Inf, NaN "

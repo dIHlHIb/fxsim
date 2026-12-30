@@ -1,0 +1,30 @@
+function m = build()
+m = 'd011';
+new_system(m);
+set_param(m, 'SolverType', 'Fixed-step', 'Solver', 'FixedStepDiscrete', 'FixedStep', '0.015625');
+add_block('simulink/Sources/In1', [m '/vibration'], 'Port', '1', 'PortDimensions', '3', 'SampleTime', '0.015625', 'Interpolate', 'off', 'OutDataTypeStr', 'fixdt(1,16,5)');
+add_block('simulink/Discrete/Unit Delay', [m '/previous'], 'InitialCondition', '0', 'SampleTime', '0.015625');
+add_block('simulink/Math Operations/Sum', [m '/delta'], 'Inputs', '+-', 'AccumDataTypeStr', 'fixdt(1,16,5)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on', 'OutDataTypeStr', 'fixdt(1,16,5)');
+add_block('simulink/Math Operations/Abs', [m '/size']);
+add_block('simulink/Sources/Constant', [m '/floorLevel'], 'Value', '0.375', 'SampleTime', '0.015625', 'OutDataTypeStr', 'fixdt(1,16,5)');
+add_block('simulink/Math Operations/Sum', [m '/candidate'], 'Inputs', '+-', 'AccumDataTypeStr', 'fixdt(1,16,5)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on', 'OutDataTypeStr', 'fixdt(1,16,5)');
+add_block('simulink/Discrete/Unit Delay', [m '/peakMemory'], 'InitialCondition', '0', 'SampleTime', '0.015625');
+add_block('simulink/Math Operations/Gain', [m '/decay'], 'Gain', '0.75', 'ParamDataTypeStr', 'fixdt(1,16,10)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on', 'OutDataTypeStr', 'fixdt(1,16,5)');
+add_block('simulink/Logic and Bit Operations/Relational Operator', [m '/renew'], 'Operator', '>', 'OutDataTypeStr', 'boolean');
+add_block('simulink/Signal Routing/Switch', [m '/nextPeak'], 'Criteria', 'u2 ~= 0');
+add_block('simulink/Sinks/Out1', [m '/impact'], 'Port', '1');
+add_line(m, 'vibration/1', 'previous/1');
+add_line(m, 'vibration/1', 'delta/1');
+add_line(m, 'previous/1', 'delta/2');
+add_line(m, 'delta/1', 'size/1');
+add_line(m, 'size/1', 'candidate/1');
+add_line(m, 'floorLevel/1', 'candidate/2');
+add_line(m, 'nextPeak/1', 'peakMemory/1');
+add_line(m, 'peakMemory/1', 'decay/1');
+add_line(m, 'candidate/1', 'renew/1');
+add_line(m, 'decay/1', 'renew/2');
+add_line(m, 'candidate/1', 'nextPeak/1');
+add_line(m, 'renew/1', 'nextPeak/2');
+add_line(m, 'decay/1', 'nextPeak/3');
+add_line(m, 'nextPeak/1', 'impact/1');
+end

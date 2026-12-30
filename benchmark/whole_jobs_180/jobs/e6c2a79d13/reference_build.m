@@ -1,0 +1,34 @@
+function m = build()
+m = 'pe6c2a79d13';
+new_system(m);
+add_block('simulink/Sources/In1', [m '/Mass'], 'Port', '1', 'OutDataTypeStr', 'fixdt(1,11,4)', 'PortDimensions', '1', 'SampleTime', '0.25', 'Interpolate', 'off');
+add_block('simulink/Sources/In1', [m '/Stamp'], 'Port', '2', 'OutDataTypeStr', 'fixdt(0,3,1)', 'PortDimensions', '1', 'SampleTime', '0.25', 'Interpolate', 'off');
+add_block('simulink/Sources/Constant', [m '/b3'], 'Value', '1', 'OutDataTypeStr', 'fixdt(0,3,1)');
+add_block('simulink/Sources/Constant', [m '/b4'], 'Value', '0', 'OutDataTypeStr', 'fixdt(0,3,1)');
+add_block('simulink/Signal Routing/Switch', [m '/b5'], 'Criteria', 'u2 >= Threshold', 'Threshold', '6', 'OutDataTypeStr', 'fixdt(0,3,1)');
+add_block('simulink/Signal Routing/Switch', [m '/b6'], 'Criteria', 'u2 >= Threshold', 'Threshold', '1', 'OutDataTypeStr', 'fixdt(0,3,1)');
+add_block('simulink/Discrete/Unit Delay', [m '/b7'], 'InitialCondition', '0', 'SampleTime', '0.25');
+add_block('simulink/Signal Routing/Switch', [m '/b8'], 'Criteria', 'u2 >= Threshold', 'Threshold', '1', 'OutDataTypeStr', 'fixdt(0,3,1)');
+add_block('simulink/Discrete/Unit Delay', [m '/b9'], 'InitialCondition', '0', 'SampleTime', '0.25');
+add_block('simulink/Math Operations/Sum', [m '/b10'], 'Inputs', '++', 'AccumDataTypeStr', 'fixdt(0,5,1)', 'OutDataTypeStr', 'fixdt(0,5,1)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Sources/Constant', [m '/b11'], 'Value', '15', 'OutDataTypeStr', 'fixdt(0,5,1)');
+add_block('simulink/Signal Routing/Switch', [m '/b12'], 'Criteria', 'u2 >= Threshold', 'Threshold', '15', 'OutDataTypeStr', 'fixdt(0,5,1)');
+add_block('simulink/Sinks/Out1', [m '/Tally'], 'Port', '1');
+add_line(m, 'b3/1', 'b5/1');
+add_line(m, 'Mass/1', 'b5/2');
+add_line(m, 'b4/1', 'b5/3');
+add_line(m, 'b5/1', 'b6/1');
+add_line(m, 'Stamp/1', 'b6/2');
+add_line(m, 'b4/1', 'b6/3');
+add_line(m, 'b5/1', 'b7/1');
+add_line(m, 'b4/1', 'b8/1');
+add_line(m, 'b7/1', 'b8/2');
+add_line(m, 'b6/1', 'b8/3');
+add_line(m, 'b12/1', 'b9/1');
+add_line(m, 'b9/1', 'b10/1');
+add_line(m, 'b8/1', 'b10/2');
+add_line(m, 'b11/1', 'b12/1');
+add_line(m, 'b10/1', 'b12/2');
+add_line(m, 'b10/1', 'b12/3');
+add_line(m, 'b12/1', 'Tally/1');
+end

@@ -1,0 +1,36 @@
+function m = build()
+m = 'd006';
+new_system(m);
+set_param(m, 'SolverType', 'Fixed-step', 'Solver', 'FixedStepDiscrete', 'FixedStep', '0.00390625', 'StartTime', '0', 'SaveOutput', 'on', 'SaveFormat', 'Dataset', 'OutputSaveName', 'yout', 'ReturnWorkspaceOutputs', 'on', 'LimitDataPoints', 'off', 'Decimation', '1');
+add_block('simulink/Sources/In1', [m '/Light'], 'Port', '1', 'PortDimensions', '1', 'OutDataTypeStr', 'fixdt(1,10,6)', 'SampleTime', '0.00390625', 'Interpolate', 'off');
+add_block('simulink/Discrete/Unit Delay', [m '/LagA'], 'InitialCondition', '0', 'SampleTime', '0.00390625');
+add_block('simulink/Discrete/Unit Delay', [m '/LagB'], 'InitialCondition', '0', 'SampleTime', '0.00390625');
+add_block('simulink/Discrete/Unit Delay', [m '/LagC'], 'InitialCondition', '0', 'SampleTime', '0.00390625');
+add_block('simulink/Math Operations/Sum', [m '/Outer'], 'Inputs', '++', 'AccumDataTypeStr', 'fixdt(1,17,6)', 'OutDataTypeStr', 'fixdt(1,17,6)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Math Operations/Sum', [m '/Inner'], 'Inputs', '++', 'AccumDataTypeStr', 'fixdt(1,17,6)', 'OutDataTypeStr', 'fixdt(1,17,6)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Math Operations/Gain', [m '/Weight'], 'Gain', '3', 'ParamDataTypeStr', 'fixdt(1,24,14)', 'OutDataTypeStr', 'fixdt(1,17,6)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Math Operations/Sum', [m '/Mass'], 'Inputs', '++', 'AccumDataTypeStr', 'fixdt(1,17,6)', 'OutDataTypeStr', 'fixdt(1,17,6)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Math Operations/Gain', [m '/Average'], 'Gain', '0.125', 'ParamDataTypeStr', 'fixdt(1,24,14)', 'OutDataTypeStr', 'fixdt(1,19,9)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Math Operations/Sum', [m '/Residual'], 'Inputs', '+-', 'AccumDataTypeStr', 'fixdt(1,19,9)', 'OutDataTypeStr', 'fixdt(1,19,9)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Signal Attributes/Data Type Conversion', [m '/LightCode'], 'OutDataTypeStr', 'fixdt(1,10,6)', 'RndMeth', 'Nearest', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Signal Attributes/Data Type Conversion', [m '/FlashCode'], 'OutDataTypeStr', 'fixdt(1,11,6)', 'RndMeth', 'Nearest', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Sinks/Out1', [m '/Level'], 'Port', '1');
+add_block('simulink/Sinks/Out1', [m '/Flash'], 'Port', '2');
+add_line(m, 'Light/1', 'LagA/1');
+add_line(m, 'LagA/1', 'LagB/1');
+add_line(m, 'LagB/1', 'LagC/1');
+add_line(m, 'Light/1', 'Outer/1');
+add_line(m, 'LagC/1', 'Outer/2');
+add_line(m, 'LagA/1', 'Inner/1');
+add_line(m, 'LagB/1', 'Inner/2');
+add_line(m, 'Inner/1', 'Weight/1');
+add_line(m, 'Weight/1', 'Mass/1');
+add_line(m, 'Outer/1', 'Mass/2');
+add_line(m, 'Mass/1', 'Average/1');
+add_line(m, 'LagA/1', 'Residual/1');
+add_line(m, 'Average/1', 'Residual/2');
+add_line(m, 'Average/1', 'LightCode/1');
+add_line(m, 'Residual/1', 'FlashCode/1');
+add_line(m, 'LightCode/1', 'Level/1');
+add_line(m, 'FlashCode/1', 'Flash/1');
+end

@@ -1,10 +1,10 @@
 # fxgraph simulation within recorded configuration domains
 
-**This version answers designs whose signals are real scalars or plain vectors, with integer, binary-point, Boolean, `double` or `single` types; with one sample rate, or several in the shapes that were compared; and enabled, triggered or resettable parts in a few shapes.** No matrices, no complex signals, no MATLAB Function block, no scripts. See [what is new](NEW.md) and [what is refused](REFUSED.md); the reply to your own request is what holds.
+**This version answers designs whose signals are real scalars or plain vectors, with integer, binary-point, Boolean, `double` or `single` types; with one sample rate, or several in the shapes that were compared; and enabled, triggered or resettable parts in a few shapes.** No matrix signals, no complex signals, no MATLAB Function block, no scripts. See [what is new](NEW.md) and [what is refused](REFUSED.md); the reply to your own request is what holds.
 
-**Ask instead of guessing.** A form described on these pages can still be refused where that combination was never compared with Simulink. The reply then names the block and says what to change. **What a page or a refusal tells you to write instead makes another design,** unless it says that the values are the same: types, rounding or timing can differ from the one that was refused. Say what you changed, and replay the design that you hand in.
+**Ask instead of guessing.** A form described on these pages can still be refused where that combination was never compared with Simulink. As a rule the reply then names the block and says what to change. **What a page or a refusal tells you to write instead makes another design,** unless it says that the values are the same: types, rounding or timing can differ from the one that was refused. Say what you changed, and replay the design that you hand in.
 
-`python3 -I engine/fxgraph < request.json` simulates a block diagram step by step. Bit-exact comparisons apply within the supported, recorded domains. The engine refuses configurations outside its supported ranges. A range can include combinations that were not individually tested.
+`python3 -I engine/fxgraph < request.json` simulates a block diagram step by step. Bit-exact comparisons apply within the supported, recorded domains. The engine refuses what it knows to lie outside its ranges; an answer is no proof that the combination was compared ([known limits](../../KNOWN_LIMITS.md)). A range can include combinations that were not individually tested.
 Simulation returns outputs and compiled types. Supply one JSON request (which can span several lines) or a JSONL batch with one request and one result per line. [Ground rules and errors](README.md)
 
 ## Request
@@ -36,7 +36,7 @@ Simulation returns outputs and compiled types. Supply one JSON request (which ca
 
 ### Blocks and lines
 
-**What is refused, setting by setting:** [REFUSED.md](REFUSED.md), made by asking this version. Where a paragraph below says otherwise, that page and the reply hold.
+**What is refused, setting by setting:** [REFUSED.md](REFUSED.md), made by asking v0.3.0-preview. Where a paragraph below says otherwise, that page and the reply hold.
 
 - Block names are the keys of `blocks`. `type` is the name in [BLOCKS.md](BLOCKS.md) (a lookup table is `Lookup1D` or `Lookup2D`); parameters use the Simulink dialog names
   and Simulink-style string values (`"0.75"`, `"[0.25 0.5 0.25]"`, `"fixdt(1,20,16)"`). Numeric parameters may also be
@@ -45,7 +45,7 @@ Simulation returns outputs and compiled types. Supply one JSON request (which ca
   parameters and defaults is [BLOCKS.md](BLOCKS.md).
 - A `{"type": "Terminator"}` block is taken as a sink: it has no effect on types or values and is left out of the run. A block that takes its output type by back propagation and drives a Terminator
   only is refused, but for a Sum or Product of two inputs and a Gain: these are left out of the run.
-- An output driven by constants alone is answered behind some blocks (a Gain, for example) and refused behind others. Simulink logs such an output once, at t = 0; the reply repeats the value at every step and names the output in `simulink_logs_once`. If it has to run at the period, write `SampleTime` = the period at every Inport and at every Constant that leads to it: such an output is logged at every step. The reply warns in `port_warning`. Behind a single Constant the time may also stand at the Outport, or at the one Gain or Data Type Conversion between them. On fixed-point and integer signals this is answered where only Gain, Sum, Data Type Conversion, Mux, Demux or Selector stand between the Constants and the output. Refused there are other blocks between (a Bias, a Product, a Saturation or a comparison, for example), an Inport without `SampleTime`, `-1` at the Constant and a time at one of several Constants only. In `double` or `single` some designs are answered in these cases, and the note about one sample can be wrong there ([known limits](../../KNOWN_LIMITS.md#checks-and-port-numbers)). Another period than the design's at the Constant is refused. In a design without an Inport no period is known, and none is advised. The number of a root port is the order in which its block stands in `blocks`, unless you write `Port`; its name is the block's name.
+- An output driven by constants alone is answered behind some blocks (a Gain, for example) and refused behind others. Simulink logs such an output once, at t = 0; the reply repeats the value at every step and names the output in `simulink_logs_once`. If it has to run at the period, write `SampleTime` = the period at every Inport and at every Constant that leads to it: such an output is logged at every step. The reply warns in `port_warning`. Behind a single Constant the time may also stand at the Outport, or at the one Gain or Data Type Conversion between them. On fixed-point and integer signals this is answered where only Gain, Sum, Data Type Conversion, Mux, Demux, Selector or Unit Delay stand between the Constants and the output. Refused there are other blocks between (a Bias, a Product, a Saturation or a comparison, for example), an Inport without `SampleTime`, `-1` at the Constant and a time at one of several Constants only. In `double` or `single` some designs are answered in these cases, and the note about one sample can be wrong there ([known limits](../../KNOWN_LIMITS.md#checks-and-port-numbers)). Another period than the design's at the Constant is refused. In a design without an Inport no period is known, and none is advised. The number of a root port is the order in which its block stands in `blocks`, unless you write `Port`; its name is the block's name.
 - A line is `{"src", "dst", "sport", "dport"}`; ports count from 1 and default to 1. An input port driven twice is
   `BAD_CONNECTION`; an undriven input port is refused (`UNSUPPORTED`: Simulink grounds it to 0 and runs, which is not
   supported here -- connect it), with one exception: a Sum of two inputs with written signs (`"+-"`) is answered with 0 at the open one, and `warnings` says so
@@ -53,8 +53,8 @@ Simulation returns outputs and compiled types. Supply one JSON request (which ca
   (`ALGEBRAIC_LOOP`, which names the blocks on the cycle).
 - Data types: `fixdt(s,w,f)` (a written type has 1 to 128 bits, signed 2 at least, and a fraction length of -256 to 256; an input may be wider; see [ENGINE.md](ENGINE.md) for which path runs wide types), `int8` .. `uint32`, `boolean`, and the `Inherit: ...` strings
   the parameter offers in Simulink (`Inherit: Inherit via internal rule`, `Inherit: Same as input`, ...). Floating
-  point signals (`double`, `single`) run on the floating-point path, for the recorded shapes only (see
-  [Floating-point signals](#floating-point-signals-double--single) below); other floating-point designs are refused. Decimal samples
+  point signals (`double`, `single`) run on the floating-point path, for recorded shapes and a set of further blocks (see
+  [Floating-point signals](#floating-point-signals-double--single) below); floating-point designs beyond them are refused. Decimal samples
   for a fixed-point design: see [Inputs](#inputs).
 - **Write output types where you can.** Simulink carries a type back to a source with `Inherit: Inherit via back
   propagation` through every block that keeps its input's type, from far down the design. When the source feeds a
@@ -179,8 +179,8 @@ Simulation returns outputs and compiled types. Supply one JSON request (which ca
   Multiport Switch, MinMax, Data Type Conversion, Saturation, Abs or Discrete-Time Integrator. A comparison or a Logical Operator with
   boolean output counts too. A Signal Specification, a lookup table, a FIR or another filter does not count. Else the design is refused:
   "write OutDataTypeStr at" and the name of a block.
-- Only some loops of vectors are answered. On fixed-point signals one with a Sum that is not exact is refused: write at the Sum an `OutDataTypeStr` that holds both inputs exactly and leave `AccumDataTypeStr` out.
-- A loop through a Math Function is refused.
+- Only some loops of vectors are answered. On fixed-point signals one with a Sum that is not exact is refused as a rule: write at the Sum an `OutDataTypeStr` that holds both inputs exactly and leave `AccumDataTypeStr` out.
+- A loop through a Math Function is refused on fixed-point signals; in `double` and `single` most of those tried were answered.
 
 ### Inputs
 
@@ -223,8 +223,10 @@ Type Conversion with a written fixed-point, integer or boolean type; everything 
   `Inherit: Same as first input` after a boolean first operand is rejected, as in Simulink. A boolean into a Gain with internal-rule parameter and output types: the parameter (= output)
   type is the shortest word holding the gain exactly at best precision -- on the host the first of 8 / 16 / 32 bits
   (32 when none is exact), on ASIC/FPGA any length (gain 1 there is refused, gain 0 on both).
-- A boolean at the first input of a Relational Operator is compared as the number 0 / 1, exactly, with a signed fixed-point
-  signal of at most 32 bits that has 1 to 31 fraction bits, no more than its word length. At the second input, or against any other type, it is refused:
+- A boolean at a Relational Operator is compared with a fixed-point or integer signal, signed or unsigned: 948 such designs, 2 to 64 bits,
+  were compared with Simulink on a Mac, all equal (the boolean at the first input in all but 42). It counts as the number 0 / 1, but against some types with
+  31 or more bits behind the point Simulink itself takes true for another number, and fxsim does the same: for -1 at the first input against a signed signal
+  of fewer than 32 bits, 31 of them behind the point ([CORRECTIONS](CORRECTIONS.md), no. 13). Types with a fraction length of -2, -3 and -8 were refused:
   convert each boolean to `int16` first. Against a `double` or `single` signal there is no way in this release. Boolean data mixed with fixed-point data on a two-data-port Switch / Multiport Switch: under the
   internal rule the boolean counts as `uint8`; the data input with the greater integer range gives the output type
   (boolean output: the selected value != 0; fixed-point output: a selected boolean becomes 0 / 1); a fixed-point type
@@ -290,11 +292,11 @@ Type Conversion with a written fixed-point, integer or boolean type; everything 
   unsigned 4- to 16-bit integer inputs, products of at most 40 bits, any `RndMeth`. The parameter type fixdt(1,16,0)
   with the output fixdt(0,32,4) is answered for signed 16- to 24-bit inputs with fraction 4, 1 to 3 rows by 2 or 3
   columns, Floor, saturation on, host hardware. Outside it, the individually recorded settings are still answered, and five more regions are answered over their recorded values (each of input type, parameter type, output type, `RndMeth`, saturation and shape among the values recorded crossed with another axis in that region on that hardware, engine/matgain_regions.json; a value recorded only in one-axis variants is answered only in its recorded setting): products rounded into a fixdt(0,32,f) output; products whose fraction equals the output's; an internal-rule parameter into fixdt(0,32,0) (an unsigned input gives an unsigned parameter, so a negative gain is a parameter overflow, as in Simulink); integer products of other parameter / input types into fixdt(0,32,0); and matrices of 5 or more rows or columns; any other
-  width, shape or parameter type is refused, naming the field that is outside. Other matrix modes, and Product `Matrix(*)`, are refused.
+  width, shape or parameter type is refused, naming the field that is outside. Other matrix modes, and Product `Matrix(*)`, are refused, but for scalars: `Matrix(u*K)` with a scalar gain on a scalar and `Matrix(*)` of two scalars are answered.
 - Demux `Outputs`: a number k splits the vector evenly into k outputs; a bracketed list gives the widths. For a
   single output write `1`, not `[4]`. One of the widths may be `-1`: it takes the rest (`[-1 2]` on four elements gives 2 and 2). Four elements into `3` outputs give the widths 2, 1, 1, with a warning in Simulink. A 0 width or
   fewer than one output is rejected as in Simulink; bus selection mode is not supported.
-- MinMax with three or more inputs: on ASIC/FPGA the exact selection, Floor-cast to the output type. On other
+- MinMax with three or more inputs of unlike fractions is refused, but for recorded forms ([CORRECTIONS](CORRECTIONS.md), no. 4). Else: on ASIC/FPGA the exact selection, Floor-cast to the output type. On other
   hardware Simulink sometimes selects on a grid coarser than the output, or wraps an input outside the output's range;
   the same answer is given there only when every input has at
   least the output's fraction bits and a range inside the output type, and not when the first two inputs are
@@ -326,6 +328,7 @@ Type Conversion with a written fixed-point, integer or boolean type; everything 
   and ASIC/FPGA. The recorded range is unsigned 1–128 or signed 2–128 bits, fraction length −128 through 256.
   Forced C accepts the widths its integer core can represent. Back propagation into a typed Outport and double output have separate recorded host configurations.
 - Signals are scalars or vectors; no rows, columns or matrices, neither as an Inport nor arising in the design.
+  `PortDimensions` `[n 1]` or `[1 n]` is refused: write `n`.
 - A vector Inport `x` of width w: give `x[1]` .. `x[w]`; vector outputs come back as `y[1]` .. `y[w]`.
   `PortDimensions` may be left out: an Inport without it that is fed `x[1]` .. `x[w]` (w of 2 or more, no `x` itself)
   takes the width w from the data.
@@ -411,8 +414,8 @@ A design whose signals include `double` or `single` (a floating-point input, a b
 the floating-point path in auto mode. Forced C supports the recorded single-rate fixed-input Lookup1D graphs with an inherited double result in `engine/lookup_double_c_domain.json`, and single-rate graphs of the C floating-point plan (see "Python path only"). Other floating-point shapes refuse forced C. The path handles the block
 shapes Simulink was recorded on (Constant, Data Type Conversion, Gain, Sum, Product, Abs, Unary Minus, MinMax, Switch,
 1-D / 2-D Lookup Table, Discrete-Time Integrator, Direct Lookup Table (n-D) with an inherited (double) table,
-Outport: the input types, output rules, rounding / saturation and hardware of `engine/float_domain.json`). Any other
-shape goes to the fixed-point engine, which takes floating-point signals only at the entrance ([Inputs](#inputs)).
+Outport: the input types, output rules, rounding / saturation and hardware of `engine/float_domain.json`). Other
+blocks have paths of their own for recorded forms, a `DiscreteTransferFcn` in `double` for example ([NEW](NEW.md)). What none of them takes goes to the fixed-point engine, which takes floating-point signals only at the entrance ([Inputs](#inputs)).
 - The floating-point path records the Outports only and computes no overflow diagnostics: with
   `"diagnostics": true` the answer says so (`"available": false`); `"outputs": "all"` and a block other than an Outport in `outputs` are refused there:
   leave them out.
@@ -446,7 +449,7 @@ shape goes to the fixed-point engine, which takes floating-point signals only at
 - Rules (from the recordings): IEEE arithmetic; with any double input the block computes in double and rounds once
   into a single output, an all-single chain rounds every step; a NaN operand propagates with its sign, a NaN that
   an operation makes is written `fff8000000000000` (`double`) or `ffc00000` (`single`) if the request itself holds no NaN
-  (in Simulink its sign is the processor's), a NaN constant is negative on every host, negation leaves a NaN unchanged; float -> fixed point rounds the exact
+  (in Simulink its sign is the processor's), a NaN Constant has no established sign across hosts (compare it as NaN), negation leaves a NaN unchanged; float -> fixed point rounds the exact
   value by `RndMeth` (`Simplest` toward zero), saturates or wraps, NaN gives 0, +-Inf the type's limit with saturation
   on and 0 with it off. NaN results of Sum, Product, Gain and Unary Minus are answered
   (compare them as NaN, not by their bits, when checking on another platform). A signalling

@@ -190,7 +190,7 @@ def compile_stage(p, pins, periods, types, width, loc):
         lo,hi = [exact(number(p[key],loc+"."+key),t,loc+"."+key) for key in ("LowerLimit","UpperLimit")]
         require(lo < hi,loc,"Use ordered saturation limits")
         def apply(j,rows,old):
-            return tuple(lo if x < lo else hi if x > hi else x for x in rows[0]),None
+            return tuple(hi if x >= hi else lo if x <= lo else x for x in rows[0]),None   # (as on the other roads: a zero at a zero limit takes the limit's sign, 30 December 2026)
     else:
         if k == R.FIR:
             require(number(p.get("SampleTime","-1"),loc) in (-1,h),loc,"Match the input clock")

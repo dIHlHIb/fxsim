@@ -14,7 +14,7 @@ ONCE = "only a Constant drives this output: Simulink logs it once, at t = 0; the
 MAYBE = "only Constants drive this output: Simulink may log it once, at t = 0; not verified for this path"
 # blocks without a state: behind them the signal keeps the Constant's sample time (recorded in Simulink)
 KEEPS = ("Gain", "DataTypeConversion", "ExtractBits", "BitSlice", "Sum", "Product", "Lookup1D", "Switch", "RelationalOperator", "Saturation",
-         "Bias", "CompareToConstant", "CompareToZero", "IncrementRealWorld", "IncrementStoredInteger")   # (the last five: a test, 29 December 2026)
+         "Bias", "CompareToConstant", "CompareToZero", "IncrementRealWorld", "IncrementStoredInteger")   # (the last five: tests/timed_constants, 29 December 2026)
 # blocks that run at the model's steps whatever drives them (recorded in Simulink)
 STEPS = ("UnitDelay", "Delay", "DiscreteIntegrator", "DiscreteFir", "DiscreteFilter", "MATLABFunction", "ZeroOrderHold", "EnabledOutport",
          "Downsample", "Upsample")
@@ -121,7 +121,7 @@ def without_ended(req):
 
 def without_tags(req):
     """(the request with every From replaced by what drives its Goto, {From: Goto's driver}): Goto and From carry a signal and do nothing to
-    it (native, the recordings - h054)"""
+    it (native, SCRIPT_1B_1 h046 - h054)"""
     design = req.get("design") if isinstance(req, dict) else None
     blocks = design.get("blocks") if isinstance(design, dict) else None
     kinds = {n: b["type"] for n, b in blocks.items() if isinstance(b, dict) and b.get("type") in ("Goto", "From")} if isinstance(blocks, dict) else {}
@@ -261,6 +261,7 @@ def opens(req):
     """whether a refused request is one that let_in could let in"""
     shut, OPEN[0] = OPEN[0], True
     try:
+        beyond_a_double(req)   # (refused for such a number: nothing may read it again)
         return bool(let_in(without_tags(req)[0]["design"], req.get("hw"))[1])
     except Exception:   # (no design that can be read: it stays refused by its own words)
         return False
@@ -270,7 +271,7 @@ def opens(req):
 
 def let_in(design, hw=None):
     """(the period, {Outport: the Constants before it}) of the outputs that Constants alone drive and that Simulink logs at every step, because the period is written on their way; (None, {})
-    where nothing is of the kind. Recorded (a test, 127 designs): every Inport writes the period, nothing writes another, and the time stands at every Constant that leads
+    where nothing is of the kind. Recorded (tests/timed_constants, 127 designs): every Inport writes the period, nothing writes another, and the time stands at every Constant that leads
     to the output, whatever wiring is between; or at the Outport, the one Gain or the one Data Type Conversion between a single Constant and the output"""
     import run_length
     blocks = design.get("blocks") if isinstance(design, dict) else None
@@ -550,11 +551,170 @@ def one_name(req):
     return req
 
 
+# (Simulink stops where the setting is written and names no object, as [], the library's own text, or as an empty text: 30 December 2026, 16 designs and 12)
+NO_OBJECT = ("UnitDelay", "Delay", "Memory", "DiscreteFir", "DiscreteIntegrator")
+
+
+# a number whose exponent is 1000 or more, up or down: made exact it has as many digits as its exponent says, and the program is busy without an end (30 December 2026: Gain 1e-99999999)
+_LONG = re.compile(r"(?<![A-Za-z0-9_.])([0-9]+\.?[0-9]*|\.[0-9]+)[eEdD]([-+]?)0*([1-9][0-9]{3,})")
+
+
+def beyond_a_double(req):
+    """refuses such a number in any setting, in hw and in stop_time, before a rule makes it exact, where a double does not hold it. What it is there says the double itself, read from the whole text, digits
+    and exponent together: 1e-0005 and 0.00001e310 are plain numbers, and so is a long row of zeros with a large exponent behind it"""
+    design = req.get("design")
+    blocks = design.get("blocks") if isinstance(design, dict) else None
+    texts = [("design.blocks.%s.%s" % (n, k), v) for n, b in (blocks.items() if isinstance(blocks, dict) else ()) if isinstance(b, dict) for k, v in b.items() if k not in ("type", "Script", "Description", "Name", "Tag")]
+    texts += [("hw." + str(k), v) for k, v in (req["hw"].items() if isinstance(req.get("hw"), dict) else ())] + [("stop_time", req.get("stop_time"))]
+    for where, v in texts:
+        for m in _LONG.finditer(v) if isinstance(v, str) else ():
+            x = float("%se%s%s" % m.groups())
+            if x and x != float("inf"):
+                continue
+            number = m[0] if len(m[0]) <= 60 else m[0][:28] + "..." + m[0][-28:]
+            if not m[1].strip("0."):
+                _refuse("UNSUPPORTED", where, "%s is 0, and its exponent is not worked out here: write 0" % number)
+            _refuse("UNSUPPORTED", where, "%s is a number that no double holds: it is %s there. Write %s" % (number, "Inf" if x else "0", "a number up to 1.797e308" if x else
+                                                                                                    "0, or a number from 2.23e-308 up"))
+
+
+# (a period written so small: Simulink runs at 1e-310 s and stops at 1e-320, 5e-324 and half of that, FixedStepNEFundStep: 84 recordings of 30 December 2026)
+SHORTEST_TIME, TIMES = 1e-310, ("SampleTime", "tsamp", "samptime", "CountSampTime", "Ts")
+
+
+def too_short(req):
+    """refuses a period, in a block or in hw, below the shortest that ran in Simulink. (A plain 0 is no period, and has its own words)"""
+    design = req.get("design")
+    blocks = design.get("blocks") if isinstance(design, dict) else None
+    times = [("design.blocks.%s.%s" % (n, k), b[k]) for n, b in (blocks.items() if isinstance(blocks, dict) else ()) if isinstance(b, dict) for k in TIMES if k in b]
+    times += [("hw.FixedStep", req["hw"]["FixedStep"])] if isinstance(req.get("hw"), dict) and "FixedStep" in req["hw"] else []
+    for where, v in times:
+        m = re.fullmatch(r"[\[\s]*\+?((?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?)(?:[\s,].*|\])?", v.strip(), re.S) if isinstance(v, str) else None
+        if m and re.search("[1-9]", re.split("[eE]", m[1])[0]) and float(m[1]) < SHORTEST_TIME:
+            _refuse("UNSUPPORTED", where, "a period of %s s: from 1e-310 up it was compared with Simulink, and at 1e-320 and below Simulink stops (FixedStepNEFundStep)" % m[1][:40])
+
+
+def one_name_twice(req):
+    """refuses a block that has the name of a subsystem level: S beside S/g. Simulink stops there, BlockAlreadyExists (30 December 2026); fxexport refused it already"""
+    design = req.get("design")
+    blocks = design.get("blocks") if isinstance(design, dict) else None
+    if not isinstance(blocks, dict):
+        return
+    levels = {}
+    for n in blocks:
+        parts = n.split("/")
+        for k in range(1, len(parts)):
+            levels.setdefault("/".join(parts[:k]), n)
+    for n in sorted(set(levels) & set(blocks)):
+        _refuse("BAD_PARAM", "design.blocks." + n, "the block %s has the name of the subsystem in which %s stands: Simulink stops there (BlockAlreadyExists); give one of them another name" % (n[:60], levels[n][:60]))
+
+
+def ports_in_a_level(req):
+    """refuses an Inport or an Outport whose name puts it inside a subsystem, A/v: signals enter and leave at the top level. An Inport of a subsystem with no line to it
+    gives 0 in Simulink, whatever samples are told for it, and an Outport of a subsystem is no output of the model; earlier versions took both for ports of the model (18
+    Inports of the native runs of 30 December 2026: 16 with other values, 2 where Simulink stops). An EnabledOutport is another block and stays as it is"""
+    design = req.get("design")
+    blocks = design.get("blocks") if isinstance(design, dict) else None
+    for n, b in sorted(blocks.items()) if isinstance(blocks, dict) else ():
+        if isinstance(b, dict) and b.get("type") in ("Inport", "Outport") and "/" in n:
+            level = n.rpartition("/")[0]
+            _refuse("UNSUPPORTED", "design.blocks." + n, "the Inport %s stands inside the subsystem %s: a signal enters at the top level; name it without a slash and draw the line "
+                    "to the block inside" % (n, level) if b["type"] == "Inport" else "the Outport %s stands inside the subsystem %s: a signal leaves at the top level; name it "
+                    "without a slash and draw the line from the block inside, or from the EnabledOutport of a subsystem that is enabled, triggered or reset" % (n, level))
+
+
+def inherits_a_type(req):
+    """refuses a root Inport that WRITES Inherit: auto beside samples that are not double: it is double in Simulink, which stops there, LoadingDataTypeMismatch (27 December 2026, W102 case 83; what was
+    recorded on 30 December had the setting replaced by the recorder). Left out, the setting is the type of the samples here"""
+    design, inputs = req.get("design"), req.get("inputs")
+    blocks = design.get("blocks") if isinstance(design, dict) else None
+    for n, b in sorted(blocks.items()) if isinstance(blocks, dict) and isinstance(inputs, dict) else ():
+        if isinstance(b, dict) and b.get("type") == "Inport" and str(b.get("OutDataTypeStr", "")).strip() == "Inherit: auto" and any(
+                isinstance(v, dict) and v.get("type") != "double" for k, v in inputs.items() if k == n or re.fullmatch(re.escape(n) + r"\[[0-9, ]+\]", k)):
+            _refuse("UNSUPPORTED", "design.blocks.%s.OutDataTypeStr" % n, "OutDataTypeStr Inherit: auto written at an Inport whose samples are not double: Simulink stops there (LoadingDataTypeMismatch); "
+                    "leave the setting out, or write the type of the samples")
+
+
+def inherits_a_width(req):
+    """refuses a root Inport that WRITES PortDimensions -1 beside samples of several elements: Simulink takes it for one element and stops (DatasetRootInportError; 30 December 2026, 3 kinds of design).
+    Left out, the width is that of the samples here; beside one element -1 changes nothing"""
+    design, inputs = req.get("design"), req.get("inputs")
+    blocks = design.get("blocks") if isinstance(design, dict) else None
+    for n, b in sorted(blocks.items()) if isinstance(blocks, dict) and isinstance(inputs, dict) else ():
+        if isinstance(b, dict) and b.get("type") == "Inport" and re.fullmatch(r"\[?\s*-\s*1(\.0*)?\s*\]?", str(b.get("PortDimensions", "")).strip()):
+            wide = sum(re.fullmatch(re.escape(n) + r"\[[0-9, ]+\]", str(k)) is not None for k in inputs)
+            if wide > 1:
+                _refuse("UNSUPPORTED", "design.blocks.%s.PortDimensions" % n, "PortDimensions -1 written at an Inport with %d elements: Simulink stops there (DatasetRootInportError); write the number of "
+                        "elements, PortDimensions %d, or leave the setting out" % (wide, wide))
+
+
+def type_of_an_open_input(req):
+    """refuses the two forms in which the type of a Sum hangs on an input that has no line. Simulink gives that input a type of its own; here the Sum is reckoned as a Sum of the
+    other input alone. (445 Sums of 30 December 2026: 5 of 26 with other values in the first form, 4 of 20 with another type in the second, 399 beside them all equal)
+    1. input 1 open, the accumulator 'Same as first input', the output's type written (or taken from what the Sum feeds, of which there is no recording);
+    2. either input open, the accumulator by the internal rule, the output 'Same as accumulator': with a minus at the open input Simulink's accumulator is signed"""
+    import fxnum
+    design = req.get("design")
+    blocks = design.get("blocks") if isinstance(design, dict) else None
+
+    def rule(b, k):   # (the long spelling and the short one, whatever its capitals)
+        return re.sub(r"^inherit:\s*", "", str(b.get(k) or "Inherit: Inherit via internal rule").strip().lower())
+    internal, first, whole = "inherit via internal rule", "same as first input", "same as accumulator"
+    sums = {}
+    for n, b in blocks.items() if isinstance(blocks, dict) else ():
+        if isinstance(b, dict) and b.get("type") == "Sum":
+            accum, out = rule(b, "AccumDataTypeStr"), rule(b, "OutDataTypeStr")
+            if accum == first and out not in (internal, first, whole) or accum == internal and out == whole:
+                sums[n] = accum == first
+    into = {}
+    for x in _lines(design) if sums else ():
+        try:
+            into.setdefault(x.get("dst"), set()).add(int(x.get("dport", 1)))
+        except (TypeError, ValueError):   # (another refusal names such a port)
+            return
+    for n in sorted(sums):
+        many = fxnum.port_count(blocks[n].get("Inputs", "++"), "+-|")
+        if not isinstance(many, str) or not into.get(n):
+            continue
+        loose = [k for k in range(1, (int(many) if many.isdigit() else len(many.replace("|", ""))) + 1) if k not in into[n]]
+        if loose and (loose[0] == 1 or not sums[n]):
+            _refuse("UNSUPPORTED", "design.blocks.%s.AccumDataTypeStr" % n, "its input %d has no line, and the accumulator takes its type from it: connect it (a Constant 0 of a written "
+                    "type), or write AccumDataTypeStr; the values can differ with the type" % loose[0])
+
+
+def at_the_door(req):
+    """What no rule may pass over in silence, asked before any of them reads the design: PortDimensions that is no plain width (a matrix of one row or column is no vector in Simulink:
+    MC of 30 December 2026, it stops at 120 of 335 designs with [2 1] or [1 2]); port numbers that leave a gap, are 0 or stand twice; a StateSignalObject that names nothing"""
+    design = req.get("design")
+    blocks = design.get("blocks") if isinstance(design, dict) else None
+    if not isinstance(blocks, dict):
+        return
+    import fxnum
+    for n, b in blocks.items():
+        if not isinstance(b, dict):
+            continue
+        if "PortDimensions" in b:
+            text = str(b["PortDimensions"]).strip()
+            row = fxnum.canonical(text, "vector")   # (a text such as --2 or 2+2 is the number it gives)
+            if isinstance(fxnum.dims(text), fxnum.NumError) or isinstance(row, fxnum.NumError) or len(row.strip("[]").split()) != 1:
+                two = re.fullmatch(r"\[[\s,;]*([0-9]+)[\s,;]+([0-9]+)[\s,;]*\]", text)
+                _refuse("UNSUPPORTED", "design.blocks.%s.PortDimensions" % n, "PortDimensions %s is %s: write the number of elements, as PortDimensions %d" % ((text[:60],) + (
+                    ("a matrix of %s by %s, which Simulink tells from a vector, and is not answered" % two.groups(), int(two[1]) * int(two[2]) or 1) if two else ("no positive whole number", 2))))
+        if b.get("type") in NO_OBJECT and re.fullmatch(r"(\[\s*\])?", str(b.get("StateSignalObject", "-")).strip()):
+            _refuse("BAD_PARAM", "design.blocks.%s.StateSignalObject" % n, "StateSignalObject %s names no object: Simulink stops there; leave the setting out" % (
+                str(b["StateSignalObject"]).strip() or "with an empty text"))
+    if any(isinstance(b, dict) and "Port" in b and b.get("type") in ("Inport", "Outport") for b in blocks.values()):
+        import fxgraph_lib
+        for kind in ("Inport", "Outport"):
+            fxgraph_lib.ordered_ports(blocks, kind)
+
+
 def forms(req, tool, not_used):
     """The request as the engine reads it: without the fields that only the other command uses (their names go into not_used, sorted, for the reply), and
     with an input's type written by its name, int8 or fixdt(1,16,8), as s, wl and fl. One request serves fxgraph and fxexport"""
     if not isinstance(req, dict):
         return req
+    beyond_a_double(req)   # (first of all: any reader may make a number exact)
     req = own_table_names(req)
     import fxreader
     import parameter_door
@@ -562,6 +722,13 @@ def forms(req, tool, not_used):
         req = fxreader.read(req, canonical=tool == "fxexport")   # (every setting and port number of the design, before any path is asked)
         if tool == "fxexport":
             req = one_name(req)
+    too_short(req)
+    one_name_twice(req)
+    ports_in_a_level(req)
+    inherits_a_type(req)
+    inherits_a_width(req)
+    type_of_an_open_input(req)
+    at_the_door(req)
     from fxgraph_lib import GraphError
     if tool == "fxgraph":
         for k, say in (("name", "model name: a letter then letters, digits or _ (at most 50)"), ("out", "output directory required (a new directory inside the project, e.g. runs/export/<name>)")):
@@ -767,7 +934,7 @@ def _looked_at(req):
 
 
 def own_table_names(req):
-    """a table written by the name of its .slx block type, in one or two dimensions, is the block Lookup1D or Lookup2D: one name, one rule (a test)"""
+    """a table written by the name of its .slx block type, in one or two dimensions, is the block Lookup1D or Lookup2D: one name, one rule (tests/lut_vector_ties)"""
     design = req.get("design") if isinstance(req, dict) else None
     blocks = design.get("blocks") if isinstance(design, dict) else None
     if not isinstance(blocks, dict) or not any(isinstance(b, dict) and b.get("type") == "Lookup_n-D" for b in blocks.values()):

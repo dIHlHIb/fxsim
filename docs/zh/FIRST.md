@@ -10,7 +10,7 @@ fxsim 像 Simulink 那样计算由定点块组成的设计，并把它写成带�
 
 - **端口：** 不写 `Port` 时，Inport 和 Outport 的编号就是它们在 `blocks` 里写下的次序，名字就是块的名字。第一次运行之前，就照任务的要求写好这两样。
 - **交出之前，拿 `fxexport` 回复里的 `ports` 逐行对照任务：** 编号、名字、类型、宽度、采样时间。不写 `Port` 时，端口的编号就是各个 Outport 在 `blocks` 里写下的次序，Inport 也一样。没有把握的地方写着 `not told`。如果导出的只是脚本（只有 `main.m`），模型里的块叫 `b1`、`b2` 等，`ports` 里两种名字都有。
-- **只由常数驱动的输出**，在 Simulink 里采样时间是 Inf，只在 t = 0 记录一次；`fxgraph` 和 `fxexport` 的回复都会在 `port_warning` 里提醒。如果它必须按周期运行，就在每一个 Inport 和通向它的每一个 Constant 上都写 `SampleTime`，值是那个周期（[例子](../en/EXPORT.md#an-output-driven-by-constants)）。定点信号上，只有中间仅有 Gain、Sum、Data Type Conversion、Mux、Demux、Selector 时才会回答；经过别的块会被拒。
+- **只由常数驱动的输出**，在 Simulink 里采样时间是 Inf，只在 t = 0 记录一次；`fxgraph` 和 `fxexport` 的回复一般会在 `port_warning` 里提醒（有些模块后面漏了，见[已知的限制](../../KNOWN_LIMITS.md#checks-and-port-numbers)，英文）。如果它必须按周期运行，就在每一个 Inport 和通向它的每一个 Constant 上都写 `SampleTime`，值是那个周期（[例子](../en/EXPORT.md#an-output-driven-by-constants)）。定点信号上，中间只有 Gain、Sum、Data Type Conversion、Mux、Demux、Selector 或 Unit Delay 时能答；试过的别的块，如 Bias、Product、Saturation、Abs 和比较，都被拒。
 
 ## 一件完整的活
 
@@ -128,7 +128,7 @@ print("in", e["out"], "run", e.get("check_batch_command_here", "main.m"))
 | `Sqrt` | 1 | `OutDataTypeStr` |
 | `DataTypeConversion` | 1 | `OutDataTypeStr`、`RndMeth`、`SaturateOnIntegerOverflow` |
 
-参数的值都写成文本。每个回路里都要有一个 `UnitDelay` 或 `Delay`。
+参数的值都写成文本。每个回路里都要有一个 `UnitDelay`、一个 `Delay`，或一个用 Forward Euler 方法的 `DiscreteIntegrator`。
 
 ## 可以拼起来用的小件
 
@@ -148,12 +148,12 @@ print("in", e["out"], "run", e.get("check_batch_command_here", "main.m"))
 
 ## 被拒答时
 
-拒绝会给出 `code`、`where` 和要改什么。照 `message` 说的做，不要自己把值算出来顶替。第一次用 fxsim 的 agent 是在这些地方停下的：
+拒绝会给出 `code`、`where` 和要改什么。照 `message` 说的做，不要自己把值算出来顶替。照它改出来的是另一个设计，类型、舍入或时间可能不同：请说明改了什么；有六处提示[不要照做](../../KNOWN_LIMITS.md#do-not-follow-this-advice)（英文）。第一次用 fxsim 的 agent 是在这些地方停下的：
 
 - **定点旁边有 `double`**：小数输入没有直接接到类型转换上。没写类型的 Constant 也算。
 - **几种采样时间**：改用一种采样时间，配上“每隔 N 个采样一次”，并在各个 UnitDelay 前面放 Switch。
 - **表**：写数字，不写公式，并写 `TableDataTypeStr`；一维表的 `ExtrapMethod` 写 `Clip`。
 
-`ALGEBRAIC_LOOP` 的意思是有一个回路里没有 UnitDelay。
+`ALGEBRAIC_LOOP` 的意思是有一个回路里，UnitDelay、Delay 和 Forward Euler 的 DiscreteIntegrator 一个都没有。
 
 更多（英文）：[哪些会被拒答](../en/REFUSED.md)、[各块](../en/BLOCKS.md)、[已知的限制](../../KNOWN_LIMITS.md)。

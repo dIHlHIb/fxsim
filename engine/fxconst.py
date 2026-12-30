@@ -4,7 +4,9 @@ int8 .. int32, uint8 .. uint32, double, single, logical, pi, true, false.
 value(text) -> (number, class) or None when the expression is outside what the native records cover. MATLAB's own
 arithmetic: double is IEEE; single only by its cast, single(1/3), not as an operand; an integer class with
 a double or with its own class computes in double, then rounds to nearest (a half away from zero) and saturates into the
-class, x / 0 gives the end of the class and 0 / 0 gives 0; a cast rounds and saturates the same way."""
+class; a cast rounds and saturates the same way, an infinity to the end of the class. Of a division by 0 only
+a positive number by a zero of an integer class is recorded: the end of the class; the others are refused.
+Where the last bit of the double decides that rounding (a sum one step below a half) the original follows no one rule that was found, 30 December 2026: refused."""
 import ast
 import math
 import re
@@ -55,7 +57,7 @@ def _cast(v, k):
 def _op(a, o, b):
     (x, ka), (y, kb) = ((float(v), "double" if k == "logical" else k) for v, k in (a, b))
     ints = {k for k in (ka, kb) if k in INT}
-    if len(ints) > 1 or ints and "single" in (ka, kb):
+    if len(ints) > 1 or ints and ("single" in (ka, kb) or "logical" in (a[1], b[1]) or o == "/" and y == 0 and (x <= 0 or kb not in INT)):
         raise _Refuse   # Simulink stops or was not recorded
     if "single" in (ka, kb):
         # whether MATLAB turns a double operand into single before the operation is not recorded, and the last bit differs
@@ -64,13 +66,17 @@ def _op(a, o, b):
         # whole numbers with an exact result only
         if ints or x != int(x) or y != int(y) or not 0 <= y <= 64 or abs(int(x) ** int(y)) > 1 << 53:
             raise _Refuse
-        v = float(int(x) ** int(y))
+        v = x if x == 0 and int(y) % 2 else float(int(x) ** int(y))   # ((-0)^1 and (-0)^3 are -0)
     elif o == "/" and y == 0:
         v = math.nan if x == 0 or x != x else math.copysign(math.inf, x) * math.copysign(1.0, y)
     else:
         v = x + y if o == "+" else x - y if o == "-" else x * y if o == "*" else x / y
     if ints:
         k = ints.pop()
+        if math.isfinite(v):   # (so x, y are finite, and y is no 0 below a /)
+            p, q = Fraction(x), Fraction(y)
+            if _clip(p + q if o == "+" else p - q if o == "-" else p * q if o == "*" else p / q, k) != _clip(v, k):
+                raise _Refuse
         return _clip(v, k), k
     return v, "double"
 
@@ -79,7 +85,7 @@ _OPS = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.Div: "/", ast.Pow: "^"}
 
 
 def _eval(n):
-    if isinstance(n, ast.Constant) and type(n.value) in (int, float):
+    if isinstance(n, ast.Constant) and type(n.value) in (int, float) and math.isfinite(n.value):
         return float(n.value), "double"
     if isinstance(n, ast.Name):
         return (math.pi, "double") if n.id == "pi" else (float(n.id == "true"), "logical")
@@ -87,6 +93,8 @@ def _eval(n):
         return _cast(float(_eval(n.args[0])[0]), n.func.id)
     if isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.USub, ast.UAdd)):
         v, k = _eval(n.operand)
+        if k == "logical" and not v and isinstance(n.op, ast.USub):
+            raise _Refuse   # (-false: 0 or -0 is not recorded)
         k = "double" if k == "logical" else k
         if isinstance(n.op, ast.UAdd):
             return v, k
@@ -101,7 +109,7 @@ def _eval(n):
 
 def value(text):
     t = str(text).strip()
-    if len(t) > 200 or not re.search(r"(?:%s)\s*\(" % "|".join(CASTS), t):
+    if len(t) > 200 or "\n" in t or "\r" in t or not re.search(r"(?:%s)\s*\(" % "|".join(CASTS), t):
         return None
     at, ended = 0, False
     while at < len(t):

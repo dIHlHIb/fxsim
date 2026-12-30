@@ -4,7 +4,7 @@
 
 Every example here was run on this very version when it was packed. The forms are narrow: a neighbour of an example can still be refused. [What is refused](REFUSED.md), block by block. See [known limits](../../KNOWN_LIMITS.md) for vectors into a Discrete-Time Integrator, feedback loops of vectors, and recursive filters directly behind a Math Function.
 
-**What v0.2.0-preview answered and this version refuses.** Of 40,543 recorded designs that v0.2.0-preview answered, this version answers 40,024. In 330 of them the result is another, each time the one that Simulink gave. It refuses 519: 439 are a MinMax of three or more inputs with unlike fractions, 35 a Lookup Table with `UseLastTableValue`, 32 bits or more and a very wide input. For the MinMax: a Data Type Conversion before each input into one type that holds them all is answered in most such designs, but it is another design: its output type and its rounding can differ from those of the original.
+**What v0.2.0-preview answered and this version refuses.** Of 40,543 recorded designs that v0.2.0-preview answered, v0.3.0-preview answers 40,024, and v0.3.1-preview the same: the 204 designs that its changes could touch were asked again. In 330 of them the result is another, each time the one that Simulink gave. It refuses 519: 439 are a MinMax of three or more inputs with unlike fractions, 35 a Lookup Table with `UseLastTableValue`, 32 bits or more and a very wide input. For the MinMax: a Data Type Conversion before each input into one type that holds them all is answered in most such designs, but it is another design: its output type and its rounding can differ from those of the original.
 
 ## Discrete PID Controller
 
@@ -24,7 +24,7 @@ For the export write `"mode": "script"`: a MATLAB script that builds the model a
 
 ## Relay and Rate Limiter
 
-At ordinary periods.
+On fixed-point signals both were answered at the eight periods tried, 0.001 to 2. In `double` a Relay at 0.001, 0.01, 0.1 and 1, a Rate Limiter also at 0.02 and 0.05.
 
 ```json
 {"design": {"blocks": {"x": {"type": "Inport", "SampleTime": "0.01"}, "b": {"type": "Relay", "OnSwitchValue": "0.5", "OffSwitchValue": "-0.5", "OnOutputValue": "1", "OffOutputValue": "0"}, "y": {"type": "Outport"}}, "lines": [{"src": "x", "dst": "b"}, {"src": "b", "dst": "y"}]}, "inputs": {"x": {"s": 1, "wl": 16, "fl": 8, "ints": [0, 256, -256, 100, 50, 300, -20, 7]}}}
@@ -36,7 +36,7 @@ At ordinary periods.
 
 ## Discrete-Time Integrator
 
-With a written type any ordinary gain is answered, no longer only powers of two in loops; also with a reset and with limits.
+With a written type ordinary gains are answered, but for a few close to an edge ([CORRECTIONS](CORRECTIONS.md), no. 3), no longer only powers of two in loops; also with a reset and with limits.
 
 ```json
 {"design": {"blocks": {"x": {"type": "Inport", "SampleTime": "0.01"}, "b": {"type": "DiscreteIntegrator", "gainval": "0.3", "OutDataTypeStr": "fixdt(1,32,20)"}, "y": {"type": "Outport"}}, "lines": [{"src": "x", "dst": "b"}, {"src": "b", "dst": "y"}]}, "inputs": {"x": {"s": 1, "wl": 16, "fl": 8, "ints": [0, 256, -256, 100, 50, 300, -20, 7]}}}

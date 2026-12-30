@@ -1,0 +1,38 @@
+function m = build()
+m = 'v02021';
+new_system(m);
+set_param(m, 'SolverType', 'Fixed-step', 'Solver', 'FixedStepDiscrete', 'FixedStep', '0.00390625');
+add_block('simulink/Sources/In1', [m '/pickup'], 'Port', '1', 'OutDataTypeStr', 'fixdt(1,12,5)', 'PortDimensions', '3', 'SampleTime', '0.00390625', 'Interpolate', 'off', 'Position', [30 40 118 94]);
+add_block('simulink/Signal Routing/Demux', [m '/b002'], 'Outputs', '3', 'Position', [200 40 288 94]);
+add_block('simulink/Signal Routing/Mux', [m '/b003'], 'Inputs', '3', 'Position', [370 40 458 94]);
+add_block('simulink/Signal Routing/Mux', [m '/b004'], 'Inputs', '3', 'Position', [540 40 628 94]);
+add_block('simulink/Math Operations/Sum', [m '/b005'], 'Inputs', '++--', 'AccumDataTypeStr', 'fixdt(1,18,5)', 'OutDataTypeStr', 'fixdt(1,18,5)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on', 'Position', [710 40 798 94]);
+add_block('simulink/Discrete/Unit Delay', [m '/b006'], 'InitialCondition', '0', 'SampleTime', '0.00390625', 'Position', [880 40 968 94]);
+add_block('simulink/Discrete/Unit Delay', [m '/b007'], 'InitialCondition', '0', 'SampleTime', '0.00390625', 'Position', [1050 40 1138 94]);
+add_block('simulink/Math Operations/Sum', [m '/b008'], 'Inputs', '++++', 'AccumDataTypeStr', 'fixdt(1,18,5)', 'OutDataTypeStr', 'fixdt(1,18,5)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on', 'Position', [1220 40 1308 94]);
+add_block('simulink/Sources/Constant', [m '/b009'], 'Value', '0.125', 'OutDataTypeStr', 'fixdt(1,21,10)', 'SampleTime', '0.00390625', 'Position', [1390 40 1478 94]);
+add_block('simulink/Math Operations/Product', [m '/b010'], 'Inputs', '2', 'OutDataTypeStr', 'fixdt(1,18,8)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on', 'Position', [30 142 118 196]);
+add_block('simulink/Signal Attributes/Data Type Conversion', [m '/b011'], 'OutDataTypeStr', 'fixdt(1,11,5)', 'RndMeth', 'Nearest', 'SaturateOnIntegerOverflow', 'on', 'Position', [200 142 288 196]);
+add_block('simulink/Sinks/Out1', [m '/texture'], 'Port', '1', 'Position', [370 142 458 196]);
+add_line(m, 'pickup/1', 'b002/1', 'autorouting', 'on');
+add_line(m, 'b002/2', 'b003/1', 'autorouting', 'on');
+add_line(m, 'b002/3', 'b003/2', 'autorouting', 'on');
+add_line(m, 'b002/1', 'b003/3', 'autorouting', 'on');
+add_line(m, 'b002/3', 'b004/1', 'autorouting', 'on');
+add_line(m, 'b002/1', 'b004/2', 'autorouting', 'on');
+add_line(m, 'b002/2', 'b004/3', 'autorouting', 'on');
+add_line(m, 'pickup/1', 'b005/1', 'autorouting', 'on');
+add_line(m, 'pickup/1', 'b005/2', 'autorouting', 'on');
+add_line(m, 'b003/1', 'b005/3', 'autorouting', 'on');
+add_line(m, 'b004/1', 'b005/4', 'autorouting', 'on');
+add_line(m, 'b005/1', 'b006/1', 'autorouting', 'on');
+add_line(m, 'b006/1', 'b007/1', 'autorouting', 'on');
+add_line(m, 'b005/1', 'b008/1', 'autorouting', 'on');
+add_line(m, 'b006/1', 'b008/2', 'autorouting', 'on');
+add_line(m, 'b006/1', 'b008/3', 'autorouting', 'on');
+add_line(m, 'b007/1', 'b008/4', 'autorouting', 'on');
+add_line(m, 'b008/1', 'b010/1', 'autorouting', 'on');
+add_line(m, 'b009/1', 'b010/2', 'autorouting', 'on');
+add_line(m, 'b010/1', 'b011/1', 'autorouting', 'on');
+add_line(m, 'b011/1', 'texture/1', 'autorouting', 'on');
+end

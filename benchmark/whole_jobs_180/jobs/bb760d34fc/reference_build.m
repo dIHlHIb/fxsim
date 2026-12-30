@@ -1,0 +1,34 @@
+function m = build()
+m = 'sbb760d34fc';
+new_system(m);
+set_param(m, 'SolverType', 'Fixed-step', 'Solver', 'FixedStepDiscrete', 'FixedStep', '0.001953125', 'StartTime', '0');
+add_block('simulink/Sources/In1', [m '/Bridge'], 'Port', '1', 'OutDataTypeStr', 'fixdt(1,13,8)', 'PortDimensions', '1', 'SampleTime', '0.001953125');
+add_block('simulink/Sinks/Out1', [m '/Level'], 'Port', '1', 'OutDataTypeStr', 'fixdt(1,12,8)', 'PortDimensions', '1', 'SampleTime', '0.001953125');
+add_block('simulink/Sinks/Out1', [m '/Scale'], 'Port', '2', 'OutDataTypeStr', 'fixdt(0,9,8)', 'PortDimensions', '1', 'SampleTime', '0.001953125');
+add_block('simulink/Sinks/Out1', [m '/GainBits'], 'Port', '3', 'OutDataTypeStr', 'fixdt(0,5,0)', 'PortDimensions', '1', 'SampleTime', '0.001953125');
+add_block('simulink/Sinks/Out1', [m '/DataBits'], 'Port', '4', 'OutDataTypeStr', 'fixdt(0,5,0)', 'PortDimensions', '1', 'SampleTime', '0.001953125');
+add_block('simulink/Sources/Constant', [m '/Coefficient'], 'Value', '0.7109375', 'OutDataTypeStr', 'fixdt(0,7,7)', 'SampleTime', '0.001953125');
+add_block('simulink/Sources/Constant', [m '/Tare'], 'Value', '0.5', 'OutDataTypeStr', 'fixdt(1,13,8)', 'SampleTime', '0.001953125');
+add_block('simulink/Math Operations/Sum', [m '/Zeroed'], 'Inputs', '+-', 'AccumDataTypeStr', 'fixdt(1,14,8)', 'OutDataTypeStr', 'fixdt(1,14,8)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Math Operations/Product', [m '/Calibrated'], 'Inputs', '2', 'OutDataTypeStr', 'fixdt(1,23,16)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Sources/Constant', [m '/Offset'], 'Value', '0.375', 'OutDataTypeStr', 'fixdt(1,23,16)', 'SampleTime', '0.001953125');
+add_block('simulink/Math Operations/Sum', [m '/Biased'], 'Inputs', '++', 'AccumDataTypeStr', 'fixdt(1,23,16)', 'OutDataTypeStr', 'fixdt(1,23,16)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Signal Attributes/Data Type Conversion', [m '/Slot'], 'OutDataTypeStr', 'fixdt(1,10,6)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Signal Attributes/Data Type Conversion', [m '/Readout'], 'OutDataTypeStr', 'fixdt(1,12,8)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Signal Attributes/Data Type Conversion', [m '/StoredGain'], 'OutDataTypeStr', 'fixdt(0,9,8)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Sources/Constant', [m '/G'], 'Value', '7', 'OutDataTypeStr', 'fixdt(0,5,0)', 'SampleTime', '0.001953125');
+add_block('simulink/Sources/Constant', [m '/D'], 'Value', '10', 'OutDataTypeStr', 'fixdt(0,5,0)', 'SampleTime', '0.001953125');
+add_line(m, 'Bridge/1', 'Zeroed/1');
+add_line(m, 'Tare/1', 'Zeroed/2');
+add_line(m, 'Zeroed/1', 'Calibrated/1');
+add_line(m, 'Coefficient/1', 'Calibrated/2');
+add_line(m, 'Calibrated/1', 'Biased/1');
+add_line(m, 'Offset/1', 'Biased/2');
+add_line(m, 'Biased/1', 'Slot/1');
+add_line(m, 'Slot/1', 'Readout/1');
+add_line(m, 'Coefficient/1', 'StoredGain/1');
+add_line(m, 'Readout/1', 'Level/1');
+add_line(m, 'StoredGain/1', 'Scale/1');
+add_line(m, 'G/1', 'GainBits/1');
+add_line(m, 'D/1', 'DataBits/1');
+end

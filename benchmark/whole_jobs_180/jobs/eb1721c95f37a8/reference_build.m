@@ -1,0 +1,36 @@
+function m = build()
+m = 'd016';
+new_system(m);
+set_param(m, 'SolverType', 'Fixed-step', 'Solver', 'FixedStepDiscrete', 'FixedStep', '0.03125', 'StartTime', '0', 'SaveOutput', 'on', 'SaveFormat', 'Dataset', 'OutputSaveName', 'yout', 'ReturnWorkspaceOutputs', 'on', 'LimitDataPoints', 'off', 'Decimation', '1');
+add_block('simulink/Sources/In1', [m '/Demand'], 'Port', '1', 'PortDimensions', '1', 'OutDataTypeStr', 'fixdt(1,9,3)', 'SampleTime', '0.03125', 'Interpolate', 'off');
+add_block('simulink/Discrete/Unit Delay', [m '/Memory'], 'InitialCondition', '0', 'SampleTime', '0.03125');
+add_block('simulink/Sources/Constant', [m '/Up'], 'Value', '0.375', 'OutDataTypeStr', 'fixdt(1,12,3)', 'SampleTime', '0.03125');
+add_block('simulink/Sources/Constant', [m '/Down'], 'Value', '0.625', 'OutDataTypeStr', 'fixdt(1,12,3)', 'SampleTime', '0.03125');
+add_block('simulink/Math Operations/Sum', [m '/Above'], 'Inputs', '++', 'AccumDataTypeStr', 'fixdt(1,12,3)', 'OutDataTypeStr', 'fixdt(1,12,3)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Math Operations/Sum', [m '/Below'], 'Inputs', '+-', 'AccumDataTypeStr', 'fixdt(1,12,3)', 'OutDataTypeStr', 'fixdt(1,12,3)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Signal Attributes/Data Type Conversion', [m '/Desired'], 'OutDataTypeStr', 'fixdt(1,12,3)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Logic and Bit Operations/Relational Operator', [m '/AtTop'], 'Operator', '>');
+add_block('simulink/Logic and Bit Operations/Relational Operator', [m '/AtBottom'], 'Operator', '<');
+add_block('simulink/Signal Routing/Switch', [m '/Ceiling'], 'Criteria', 'u2 ~= 0');
+add_block('simulink/Signal Routing/Switch', [m '/Adjusted'], 'Criteria', 'u2 ~= 0');
+add_block('simulink/Signal Attributes/Data Type Conversion', [m '/Emit'], 'OutDataTypeStr', 'fixdt(1,9,3)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Sinks/Out1', [m '/Angle'], 'Port', '1');
+add_line(m, 'Adjusted/1', 'Memory/1');
+add_line(m, 'Memory/1', 'Above/1');
+add_line(m, 'Up/1', 'Above/2');
+add_line(m, 'Memory/1', 'Below/1');
+add_line(m, 'Down/1', 'Below/2');
+add_line(m, 'Demand/1', 'Desired/1');
+add_line(m, 'Desired/1', 'AtTop/1');
+add_line(m, 'Above/1', 'AtTop/2');
+add_line(m, 'Desired/1', 'AtBottom/1');
+add_line(m, 'Below/1', 'AtBottom/2');
+add_line(m, 'Above/1', 'Ceiling/1');
+add_line(m, 'AtTop/1', 'Ceiling/2');
+add_line(m, 'Desired/1', 'Ceiling/3');
+add_line(m, 'Below/1', 'Adjusted/1');
+add_line(m, 'AtBottom/1', 'Adjusted/2');
+add_line(m, 'Ceiling/1', 'Adjusted/3');
+add_line(m, 'Adjusted/1', 'Emit/1');
+add_line(m, 'Emit/1', 'Angle/1');
+end

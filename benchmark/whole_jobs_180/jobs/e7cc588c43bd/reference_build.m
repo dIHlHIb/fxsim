@@ -1,0 +1,31 @@
+function m = build()
+m = 'd056';
+new_system(m);
+set_param(m, 'SolverType', 'Fixed-step', 'Solver', 'FixedStepDiscrete', 'FixedStep', '0.03125');
+add_block('simulink/Sources/In1', [m '/noise'], 'Port', '1', 'PortDimensions', '1', 'SampleTime', '0.03125', 'Interpolate', 'off', 'OutDataTypeStr', 'fixdt(0,12,5)');
+add_block('simulink/Sources/In1', [m '/arm'], 'Port', '2', 'PortDimensions', '1', 'SampleTime', '0.03125', 'Interpolate', 'off', 'OutDataTypeStr', 'fixdt(0,8,1)');
+add_block('simulink/Sources/Constant', [m '/muted'], 'Value', '0', 'SampleTime', '0.03125', 'OutDataTypeStr', 'fixdt(0,8,2)');
+add_block('simulink/Sources/Constant', [m '/openGate'], 'Value', '1', 'SampleTime', '0.03125', 'OutDataTypeStr', 'fixdt(0,8,2)');
+add_block('simulink/Sources/Constant', [m '/floorArm'], 'Value', '0', 'SampleTime', '0.03125', 'OutDataTypeStr', 'fixdt(0,8,1)');
+add_block('simulink/Discrete/Unit Delay', [m '/old'], 'InitialCondition', '0', 'SampleTime', '0.03125');
+add_block('simulink/Logic and Bit Operations/Relational Operator', [m '/asked'], 'Operator', '>', 'OutDataTypeStr', 'boolean');
+add_block('simulink/Signal Routing/Switch', [m '/rearm'], 'Criteria', 'u2 ~= 0');
+add_block('simulink/Signal Routing/Switch', [m '/hysteresis'], 'Criteria', 'u2 > Threshold', 'Threshold', '3');
+add_block('simulink/Signal Routing/Switch', [m '/permitNext'], 'Criteria', 'u2 >= Threshold', 'Threshold', '7');
+add_block('simulink/Signal Attributes/Data Type Conversion', [m '/record'], 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on', 'OutDataTypeStr', 'fixdt(0,8,2)');
+add_block('simulink/Sinks/Out1', [m '/permit'], 'Port', '1');
+add_line(m, 'record/1', 'old/1');
+add_line(m, 'arm/1', 'asked/1');
+add_line(m, 'floorArm/1', 'asked/2');
+add_line(m, 'openGate/1', 'rearm/1');
+add_line(m, 'asked/1', 'rearm/2');
+add_line(m, 'old/1', 'rearm/3');
+add_line(m, 'old/1', 'hysteresis/1');
+add_line(m, 'noise/1', 'hysteresis/2');
+add_line(m, 'rearm/1', 'hysteresis/3');
+add_line(m, 'muted/1', 'permitNext/1');
+add_line(m, 'noise/1', 'permitNext/2');
+add_line(m, 'hysteresis/1', 'permitNext/3');
+add_line(m, 'permitNext/1', 'record/1');
+add_line(m, 'permitNext/1', 'permit/1');
+end

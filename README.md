@@ -2,33 +2,28 @@
 
 中文：[docs/zh/README.md](docs/zh/README.md)
 
-fxsim simulates discrete fixed-point and many floating-point Simulink designs without MATLAB. A design goes in as JSON; the values of every output come out, step by step, meant to equal those of Simulink R2026b bit for bit; and, if you ask, the Simulink model of the design with a script that checks it there. It was developed mainly by AI agents, for AI agents; **no human has reviewed the code.** This is a preview: **replay your design in Simulink before you rely on it.**
+**Everyday fixed-point Simulink designs without MATLAB: a tenth of the tool time, 4 % of the memory, and 157 of 180 whole design jobs right, where the same AI agent had 171 right with MATLAB.** Give fxsim a design as JSON and it returns the values of every output, step by step, meant to equal those of Simulink R2026b bit for bit. If you ask, it also writes the Simulink model of the design, with a script that checks it there; some designs cannot be exported yet. Made for AI agents, and mainly by them.
 
 ## Results
 
-**Whole design jobs, the same AI agent with fxsim and with MATLAB** (24 of the 180 jobs below, run again for the clock only, right and wrong not judged there; one computer, middle values; [how it was measured](docs/en/WHOLE_JOBS.md)):
+**Far less tool time, processor time and memory than MATLAB, in all 24 pairs measured;** the whole session was shorter in 22 of them. The same AI agent did the same whole design jobs with each, on one Mac ([how it was measured](docs/en/WHOLE_JOBS.md#time-memory-and-price)):
 
-| | with fxsim | with MATLAB R2026b |
-|---|---:|---:|
-| time the tools ran (the agent's calls of fxsim, or of MATLAB with its start) | **5.7 s** | 58 s |
-| processor time | **4.5 s** | 74 s |
-| most memory held | **111 MB** | 2,688 MB |
-| whole session, with the waiting for the model | **120 s** | 212 s |
+| Middle value of 24 jobs | with fxsim | with MATLAB R2026b | fxsim needs |
+|---|---:|---:|---:|
+| time the tools ran, start of MATLAB included | **5.7 s** | 58 s | **10 %** |
+| processor time | **4.5 s** | 74 s | **6 %** |
+| most memory held | **111 MB** | 2,688 MB | **4 %** |
+| whole session, with the waiting for the model | **120 s** | 212 s | **56 %** |
 
-The model cost about the same on both sides.
+Time and memory are those of the tools; fxsim ran in a Linux container, whose own share is not in them.
 
-**Block by block against Simulink:** 2,475 small designs around 96 blocks in everyday use. fxsim answered 2,055. **1,953 of them were compared with Simulink on a Mac bit by bit: all the same, none different;** 98 more passed the check of their exported model in Simulink, 4 were not compared. 390 were refused, and 30 Simulink itself does not run. Of the 95 blocks left, 36 were answered in every design, 59 in at least four of five (the 36 among them), 9 in none: [the table](docs/en/COVERAGE.md). The requests were written by us, for blocks in everyday use, and were known while fxsim was mended: they show how far it reaches in what we worked on, not what yours will do.
+**180 whole design jobs: 157 right with fxsim, 171 with MATLAB.** Counters, controllers, filters, logic, conversions, tables. One small AI model did each with fxsim and with MATLAB, at about the same price for the model. 19 of the 23 misses with fxsim were ports whose period, name or order was not what the job asked. **By an agent's reading of the sessions, in none had fxsim computed a number wrongly.** [The whole account, and what it does not show](docs/en/WHOLE_JOBS.md).
 
-**What it does not reach yet:** in 180 whole jobs the agent had 157 right with fxsim and 171 with MATLAB; [where it lost them](docs/en/WHOLE_JOBS.md#where-fxsim-lost). The claim we wrote down beforehand, not worse by more than 10 points, was not shown. Mostly the ports of the design were not what the job asked; by our reading of the sessions, in none had fxsim computed a number wrongly.
+**1,953 small designs compared with Simulink on a Mac bit by bit: no difference found.** They are part of 2,475 designs around 96 blocks in everyday use, of which fxsim answered 2,055. 98 more passed the check of their exported model in Simulink. [Block by block](docs/en/COVERAGE.md).
 
-**An ordinary job (thresholds, timers, counters, filters, ramps, one sample rate)? Read [the first page](docs/en/FIRST.md) and start:** a whole worked job, the blocks it takes and what to do when a design is refused. The other pages are for what it does not cover.
+**It rather says no than guesses.** Most of what was never compared with Simulink is refused, with the place, the reason and often a way round.
 
-**It rather says no than guesses.** Most of what was never compared with Simulink is refused, with the place and the reason. But its rules also admit combinations that nobody compared, so an answer can differ from Simulink's. **Replay your design in Simulink before you rely on it**, and read the [known limits](KNOWN_LIMITS.md) first.
-
-- **What is new:** [docs/en/NEW.md](docs/en/NEW.md).
-- **What is refused, block by block:** [docs/en/REFUSED.md](docs/en/REFUSED.md), made by asking this very version.
-- **Fifteen faults of v0.2.0-preview, by name:** [docs/en/CORRECTIONS.md](docs/en/CORRECTIONS.md). Fourteen gave wrong numbers, a wrong type or an answer in place of a refusal, without a warning. Look there if you used it.
-- v0.1.0 must not be used: it computes 0^0.5 as 1 without a warning.
+**An ordinary job (thresholds, timers, counters, filters, ramps, one sample rate)? Read [the first page](docs/en/FIRST.md) and start:** a whole worked job, the blocks it takes and what to do when a design is refused. The other pages give every block, setting and limit.
 
 ## Start
 
@@ -80,15 +75,29 @@ engine/fxgraph < examples/20_err_typo_param.json
 
 ends with status 1 and names the place: `"code": "BAD_PARAM"`, `"where": "design.blocks.A.RndMet"`.
 
-If a design is refused, look at three things first: give every Constant a written `OutDataTypeStr`; in a feedback loop write the output type of the block the message names; do what the message says before you try another design.
+If a design is refused, look at three things first: give every Constant a written `OutDataTypeStr`; in a feedback loop write the output type of the block the message names; read the place and the reason it names. What a refusal tells you to write instead can make another design, and six messages should not be followed ([known limits](KNOWN_LIMITS.md)): replay the design you hand in.
 
-## How far to trust it
+## Limits, and how far to trust it
 
-On an earlier state of this version, an examiner that wrote none of the engine held its answers against Simulink R2026b on Windows in 18 sets of designs, value by value and type by type. In none of them was an answer found that differs; one answer has no proof, some sets were compared in part only, and many designs were refused. Sets, numbers and footnotes: [EVIDENCE.md](docs/en/EVIDENCE.md). They are not added up to one percentage.
+**This is a preview, and no human has reviewed the code. Replay your design in Simulink before you rely on it**, and read the [known limits](KNOWN_LIMITS.md).
 
-A draw shows what is common, not every corner: a design that no draw met can still be wrong.
+- **An answer can still differ from Simulink's.** Its rules also admit combinations that nobody compared.
+- **It does not reach everything yet.** Of the 2,475 small designs 390 were refused, 4 were answered but not compared, and 30 Simulink itself does not run. Of the 95 blocks left, 36 were answered in every design, 59 in at least four of five (the 36 among them), 9 in none. We wrote these designs and knew them while we mended fxsim: they show how far it reaches in what we worked on, not what yours will do.
+- **The 180 jobs were done with a candidate of the day before,** withdrawn before release for faults we found ourselves; we found none of them in the designs handed in. We had written down beforehand the claim that fxsim is not worse by more than 10 points; the gap was 7.8 points against fxsim, and the cautious bound we had laid down reached 15.7, beyond the 10: the claim was not shown.
+- **The clock was read on 24 of the 180 jobs,** done again with the programs of v0.3.0-preview; right and wrong were not judged there.
 
-What this does not show: a design whose inputs never reach an option or an overflow proves little about it; few of these designs are long runs. Against v0.2.0-preview, measured by the builder of the engine on one computer: a single answer took 0.54 of the time, a refusal 0.93, four calls at once 0.60, a call with 100 requests 0.81 and one with 1,000 requests 0.85 (time on the clock, on a quiet machine, the middle of the ratios design by design). Against MATLAB, on whole tasks: [180 whole jobs](docs/en/WHOLE_JOBS.md).
+**On Windows,** an examiner that wrote none of the engine asked v0.3.0-preview again 5,143 designs recorded in Simulink R2026b: 3,545 the same, 1,398 refused, in 195 Simulink itself stops, 5 have no recording; **none different.** An earlier state was held against 18 sets of designs, with no answer found that differs, one without proof, some sets in part only. Sets, numbers and footnotes: [EVIDENCE.md](docs/en/EVIDENCE.md).
+
+Such draws show what is common, not every corner.
+
+What this does not show: a design whose inputs never reach an option or an overflow proves little about it; few of these designs are long runs.
+
+## News and corrections
+
+- **What is new:** [docs/en/NEW.md](docs/en/NEW.md).
+- **What is refused, block by block:** [docs/en/REFUSED.md](docs/en/REFUSED.md), made by asking v0.3.0-preview.
+- **What earlier versions got wrong, by name:** [docs/en/CORRECTIONS.md](docs/en/CORRECTIONS.md). v0.3.0-preview: answers where Simulink refuses to run the design, and other values or types than Simulink's in four places: a zero's sign, an Inport named inside a subsystem, a Sum with an input left open, and a Constant's value in two forms, `uint8(3)+(1.4-0.9)` (3; fxsim gave 4) and `int8(1/(-0)^1)` (-128; fxsim gave 127). v0.2.0-preview: fifteen faults. Fourteen gave wrong numbers, a wrong type or an answer in place of a refusal, without a warning. Look there if you used it.
+- v0.1.0 must not be used: it computes 0^0.5 as 1 without a warning.
 
 ## What it is not
 
@@ -98,7 +107,7 @@ It runs no MATLAB scripts and no MATLAB Function blocks. No continuous blocks, n
 
 For an ordinary job: [the first page](docs/en/FIRST.md). For an AI agent: the skill [skills/fxsim/SKILL.md](skills/fxsim/SKILL.md).
 
-[Rules of both tools](docs/en/README.md) · [Designs and simulation](docs/en/GRAPH.md) · [Blocks, parameters, defaults](docs/en/BLOCKS.md) · [What is new](docs/en/NEW.md) · [What is refused](docs/en/REFUSED.md) · [What was counted](docs/en/EVIDENCE.md) · [Block by block](docs/en/COVERAGE.md) · [180 whole jobs](docs/en/WHOLE_JOBS.md) · [PID, cell by cell](docs/en/PID.md) · [Rebuilds of refused blocks](docs/en/RECIPES.md) · [HDL blocks](docs/en/HDL_BLOCKS.md) · [The Simulink model and its check](docs/en/EXPORT.md) · [Worked examples](docs/en/WORKED_EXAMPLES.md) · [Execution and limits](docs/en/ENGINE.md) · [Known limits](KNOWN_LIMITS.md)
+[Rules of both tools](docs/en/README.md) · [Designs and simulation](docs/en/GRAPH.md) · [Blocks, parameters, defaults](docs/en/BLOCKS.md) · [What is new](docs/en/NEW.md) · [What is refused](docs/en/REFUSED.md) · [What was counted](docs/en/EVIDENCE.md) · [Block by block](docs/en/COVERAGE.md) · [180 whole jobs](docs/en/WHOLE_JOBS.md) · [what the results were counted on](https://github.com/dIHlHIb/fxsim/tree/main/benchmark) · [PID, cell by cell](docs/en/PID.md) · [Rebuilds of refused blocks](docs/en/RECIPES.md) · [HDL blocks](docs/en/HDL_BLOCKS.md) · [The Simulink model and its check](docs/en/EXPORT.md) · [Worked examples](docs/en/WORKED_EXAMPLES.md) · [Execution and limits](docs/en/ENGINE.md) · [Known limits](KNOWN_LIMITS.md)
 
 fxgraph keeps a record of its runs in `runs/` (`graph_runs.jsonl`, `graph_errors.jsonl`, `graph_results/`); it stays on your computer, and you can delete it.
 

@@ -1,0 +1,30 @@
+function m = build()
+m = 'd011';
+new_system(m);
+set_param(m, 'SolverType', 'Fixed-step', 'Solver', 'FixedStepDiscrete', 'FixedStep', '0.5');
+add_block('simulink/Sources/In1', [m '/Efficacy'], 'Port', '1', 'PortDimensions', '1', 'SampleTime', '0.5', 'OutDataTypeStr', 'fixdt(0,11,7)', 'Interpolate', 'off');
+add_block('simulink/Sources/In1', [m '/Goal'], 'Port', '2', 'PortDimensions', '1', 'SampleTime', '0.5', 'OutDataTypeStr', 'fixdt(0,11,7)', 'Interpolate', 'off');
+add_block('simulink/Discrete/Unit Delay', [m '/b2'], 'InitialCondition', '1', 'SampleTime', '0.5');
+add_block('simulink/Math Operations/Product', [m '/b3'], 'OutDataTypeStr', 'fixdt(1,30,16)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on', 'Inputs', '2');
+add_block('simulink/Signal Attributes/Data Type Conversion', [m '/b4'], 'OutDataTypeStr', 'fixdt(0,11,6)', 'RndMeth', 'Nearest', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Math Operations/Sum', [m '/b5'], 'OutDataTypeStr', 'fixdt(1,30,16)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on', 'Inputs', '+-', 'AccumDataTypeStr', 'fixdt(1,30,16)');
+add_block('simulink/Sources/Constant', [m '/b6'], 'Value', '0.125', 'OutDataTypeStr', 'fixdt(1,24,12)', 'SampleTime', '0.5');
+add_block('simulink/Math Operations/Product', [m '/b7'], 'OutDataTypeStr', 'fixdt(1,30,16)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on', 'Inputs', '2');
+add_block('simulink/Math Operations/Sum', [m '/b8'], 'OutDataTypeStr', 'fixdt(1,30,16)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on', 'Inputs', '++', 'AccumDataTypeStr', 'fixdt(1,30,16)');
+add_block('simulink/Signal Attributes/Data Type Conversion', [m '/b9'], 'OutDataTypeStr', 'fixdt(0,7,5)', 'RndMeth', 'Nearest', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Sinks/Out1', [m '/Drive'], 'Port', '1');
+add_block('simulink/Sinks/Out1', [m '/Light'], 'Port', '2');
+add_line(m, 'Efficacy/1', 'b3/1');
+add_line(m, 'b2/1', 'b3/2');
+add_line(m, 'b3/1', 'b4/1');
+add_line(m, 'Goal/1', 'b5/1');
+add_line(m, 'b4/1', 'b5/2');
+add_line(m, 'b5/1', 'b7/1');
+add_line(m, 'b6/1', 'b7/2');
+add_line(m, 'b2/1', 'b8/1');
+add_line(m, 'b7/1', 'b8/2');
+add_line(m, 'b8/1', 'b9/1');
+add_line(m, 'b9/1', 'b2/1');
+add_line(m, 'b2/1', 'Drive/1');
+add_line(m, 'b4/1', 'Light/1');
+end

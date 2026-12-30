@@ -4,7 +4,7 @@
 
 这里的每个例子，打包时都在这一版上跑过。能答的写法范围还比较窄：和例子相近的写法仍可能被拒答。逐块的拒答列表见 [REFUSED.md](../en/REFUSED.md)（英文）。向量进入离散时间积分器、向量的反馈回路，以及直接接在 Math Function 后的递归滤波器，限制见[已知的限制](../../KNOWN_LIMITS.md)（英文）。
 
-**v0.2.0-preview 能答、这一版拒答的。** 录过的设计里，v0.2.0-preview 答过 40,543 个，这一版答其中 40,024 个；有 330 个结果和以前不同，每次都是 Simulink 给出的那个。拒答 519 个：439 个是三个以上输入、小数位数不同的 MinMax，35 个是打开了 `UseLastTableValue`、32 位以上、输入又很宽的查表。对这种 MinMax，在每个输入前接一个 Data Type Conversion，都转成一种能装下全部输入的类型，这样的设计大多能答，但那是另一个设计：输出类型和舍入可能和原来的不同。
+**v0.2.0-preview 能答、这一版拒答的。** 录过的设计里，v0.2.0-preview 答过 40,543 个，v0.3.0-preview 答其中 40,024 个，v0.3.1-preview 也一样（改动可能涉及的 204 个重新问过）；有 330 个结果和以前不同，每次都是 Simulink 给出的那个。拒答 519 个：439 个是三个以上输入、小数位数不同的 MinMax，35 个是打开了 `UseLastTableValue`、32 位以上、输入又很宽的查表。对这种 MinMax，在每个输入前接一个 Data Type Conversion，都转成一种能装下全部输入的类型，这样的设计大多能答，但那是另一个设计：输出类型和舍入可能和原来的不同。
 
 ## 离散 PID 控制器
 
@@ -24,7 +24,7 @@
 
 ## 继电器与限速器
 
-平常的采样周期都可以。
+定点信号：试过的八个周期（0.001 到 2）都能答。`double`：Relay 在 0.001、0.01、0.1 和 1 能答，Rate Limiter 另外还能答 0.02 和 0.05。
 
 ```json
 {"design": {"blocks": {"x": {"type": "Inport", "SampleTime": "0.01"}, "b": {"type": "Relay", "OnSwitchValue": "0.5", "OffSwitchValue": "-0.5", "OnOutputValue": "1", "OffOutputValue": "0"}, "y": {"type": "Outport"}}, "lines": [{"src": "x", "dst": "b"}, {"src": "b", "dst": "y"}]}, "inputs": {"x": {"s": 1, "wl": 16, "fl": 8, "ints": [0, 256, -256, 100, 50, 300, -20, 7]}}}
@@ -36,7 +36,7 @@
 
 ## 离散时间积分器
 
-写明输出类型时，平常的增益都能答，回路里也不再限于 2 的整数次幂；也可以带复位和限幅。
+写明输出类型时，平常的增益大多能答，紧靠边界的少数会被拒（见[更正](CORRECTIONS.md)第 3 条），回路里也不再限于 2 的整数次幂；也可以带复位和限幅。
 
 ```json
 {"design": {"blocks": {"x": {"type": "Inport", "SampleTime": "0.01"}, "b": {"type": "DiscreteIntegrator", "gainval": "0.3", "OutDataTypeStr": "fixdt(1,32,20)"}, "y": {"type": "Outport"}}, "lines": [{"src": "x", "dst": "b"}, {"src": "b", "dst": "y"}]}, "inputs": {"x": {"s": 1, "wl": 16, "fl": 8, "ints": [0, 256, -256, 100, 50, 300, -20, 7]}}}

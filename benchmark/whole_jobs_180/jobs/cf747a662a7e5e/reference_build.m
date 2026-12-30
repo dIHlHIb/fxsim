@@ -1,0 +1,32 @@
+function m = build()
+m = 'd001';
+new_system(m);
+set_param(m, 'SolverType', 'Fixed-step', 'Solver', 'FixedStepDiscrete', 'FixedStep', '0.25');
+add_block('simulink/Sources/In1', [m '/Mark'], 'Port', '1', 'PortDimensions', '1', 'SampleTime', '0.25', 'OutDataTypeStr', 'fixdt(0,3,1)', 'Interpolate', 'off');
+add_block('simulink/Sources/In1', [m '/Back'], 'Port', '2', 'PortDimensions', '1', 'SampleTime', '0.25', 'OutDataTypeStr', 'fixdt(0,3,1)', 'Interpolate', 'off');
+add_block('simulink/Discrete/Unit Delay', [m '/b2'], 'InitialCondition', '0', 'SampleTime', '0.25');
+add_block('simulink/Logic and Bit Operations/Relational Operator', [m '/b3'], 'Operator', '>');
+add_block('simulink/Sources/Constant', [m '/b4'], 'Value', '-0.25', 'OutDataTypeStr', 'fixdt(1,5,2)', 'SampleTime', '0.25');
+add_block('simulink/Sources/Constant', [m '/b5'], 'Value', '0.25', 'OutDataTypeStr', 'fixdt(1,5,2)', 'SampleTime', '0.25');
+add_block('simulink/Signal Routing/Switch', [m '/b6'], 'Criteria', 'u2 ~= 0');
+add_block('simulink/Sources/Constant', [m '/b7'], 'Value', '0', 'OutDataTypeStr', 'fixdt(1,5,2)', 'SampleTime', '0.25');
+add_block('simulink/Signal Routing/Switch', [m '/b8'], 'Criteria', 'u2 ~= 0');
+add_block('simulink/Discrete/Unit Delay', [m '/b9'], 'InitialCondition', '0', 'SampleTime', '0.25');
+add_block('simulink/Math Operations/Sum', [m '/b10'], 'OutDataTypeStr', 'fixdt(1,5,2)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'off', 'Inputs', '++', 'AccumDataTypeStr', 'fixdt(1,5,2)');
+add_block('simulink/Sinks/Out1', [m '/Dial'], 'Port', '1');
+add_block('simulink/Sinks/Out1', [m '/Move'], 'Port', '2');
+add_line(m, 'Mark/1', 'b2/1');
+add_line(m, 'Mark/1', 'b3/1');
+add_line(m, 'b2/1', 'b3/2');
+add_line(m, 'b4/1', 'b6/1');
+add_line(m, 'Back/1', 'b6/2');
+add_line(m, 'b5/1', 'b6/3');
+add_line(m, 'b6/1', 'b8/1');
+add_line(m, 'b3/1', 'b8/2');
+add_line(m, 'b7/1', 'b8/3');
+add_line(m, 'b9/1', 'b10/1');
+add_line(m, 'b8/1', 'b10/2');
+add_line(m, 'b10/1', 'b9/1');
+add_line(m, 'b10/1', 'Dial/1');
+add_line(m, 'b8/1', 'Move/1');
+end

@@ -2762,8 +2762,10 @@ def matlab_int_expr(text):
         r = _round_quot(v.numerator, v.denominator, "Round")
         lo, hi = (-(1 << (w - 1)), (1 << (w - 1)) - 1) if sg else (0, (1 << w) - 1)
         return Fraction(max(lo, min(hi, r)))
+    steps, last_bit = [], []
 
     def combine(a, b, fn, op=None):
+        steps.append(op)
         (va, ca), (vb, cb) = a, b
         if "logical" in (ca, cb) and ({ca, cb} - {"logical", None}):
             # MATLAB rejects a logical combined with an integer class (true*int16(3))
@@ -2787,6 +2789,10 @@ def matlab_int_expr(text):
                 rd = Fraction(float(rd))
             except (OverflowError, ZeroDivisionError):
                 raise ValueError
+            if cast(rd, c) != cast(r, c):   # the last bit of the double decides the rounding
+                if op != "*":
+                    raise ValueError
+                last_bit.append(len(steps))
             return cast(rd, c), c
         if c is not None and INT_DOUBLE_ROUND and _INT_CLASSES[c][1] == 64 and va.denominator == 1 or \
                 c is not None and INT_DOUBLE_ROUND and _INT_CLASSES[c][1] == 64 and vb.denominator == 1:
@@ -2954,6 +2960,8 @@ def matlab_int_expr(text):
         r = expr()
         if i[0] != len(toks) or r[0] is None:
             return None
+        if last_bit and last_bit != [len(steps)]:
+            return None   # (a product at the end is the double's, recorded; before another step it is not)
         return r
     except (ValueError, KeyError, TypeError, ZeroDivisionError, OverflowError):
         return None

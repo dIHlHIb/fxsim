@@ -1,0 +1,37 @@
+function m = build()
+m = 'p9f1d6cab04';
+new_system(m);
+add_block('simulink/Sources/In1', [m '/Ridge'], 'Port', '1', 'OutDataTypeStr', 'fixdt(1,9,4)', 'PortDimensions', '1', 'SampleTime', '0.0625', 'Interpolate', 'off');
+add_block('simulink/Sources/In1', [m '/Valley'], 'Port', '2', 'OutDataTypeStr', 'fixdt(1,9,4)', 'PortDimensions', '1', 'SampleTime', '0.0625', 'Interpolate', 'off');
+add_block('simulink/Math Operations/Sum', [m '/b3'], 'Inputs', '+-', 'AccumDataTypeStr', 'fixdt(1,11,4)', 'OutDataTypeStr', 'fixdt(1,11,4)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Sources/Constant', [m '/b4'], 'Value', '1', 'OutDataTypeStr', 'fixdt(0,4,1)');
+add_block('simulink/Sources/Constant', [m '/b5'], 'Value', '2', 'OutDataTypeStr', 'fixdt(0,4,1)');
+add_block('simulink/Sources/Constant', [m '/b6'], 'Value', '0', 'OutDataTypeStr', 'fixdt(0,4,1)');
+add_block('simulink/Signal Routing/Switch', [m '/b7'], 'Criteria', 'u2 >= Threshold', 'Threshold', '1.25', 'OutDataTypeStr', 'fixdt(0,4,1)');
+add_block('simulink/Signal Routing/Switch', [m '/b8'], 'Criteria', 'u2 >= Threshold', 'Threshold', '-12', 'OutDataTypeStr', 'fixdt(0,4,1)');
+add_block('simulink/Signal Routing/Switch', [m '/b9'], 'Criteria', 'u2 >= Threshold', 'Threshold', '-12', 'OutDataTypeStr', 'fixdt(0,4,1)');
+add_block('simulink/Sources/Constant', [m '/b10'], 'Value', '-16', 'OutDataTypeStr', 'fixdt(1,9,4)');
+add_block('simulink/Signal Routing/Switch', [m '/b11'], 'Criteria', 'u2 >= Threshold', 'Threshold', '1', 'OutDataTypeStr', 'fixdt(1,9,4)');
+add_block('simulink/Signal Routing/Switch', [m '/b12'], 'Criteria', 'u2 >= Threshold', 'Threshold', '2', 'OutDataTypeStr', 'fixdt(1,9,4)');
+add_block('simulink/Sinks/Out1', [m '/Route'], 'Port', '1');
+add_block('simulink/Sinks/Out1', [m '/Quality'], 'Port', '2');
+add_line(m, 'Valley/1', 'b3/1');
+add_line(m, 'Ridge/1', 'b3/2');
+add_line(m, 'b5/1', 'b7/1');
+add_line(m, 'b3/1', 'b7/2');
+add_line(m, 'b4/1', 'b7/3');
+add_line(m, 'b5/1', 'b8/1');
+add_line(m, 'Valley/1', 'b8/2');
+add_line(m, 'b6/1', 'b8/3');
+add_line(m, 'b7/1', 'b9/1');
+add_line(m, 'Ridge/1', 'b9/2');
+add_line(m, 'b8/1', 'b9/3');
+add_line(m, 'Ridge/1', 'b11/1');
+add_line(m, 'b9/1', 'b11/2');
+add_line(m, 'b10/1', 'b11/3');
+add_line(m, 'Valley/1', 'b12/1');
+add_line(m, 'b9/1', 'b12/2');
+add_line(m, 'b11/1', 'b12/3');
+add_line(m, 'b9/1', 'Route/1');
+add_line(m, 'b12/1', 'Quality/1');
+end

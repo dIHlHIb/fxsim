@@ -37,7 +37,7 @@ needs MATLAB, Simulink, Fixed-Point Designer and the toolboxes used by the model
 | Field | Meaning |
 |---|---|
 | `name` | model name: 1 to 50 ASCII letters, digits or underscores, starting with a letter (for a PID draft at most 48, and so for the names of its blocks); choose a name that is no MATLAB function or keyword: a keyword (`end`) is refused; with the name of a function the model is written, but it does not run (`simulink`, `fixdt`, `timeseries`, `get_param`) or its check fails (`sum`, `sin`, `true`, `eps`, `jsondecode`) |
-| `out` | a **new** directory for the package, inside the tree. Relative paths resolve against the tree directory; an existing directory is refused (`OUT_EXISTS`) |
+| `out` | a **new** directory for the package, inside the tree. Relative paths resolve against the tree directory; an existing directory is refused (`OUT_EXISTS`), unless you write `"replace": true` and it holds a whole, unchanged package of fxsim's own |
 | `design`, `inputs`, `hw` | exactly as for fxgraph ([GRAPH.md](GRAPH.md)); a boolean design input is `{"type": "boolean", "ints": [0, 1, ...]}` |
 | `nsteps` / `stop_time` | as for fxgraph ([GRAPH.md](GRAPH.md)) |
 
@@ -55,7 +55,7 @@ Export validates its own request and stimulus. A refusal of the simulation keeps
 
 ## An output driven by constants
 
-Simulink gives an output that only Constants drive the sample time Inf and logs it once, at t = 0; the reply warns in `port_warning`. A job that asks for a sample at every period is not met by it. With `SampleTime` = the period at every Inport and at every Constant that leads to it the output runs at the period; on fixed-point signals fxsim answers this only where nothing but Gain, Sum, Data Type Conversion, Mux, Demux or Selector stands between:
+Simulink gives an output that only Constants drive the sample time Inf and logs it once, at t = 0; the reply warns in `port_warning`. A job that asks for a sample at every period is not met by it. With `SampleTime` = the period at every Inport and at every Constant that leads to it the output runs at the period; on fixed-point signals fxsim answers this where only Gain, Sum, Data Type Conversion, Mux, Demux, Selector or Unit Delay stand between:
 
 ```json
 {"name": "limit_demo", "out": "runs/export/limit_demo",
@@ -65,7 +65,7 @@ Simulink gives an output that only Constants drive the sample time Inf and logs 
  "inputs": {"x": {"type": "int16", "ints": [1, 2, 3]}}}
 ```
 
-**Before you hand in, hold `ports` in the reply of `fxexport` against the job, line by line:** number, name, type, width, sample time. A port's number is the order in which the Outports are declared in `blocks`, unless you write `Port`; the same holds for the Inports. `ports` has two lists, `inputs` and `outputs` (for a PID script it is a text that begins with `not told`: compare the ports by hand); the fields of a line: `number`, `name`, `type`, `width`, `sample_time`. `sample_time` is text; in a script 0.1 stands as `0.10000000000000001`, the same number. The list is read from the file just written. A script numbers all its blocks `b1`, `b2` and so on, the ports among them: there each line of `ports` has a field `block` too, such as `b2`, and `ports_note` says why. The script closes the model it built without saving it, so there is nothing to rename or to hand in as a model afterwards. If your job asks for a model file with your names, you need the `.slx`: it is written where the reply has no `format`, and it has the names of your design. A design without an Inport whose period is not 1 gets no `.slx`, but the check script at the written period.
+**Before you hand in, hold `ports` in the reply of `fxexport` against the job, line by line:** number, name, type, width, sample time. A port's number is the order in which the Outports are declared in `blocks`, unless you write `Port`; the same holds for the Inports. `ports` has two lists, `inputs` and `outputs` (for a PID script it is a text that begins with `not told`: compare the ports by hand); the fields of a line: `number`, `name`, `type`, `width`, `sample_time`. `sample_time` is text; in a script 0.1 stands as `0.10000000000000001`, the same number. The list is read from the file just written. A script numbers all its blocks `b1`, `b2` and so on, the ports among them: there each line of `ports` has a field `block` too, such as `b2`, and `ports_note` says why. The script closes the model it built without saving it, so there is nothing to rename or to hand in as a model afterwards. If your job asks for a model file with your names, you need the `.slx`: it is written where the reply has no `format`, and it has the names of your design. A design without an Inport whose period is not 1 gets no `.slx`, but the check script at the written period; for a time-based Pulse Generator that script runs at step 1 and fails its check ([known limits](../../KNOWN_LIMITS.md#checks-and-port-numbers)).
 
 ## The package
 

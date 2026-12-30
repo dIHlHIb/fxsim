@@ -37,6 +37,39 @@ ABSENT = {("CICInterpolation", "RateOptions"): "its rate option is framing",
           ("Inport", "VariableName"): "it belongs to a From Workspace block; the samples of an Inport stand in the request's inputs",
           **{("HDLNCO", x): "Simulink's block has it read-only" for x in ("AccumulatorDataType", "AccumulatorFL", "AccumulatorSigned", "OutputSigned",
                                                                          "OverflowAction", "RoundingMethod")}}
+# Names in the tables of the engine that the block has not: Simulink answers ParamUnknown to each of them (asked one by one, 30 December 2026)
+NOT_THERE = {k: frozenset(v.split()) for k, v in {"Bias": "OutMax OutMin",
+             "BitClear": "OutMax OutMin",
+             "BitConcat": "OutMax OutMin",
+             "BitReduce": "OutMax OutMin",
+             "BitRotate": "OutMax OutMin",
+             "BitSet": "OutMax OutMin",
+             "BitShift": "OutMax OutMin",
+             "BitSlice": "OutMax OutMin",
+             "BusCreator": "ElementNames",
+             "ComplexToRealImag": "OutMax OutMin",
+             "Concatenate": "OutMax OutMin",
+             "DataTypeDuplicate": "OutMax OutMin",
+             "DirectLookupND": "OutMax OutMin",
+             "HDLCounter": "OutMax OutMin",
+             "HDLFIFO": "OutMax OutMin SampleTime",
+             "HDLFIRDecimator": "CoeffMultiplier CoeffMultiplierSystolic FrameInputSymmOptim NumberOfMultipliers OutMax OutMin SampleTime SerializationOption UseMultForPow2Coeff",
+             "HDLFIRFilter": "DecimationFactor OptimizeSymmCoeff OutMax OutMin SampleTime",
+             "HDLNCO": "OutMax OutMin",
+             "InterpolationUsingPrelookup": "TableObject",
+             "LookupND": "BreakpointsForDimension4Source",
+             "ManualSwitch": "OutMax OutMin",
+             "RealImagToComplex": "OutMax OutMin",
+             "Repeat": "OutMax OutMin SampleTime",
+             "Reshape": "OutMax OutMin",
+             "TappedDelay": "OutMax OutMin",
+             "TappedDelayEnabledSynchronous": "OutMax OutMin SampleTime",
+             "UnitDelayEnabledResettableSynchronous": "OutMax OutMin",
+             "UnitDelayEnabledSynchronous": "OutMax OutMin",
+             "UnitDelayResettableSynchronous": "OutMax OutMin"}.items()}
+ABSENT.update({(k, n): "Simulink's block has none of this name; leave it out" for k, names in NOT_THERE.items() for n in names})
+# Kinds without a table in parameter_names, which a rule behind the first reading takes: all the names that the block has, of 398 that were asked
+WHOLE_LIST = {"Memory": frozenset("InheritSampleTime InitialCondition LinearizeAsDelay LinearizeMemory RTWStateStorageTypeQualifier StateMustResolveToSignalObject StateName StateSignalObject StateStorageClass".split())}
 CALLER, WORD = "FXSIM_TRUSTED_CALLER", "FXSIM_TRUSTED_WORD"
 _trusted = None
 
@@ -109,7 +142,7 @@ def at_block(block, parameter, **change):
 
 
 def _ways_of(kind, block, name, message):
-    """the ways for a parameter refused by reviewer"""
+    """the ways for a parameter refused by judge()"""
     right = sorted(x for x in NAMES[kind] | EVERY | {"type"} if x.lower() == str(name).lower())
     if right and "written in another case" in message:
         return [[at_block(block, name, name=right[0])]]
@@ -400,6 +433,10 @@ def wording(design, where="design", answered=False):
                              "block without brackets (the elements of an input stand as x[1], x[2] in \"inputs\" only)" % (n, b["type"]))
         if isinstance(b, dict) and isinstance(b.get("type"), str):
             if answered and b["type"] not in NAMES:   # (a block of which only the rule that answered it knows)
+                for k in sorted(b, key=str) if b["type"] in WHOLE_LIST else ():
+                    if k != "type" and k not in WHOLE_LIST[b["type"]] and k not in EVERY:
+                        raise offer(GraphError("BAD_PARAM", "%s.blocks.%s.%s" % (where, n, k), "unknown parameter %s for %s: Simulink's block has none of this name; leave it out" % (k, b["type"])),
+                                    [at_block(n, k, leave_out=True)])
                 continue
             passed = _WORDED.key(answered, b)
             if passed in _WORDED:

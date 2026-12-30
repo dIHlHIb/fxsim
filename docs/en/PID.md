@@ -2,7 +2,7 @@
 
 中文：[docs/zh/PID.md](../zh/PID.md)
 
-Made by asking this very version when it was packed: 672 requests, 312 answered. Gains `P` 0.5, `I` 0.5, `D` 0.25 with `N` 1, types `fixdt(1,32,16)`, limits -1 and 1, sample times 1, 0.01 and 0.001; everything else as the library has it. **Other values can be refused; the reply to your request is what holds.**
+Made by asking v0.3.0-preview when it was packed: 672 requests, 312 answered. Gains `P` 0.5, `I` 0.5, `D` 0.25 with `N` 1, types `fixdt(1,32,16)`, limits -1 and 1, sample times 1, 0.01 and 0.001; everything else as the library has it. **Other values can be refused; the reply to your request is what holds.**
 
 `Precision` is fxsim's own field: one type for every type field of the block that inherits (in Simulink there are 51 of them). The model you take to Simulink must carry the type in all of these fields.
 

@@ -4,8 +4,9 @@
 
 For the block types in this registry (`"type"` in design JSON):
 
-- **parameters**: the names accepted in design JSON (Simulink dialog parameter names). Any other name is
-  refused with `BAD_PARAM`, one that differs only in capitals with `UNSUPPORTED` and the right spelling.
+- **parameters**: the names accepted in design JSON (Simulink dialog parameter names). A few more are
+  accepted that the tables do not repeat, such as `SampleTime` at a Constant and `OutDataTypeStr` and `Port` at an Inport. Any other name is
+  refused, as a rule with `BAD_PARAM`, one that differs only in capitals with `UNSUPPORTED` and the right spelling.
 - **defaults**: the value a JSON design gets when it leaves the parameter out -- the default of a block
   freshly taken from the Simulink R2026b library.
 - **required**: as a rule no default; without it a design is as a rule refused, mostly with `MISSING_FIELD`; for `h` of
@@ -16,7 +17,7 @@ For the block types in this registry (`"type"` in design JSON):
 - A blank default means the parameter has no single library value in the registry (typically an output
   type whose rule depends on the inputs); the result's `compiled_types` shows the type that was used.
 
-With one rate the sample time is written on the Inports (`SampleTime`, the same on all); every other block runs at it. Several rates come from blocks that change the rate, or from Inports with different sample times. The counters are sources with a sample time of their own (`tsamp`, at the HDL Counter `CountSampTime`): leave it out, or write the design's one sample time. A design without an Inport needs `nsteps` in the request. Some block types and specialised configurations are handled during lowering; see [graph shapes](GRAPH.md). Types: `fixdt(s,w,f)`, `int8` .. `uint32`,
+With one rate the sample time is written on the Inports (`SampleTime`, the same on all); every other block runs at it, but for sources, which write their own. Several rates come from blocks that change the rate, or from Inports with different sample times. The counters are sources with a sample time of their own (`tsamp`, at the HDL Counter `CountSampTime`): leave it out, or write the design's one sample time. A design without an Inport needs `nsteps` in the request. Some block types and specialised configurations are handled during lowering; see [graph shapes](GRAPH.md). Types: `fixdt(s,w,f)`, `int8` .. `uint32`,
 `boolean`, and the `Inherit: ...` strings a parameter offers in Simulink.
 
 **Also answered, not in the tables below:** `DiscreteFilter`, `DiscreteTransferFcn`, `BiquadFilter`, `Mux` (`Inputs`), `Demux` (`Outputs`),
@@ -197,7 +198,7 @@ Simulink library: `simulink/Discontinuities/Dead Zone`.
 | `SaturateOnIntegerOverflow` | `on` |  |
 | `UpperValue` | `0.5` |  |
 
-Simulink `simulink/Discontinuities/Dead Zone`. Answered for one fixed-point or integer scalar input of 4 to 48 bits with fraction length -2 .. word length - 1; output type = input type. Start (`LowerValue`) and End (`UpperValue`) are rounded to nearest (ties up) into the input type; up to one LSB above the maximum they saturate (with a quantisation note), beyond that -- or one LSB or more below the minimum -- Simulink stops with `fxpParameterOverflow` and the engine refuses with `PORT_TYPE_INVALID` at that parameter. Output: 0 where Start <= u <= End, u - End above, u - Start below; that difference saturates (`SaturateOnIntegerOverflow` `on`, the default) or wraps (`off`) into the input type -- it leaves the type when Start > 0 or End < 0 (e.g. unsigned u below a positive Start). Refused: Start above End (after rounding; not recorded), other types, vectors, boolean / double inputs. Evidence: Simulink R2026b recordings of 50 + 48 designs (single, after a Gain, before a Sum; periods 1 and 2; host and ASIC/FPGA).
+Simulink `simulink/Discontinuities/Dead Zone`. Answered for one fixed-point or integer scalar input of 4 to 48 bits with fraction length -2 .. word length - 1; output type = input type. Start (`LowerValue`) and End (`UpperValue`) are rounded to nearest (ties up) into the input type; up to one LSB above the maximum they saturate (with a quantisation note), beyond that -- or one LSB or more below the minimum -- Simulink stops with `fxpParameterOverflow` and the engine refuses with `PORT_TYPE_INVALID` at that parameter. Output: 0 where Start <= u <= End, u - End above, u - Start below; that difference saturates (`SaturateOnIntegerOverflow` `on`, the default) or wraps (`off`) into the input type -- it leaves the type when Start > 0 or End < 0 (e.g. unsigned u below a positive Start). Refused: Start above End (after rounding; not recorded), other fixed-point types, vectors, boolean inputs. A `double` or `single` signal is answered in some designs. Evidence: Simulink R2026b recordings of 50 + 48 designs (single, after a Gain, before a Sum; periods 1 and 2; host and ASIC/FPGA).
 
 ## DecrementRealWorld
 

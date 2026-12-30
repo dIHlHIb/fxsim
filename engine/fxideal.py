@@ -209,7 +209,7 @@ def switch(b, ts, T):
 def clamp(b, ts, T):
     lo, hi = number(b.get("LowerLimit", "-0.5")), number(b.get("UpperLimit", "0.5"))
     need(lo <= hi)
-    return D, lambda x: lo if x <= lo else hi if x >= hi else x
+    return D, lambda x: hi if x >= hi else lo if x <= lo else x   # (the upper limit is asked first: seen where both are zeros of unlike sign, 30 December 2026)
 
 
 def dead(b, ts, T):

@@ -227,13 +227,18 @@ def widths(q, result):
     out = result.get("outputs") or {}
     for n, b in q["design"]["blocks"].items():
         text = str(b.get("PortDimensions", "-1")).strip() if b.get("type") == "Outport" else "-1"
-        if text in ("-1", "") or n not in out and n + "[1]" not in out:
+        if text in ("-1", "", "[-1]"):
             continue
-        stated_ = values(text)
-        have = 1 if n in out else sum(re.fullmatch(re.escape(n) + r"\[[0-9]+\]", k) is not None for k in out)
+        seen = out if n in out or n + "[1]" in out else result.get("compiled_types") or {}   # (a request may ask for other signals than this one)
+        if n not in seen and n + "[1]" not in seen:
+            continue
+        import fxnum
+        size = fxnum.dims(text)   # (as fxrequest.at_the_door reads it)
+        stated_ = None if isinstance(size, fxnum.NumError) else [int(size)]
+        have = 1 if n in seen else sum(re.fullmatch(re.escape(n) + r"\[[0-9]+\]", k) is not None for k in seen)
         if stated_ is None or len(stated_) != 1 or stated_[0] != have:
             raise G.GraphError("UNSUPPORTED", "design.blocks.%s.PortDimensions" % n, "PortDimensions %s, and the signal has %d element%s: Simulink compares the two, and only an equal "
-                               "plain number is answered here" % (text, have, "" if have == 1 else "s"))
+                               "plain number is answered here: write PortDimensions %d, or leave it out" % (text, have, "" if have == 1 else "s", have))
 
 
 PLAIN = re.compile(r"[\s\[,;]*[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?(?:[\s,;]+[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?)*[\s\],;]*")
@@ -300,7 +305,7 @@ def minus_zero(text, narrow):
 def off_the_grid(q, result):
     """Two parameters that a fixed-point type has to hold beside floating data: the Threshold of a Switch whose control is fixed-point and whose data are not, and the limits of a
     Saturation from a floating signal into a fixed-point type. Simulink writes them in that type first: the threshold one step above the largest value becomes the largest value, and a
-    limit between two steps is rounded by itself. The rules here do not in every case (a test): refused where the type does not hold them exactly"""
+    limit between two steps is rounded by itself. The rules here do not in every case (tests/off_the_grid): refused where the type does not hold them exactly"""
     types, found = result.get("compiled_types") or {}, []
 
     def kind(name):
@@ -341,7 +346,7 @@ def off_the_grid(q, result):
             if not good:
                 raise G.GraphError("UNSUPPORTED", "design.blocks.%s.%s" % (n, k), "%s %s of an integrator into %s, a type whose slope is no power of two, is no whole number of its steps: "
                                    "on which step it falls in Simulink is not settled: write a limit that the type holds" % (k, str(b[k])[:40], text))
-    for n, b in q["design"]["blocks"].items():   # (a test edge06_078 and 120, Simulink gives -0 at every step on such a limit, +0 here; edge04_001, single((-0)^1) is -0 there, +0 here)
+    for n, b in q["design"]["blocks"].items():   # (tests/off_the_grid: edge06_078 and 120, Simulink gives -0 at every step on such a limit, +0 here; edge04_001, single((-0)^1) is -0 there, +0 here)
         texts = [(k, v) for k, v in b.items() if isinstance(v, str) and k not in ("type", "Name")] if isinstance(b, dict) else ()
         limits = ("UpperSaturationLimit", "LowerSaturationLimit") if texts and b["type"] == "DiscretePIDController" and str(b.get("LimitOutput", "off")).strip() == "on" else ()
         texts = [(k, v) for k, v in texts if k in limits or not PLAIN.fullmatch(v) and re.search("[0-9]", v) and "fixdt(" not in v]
@@ -361,7 +366,7 @@ def off_the_grid(q, result):
 
 def tables_apart(q, result):
     """Three kinds of Lookup Table where a recording of Simulink differs from the rules here in the last digit, or by a wrap: refused, a little wider than the
-    recorded differences are (a test). By the compiled types, so also inside a design"""
+    recorded differences are (tests/lut_vector_ties). By the compiled types, so also inside a design"""
     types = result.get("compiled_types") or {}
     design = q.get("design") or {}
     blocks, lines = design.get("blocks") or {}, design.get("lines") or ()
@@ -583,9 +588,9 @@ def table_of_two_types(q, original):
 
 
 CONTROL_TYPES = ("boolean", "int8", "fixdt(1,8,0)")
-# block and port -> further types that were recorded there and ran right (a recording d151 double, d153 single, d162 and d168 uint8; FB3_02B d110, d111, d116,
+# block and port -> further types that were recorded there and ran right (NATIVE_REQ_WIN_FB3_03C d151 double, d153 single, d162 and d168 uint8; FB3_02B d110, d111, d116,
 # d129 int16 and int32)
-# and a recording, 94 designs: every whole-number type of 8, 16 and 32 bits at these ports
+# and NATIVE_REQ_WIN_N3_CTLTYPES, 94 designs: every whole-number type of 8, 16 and 32 bits at these ports
 WHOLE = tuple(t % w if "%" in t else t for w in (8, 16, 32) for t in ("int%d", "uint%d", "fixdt(1,%d,0)", "fixdt(0,%d,0)"))
 MORE_CONTROL_TYPES = {("Delay", "reset"): ("double", "single") + WHOLE, ("Delay", "enable"): WHOLE, ("DiscreteIntegrator", "reset"): WHOLE,
                       ("DiscreteFir", "enable"): WHOLE,

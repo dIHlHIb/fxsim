@@ -156,7 +156,7 @@ def compute(b, xs, count, period):
         if t == "Saturation":
             # a value equal to a limit gives the limit, so a zero takes the limit's sign (nat zs_sat_*: -0 at a lower
             # or upper limit 0 is 0, +0 at a limit -0 is -0; R10 mz_z_sat)
-            return [lo if v <= lo else hi if v >= hi else v for v in x]
+            return [hi if v >= hi else lo if v <= lo else v for v in x]   # (the upper limit is asked first: seen where both are zeros of unlike sign, 30 December 2026)
         return [v - hi if v > hi else v - lo if v < lo else 0.0 for v in x]
     if t == "Rounding":
         return [_rounded(v, str(b.get("Operator", "floor"))) for v in x]

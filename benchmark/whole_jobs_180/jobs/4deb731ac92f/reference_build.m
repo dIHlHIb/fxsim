@@ -1,0 +1,38 @@
+function m = build()
+m = 'v02036';
+new_system(m);
+set_param(m, 'SolverType', 'Fixed-step', 'Solver', 'FixedStepDiscrete', 'FixedStep', '0.125');
+add_block('simulink/Sources/In1', [m '/bridge'], 'Port', '1', 'OutDataTypeStr', 'fixdt(1,14,9)', 'PortDimensions', '1', 'SampleTime', '0.125', 'Interpolate', 'off', 'Position', [30 40 118 94]);
+add_block('simulink/Sources/Constant', [m '/b002'], 'Value', '0.25', 'OutDataTypeStr', 'fixdt(1,24,16)', 'SampleTime', '0.125', 'Position', [200 40 288 94]);
+add_block('simulink/Math Operations/Sum', [m '/b003'], 'Inputs', '+-', 'AccumDataTypeStr', 'fixdt(1,24,16)', 'OutDataTypeStr', 'fixdt(1,24,16)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on', 'Position', [370 40 458 94]);
+add_block('simulink/Sources/Constant', [m '/b004'], 'Value', '1.625', 'OutDataTypeStr', 'fixdt(1,21,10)', 'SampleTime', '0.125', 'Position', [540 40 628 94]);
+add_block('simulink/Math Operations/Product', [m '/b005'], 'Inputs', '2', 'OutDataTypeStr', 'fixdt(1,24,16)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on', 'Position', [710 40 798 94]);
+add_block('simulink/Sources/Constant', [m '/b006'], 'Value', '0', 'OutDataTypeStr', 'fixdt(1,24,16)', 'SampleTime', '0.125', 'Position', [880 40 968 94]);
+add_block('simulink/Logic and Bit Operations/Relational Operator', [m '/b007'], 'Operator', '>=', 'OutDataTypeStr', 'boolean', 'Position', [1050 40 1138 94]);
+add_block('simulink/Signal Routing/Switch', [m '/b008'], 'Criteria', 'u2 ~= 0', 'OutDataTypeStr', 'fixdt(1,24,16)', 'Position', [1220 40 1308 94]);
+add_block('simulink/Sources/Constant', [m '/b009'], 'Value', '12', 'OutDataTypeStr', 'fixdt(1,24,16)', 'SampleTime', '0.125', 'Position', [1390 40 1478 94]);
+add_block('simulink/Math Operations/Sum', [m '/b010'], 'Inputs', '+-', 'AccumDataTypeStr', 'fixdt(1,24,16)', 'OutDataTypeStr', 'fixdt(1,24,16)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on', 'Position', [30 142 118 196]);
+add_block('simulink/Sources/Constant', [m '/b011'], 'Value', '0.0625', 'OutDataTypeStr', 'fixdt(1,21,10)', 'SampleTime', '0.125', 'Position', [200 142 288 196]);
+add_block('simulink/Math Operations/Product', [m '/b012'], 'Inputs', '2', 'OutDataTypeStr', 'fixdt(1,24,16)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on', 'Position', [370 142 458 196]);
+add_block('simulink/Signal Attributes/Data Type Conversion', [m '/b013'], 'OutDataTypeStr', 'fixdt(0,9,5)', 'RndMeth', 'Nearest', 'SaturateOnIntegerOverflow', 'on', 'Position', [540 142 628 196]);
+add_block('simulink/Signal Attributes/Data Type Conversion', [m '/b014'], 'OutDataTypeStr', 'fixdt(1,8,7)', 'RndMeth', 'Nearest', 'SaturateOnIntegerOverflow', 'on', 'Position', [710 142 798 196]);
+add_block('simulink/Sinks/Out1', [m '/mass'], 'Port', '1', 'Position', [880 142 968 196]);
+add_block('simulink/Sinks/Out1', [m '/room'], 'Port', '2', 'Position', [1050 142 1138 196]);
+add_line(m, 'bridge/1', 'b003/1', 'autorouting', 'on');
+add_line(m, 'b002/1', 'b003/2', 'autorouting', 'on');
+add_line(m, 'b003/1', 'b005/1', 'autorouting', 'on');
+add_line(m, 'b004/1', 'b005/2', 'autorouting', 'on');
+add_line(m, 'b006/1', 'b007/1', 'autorouting', 'on');
+add_line(m, 'b005/1', 'b007/2', 'autorouting', 'on');
+add_line(m, 'b006/1', 'b008/1', 'autorouting', 'on');
+add_line(m, 'b007/1', 'b008/2', 'autorouting', 'on');
+add_line(m, 'b005/1', 'b008/3', 'autorouting', 'on');
+add_line(m, 'b009/1', 'b010/1', 'autorouting', 'on');
+add_line(m, 'b008/1', 'b010/2', 'autorouting', 'on');
+add_line(m, 'b010/1', 'b012/1', 'autorouting', 'on');
+add_line(m, 'b011/1', 'b012/2', 'autorouting', 'on');
+add_line(m, 'b008/1', 'b013/1', 'autorouting', 'on');
+add_line(m, 'b012/1', 'b014/1', 'autorouting', 'on');
+add_line(m, 'b013/1', 'mass/1', 'autorouting', 'on');
+add_line(m, 'b014/1', 'room/1', 'autorouting', 'on');
+end

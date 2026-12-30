@@ -1,0 +1,30 @@
+function m = build()
+m = 'processunit';
+new_system(m);
+add_block('simulink/Sources/In1', [m '/travel'], 'Port', '1', 'OutDataTypeStr', 'fixdt(0,7,2)', 'PortDimensions', '1', 'SampleTime', '0.125', 'Interpolate', 'off');
+add_block('simulink/Discrete/Unit Delay', [m '/history'], 'InitialCondition', '1.25', 'SampleTime', '0.125');
+add_block('simulink/Math Operations/Sum', [m '/advanced'], 'Inputs', '++', 'AccumDataTypeStr', 'fixdt(1,11,2)', 'OutDataTypeStr', 'fixdt(1,11,2)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Sources/Constant', [m '/pitch'], 'Value', '37.25', 'OutDataTypeStr', 'fixdt(1,11,2)', 'SampleTime', '0.125');
+add_block('simulink/Math Operations/Sum', [m '/delta'], 'Inputs', '+-', 'AccumDataTypeStr', 'fixdt(1,11,2)', 'OutDataTypeStr', 'fixdt(1,11,2)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Sources/Constant', [m '/yes'], 'Value', '1', 'OutDataTypeStr', 'fixdt(0,2,0)', 'SampleTime', '0.125');
+add_block('simulink/Sources/Constant', [m '/no'], 'Value', '0', 'OutDataTypeStr', 'fixdt(0,2,0)', 'SampleTime', '0.125');
+add_block('simulink/Signal Routing/Switch', [m '/trip'], 'Criteria', 'u2 >= Threshold', 'Threshold', '0');
+add_block('simulink/Signal Routing/Switch', [m '/retained'], 'Criteria', 'u2 >= Threshold', 'Threshold', '1');
+add_block('simulink/Signal Attributes/Data Type Conversion', [m '/remainder'], 'OutDataTypeStr', 'fixdt(0,9,2)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Sinks/Out1', [m '/strike'], 'Port', '1');
+add_block('simulink/Sinks/Out1', [m '/residue'], 'Port', '2');
+add_line(m, 'remainder/1', 'history/1');
+add_line(m, 'history/1', 'advanced/1');
+add_line(m, 'travel/1', 'advanced/2');
+add_line(m, 'advanced/1', 'delta/1');
+add_line(m, 'pitch/1', 'delta/2');
+add_line(m, 'yes/1', 'trip/1');
+add_line(m, 'delta/1', 'trip/2');
+add_line(m, 'no/1', 'trip/3');
+add_line(m, 'delta/1', 'retained/1');
+add_line(m, 'trip/1', 'retained/2');
+add_line(m, 'advanced/1', 'retained/3');
+add_line(m, 'retained/1', 'remainder/1');
+add_line(m, 'trip/1', 'strike/1');
+add_line(m, 'remainder/1', 'residue/1');
+end

@@ -1,6 +1,6 @@
 # What this version refuses, block by block
 
-Made by asking this very version when it was packed: every setting below stood in designs drawn at random; up to eight of them were asked. **Answered** means that at least one was, not that every design with it is. **Refused** means that none was. A setting that stands nowhere here was not tried. The numbers in a design (types, gains, periods) count too: the reply to your request is what holds. What a refusal tells you to write instead makes another design, whose values can differ.
+Made by asking v0.3.0-preview when it was packed; the few settings refused since stand in the [corrections](CORRECTIONS.md): every setting below stood in designs drawn at random; up to eight of them were asked. **Answered** means that at least one was, not that every design with it is. **Refused** means that none was. A setting that stands nowhere here was not tried. The numbers in a design (types, gains, periods) count too: the reply to your request is what holds. What a refusal tells you to write instead makes another design, whose values can differ.
 
 **Some refusals hang on how the blocks are connected, and no table here shows them:** a fixed-point vector into a Discrete-Time Integrator without a written type (also Trapezoidal, also with one gain for all), a loop of fixed-point vectors with a Sum that is not exact, a recursive filter directly behind a Math Function with the internal rule. What to write there: [known limits](../../KNOWN_LIMITS.md). For PID controllers the table [PID.md](PID.md) holds, cell by cell.
 

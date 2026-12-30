@@ -1,0 +1,34 @@
+function m = build()
+m = 'processunit';
+new_system(m);
+add_block('simulink/Sources/In1', [m '/pulseRate'], 'Port', '1', 'OutDataTypeStr', 'fixdt(0,10,5)', 'PortDimensions', '1', 'SampleTime', '0.5', 'Interpolate', 'off');
+add_block('simulink/Sources/Constant', [m '/linearK'], 'Value', '1.625', 'OutDataTypeStr', 'fixdt(1,14,9)', 'SampleTime', '0.5');
+add_block('simulink/Math Operations/Product', [m '/linear'], 'Inputs', '**', 'OutDataTypeStr', 'fixdt(1,17,8)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Sources/Constant', [m '/zeroPoint'], 'Value', '1.5', 'OutDataTypeStr', 'fixdt(1,17,8)', 'SampleTime', '0.5');
+add_block('simulink/Math Operations/Sum', [m '/corrected'], 'Inputs', '+-', 'AccumDataTypeStr', 'fixdt(1,17,8)', 'OutDataTypeStr', 'fixdt(1,17,8)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Sources/Constant', [m '/physicalLow'], 'Value', '0', 'OutDataTypeStr', 'fixdt(1,17,8)', 'SampleTime', '0.5');
+add_block('simulink/Sources/Constant', [m '/physicalHigh'], 'Value', '30', 'OutDataTypeStr', 'fixdt(1,17,8)', 'SampleTime', '0.5');
+add_block('simulink/Signal Routing/Switch', [m '/physicalLower'], 'Criteria', 'u2 >= Threshold', 'Threshold', '0');
+add_block('simulink/Signal Routing/Switch', [m '/physical'], 'Criteria', 'u2 >= Threshold', 'Threshold', '30');
+add_block('simulink/Signal Attributes/Data Type Conversion', [m '/payload'], 'OutDataTypeStr', 'fixdt(0,9,4)', 'RndMeth', 'Nearest', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Sources/Constant', [m '/unit'], 'Value', '16', 'OutDataTypeStr', 'fixdt(0,9,0)', 'SampleTime', '0.5');
+add_block('simulink/Math Operations/Product', [m '/rightAligned'], 'Inputs', '**', 'OutDataTypeStr', 'fixdt(0,13,0)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Sources/Constant', [m '/allocation'], 'Value', '9', 'OutDataTypeStr', 'fixdt(0,5,0)', 'SampleTime', '0.5');
+add_block('simulink/Sinks/Out1', [m '/speedCode'], 'Port', '1');
+add_block('simulink/Sinks/Out1', [m '/speedBits'], 'Port', '2');
+add_line(m, 'pulseRate/1', 'linear/1');
+add_line(m, 'linearK/1', 'linear/2');
+add_line(m, 'linear/1', 'corrected/1');
+add_line(m, 'zeroPoint/1', 'corrected/2');
+add_line(m, 'corrected/1', 'physicalLower/1');
+add_line(m, 'corrected/1', 'physicalLower/2');
+add_line(m, 'physicalLow/1', 'physicalLower/3');
+add_line(m, 'physicalHigh/1', 'physical/1');
+add_line(m, 'corrected/1', 'physical/2');
+add_line(m, 'physicalLower/1', 'physical/3');
+add_line(m, 'physical/1', 'payload/1');
+add_line(m, 'payload/1', 'rightAligned/1');
+add_line(m, 'unit/1', 'rightAligned/2');
+add_line(m, 'rightAligned/1', 'speedCode/1');
+add_line(m, 'allocation/1', 'speedBits/1');
+end

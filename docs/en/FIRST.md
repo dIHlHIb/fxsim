@@ -10,7 +10,7 @@ fxsim calculates a design of fixed-point blocks as Simulink does and writes it a
 
 - **Ports:** the number of an Inport or Outport is the order in which you write it in `blocks`, unless you write `Port`; its name is the block's name. Write both as the job asks before the first run.
 - **Before you hand in, hold `ports` in the reply of `fxexport` against the job, line by line:** number, name, type, width, sample time. A port's number is the order in which the Outports are declared in `blocks`, unless you write `Port`; the same holds for the Inports. `not told` stands where fxsim is not sure. In an export that is a script (`main.m` only) the model's own blocks are called `b1`, `b2` and so on; there `ports` gives both names.
-- **An output driven by constants alone** has the sample time Inf in Simulink and is logged once, at t = 0; the replies of `fxgraph` and `fxexport` say so in `port_warning`. If it has to run at the period, write `SampleTime` = the period at every Inport and at every Constant that leads to it ([example](EXPORT.md#an-output-driven-by-constants)). On fixed-point signals that is answered only where nothing but Gain, Sum, Data Type Conversion, Mux, Demux or Selector stands between; behind other blocks it is refused.
+- **An output driven by constants alone** has the sample time Inf in Simulink and is logged once, at t = 0; the replies of `fxgraph` and `fxexport` say so in `port_warning`, but not behind every block ([known limits](../../KNOWN_LIMITS.md#checks-and-port-numbers)). If it has to run at the period, write `SampleTime` = the period at every Inport and at every Constant that leads to it ([example](EXPORT.md#an-output-driven-by-constants)). On fixed-point signals that is answered where only Gain, Sum, Data Type Conversion, Mux, Demux, Selector or Unit Delay stand between; behind the other blocks we tried, such as Bias, Product, Saturation, Abs or a comparison, it was refused.
 
 ## A whole job
 
@@ -128,7 +128,7 @@ All inputs have the same number of samples. In the reply an integer or fixed-poi
 | `Sqrt` | 1 | `OutDataTypeStr` |
 | `DataTypeConversion` | 1 | `OutDataTypeStr`, `RndMeth`, `SaturateOnIntegerOverflow` |
 
-Parameter values are text. Every loop needs a `UnitDelay` or `Delay` in it.
+Parameter values are text. Every loop needs a `UnitDelay`, a `Delay` or a `DiscreteIntegrator` with the method Forward Euler in it.
 
 ## Pieces to put together
 
@@ -148,12 +148,12 @@ Ready PI, PID, modulo and more: [RECIPES.md](RECIPES.md).
 
 ## When it says no
 
-A refusal names `code`, `where` and what to change. Do what `message` says; do not reckon the values yourself instead. This stopped agents who used fxsim for the first time:
+A refusal names `code`, `where` and what to change. Do what `message` says; do not reckon the values yourself instead. What it tells you to write makes another design: types, rounding or timing can differ. Say what you changed; six pieces of advice are [not to be followed](../../KNOWN_LIMITS.md#do-not-follow-this-advice). This stopped agents who used fxsim for the first time:
 
 - **a `double` beside fixed point**: a decimal input that does not go straight into a conversion. A Constant without a type is one too.
 - **several sample rates**: do it at one rate, with "every N-th sample" and Switches in front of the UnitDelays.
 - **tables**: write numbers, not a formula, and `TableDataTypeStr`; for a 1-D table `ExtrapMethod` `Clip`.
 
-`ALGEBRAIC_LOOP` means a loop without a UnitDelay.
+`ALGEBRAIC_LOOP` means a loop without any of these three: a UnitDelay, a Delay, a Forward Euler DiscreteIntegrator.
 
 More: [what is refused](REFUSED.md), [blocks](BLOCKS.md), [known limits](../../KNOWN_LIMITS.md).

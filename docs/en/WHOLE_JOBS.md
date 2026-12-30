@@ -21,7 +21,7 @@ Without the 8 pairs in which a line shown to the agent was cut by our program, 8
 
 ## Time, memory and price
 
-24 of the 180 pairs, drawn before the first session, two of each kind, were run once more, alone on a quiet computer (Mac with M4), with the programs of this package (timed as `115bbc1bd1f0`, which differs from it in pages only; the 180 ran on the candidate `f23feeb5f988`). They are for the clock only and were not judged.
+24 of the 180 pairs, drawn before the first session, two of each kind in each of its two forms, were run once more, alone on a quiet computer (Mac with M4), with the programs of v0.3.0-preview (timed as `115bbc1bd1f0`, which differs from it in pages only; the 180 ran on the candidate `f23feeb5f988`). They are for the clock only and were not judged.
 
 | Middle value of 24 jobs | with fxsim | with MATLAB | fxsim lower in |
 |---|---:|---:|---:|
@@ -32,7 +32,7 @@ Without the 8 pairs in which a line shown to the agent was cut by our program, 8
 
 Most of a session is waiting for the model: 106 of the 120 s, 149 of the 212 s. On the 24 the model cost 2.4 cents a job with fxsim and 2.7 with MATLAB (middle values), 0.73 against 0.66 USD together: about the same.
 
-Added up over the 24 jobs: sessions 3,141 against 5,531 s, tools 313 against 1,954 s, processor 249 against 2,366 s. MATLAB stayed open during a session: it was started once in 17 of the 24, two to eight times in the others. The tools' time includes the starts of MATLAB. One session with fxsim ended at its money limit and is counted, which can only shorten its time. **Bounds:** one computer, one model, 24 jobs, middle values without an interval; fxsim ran in a Linux container whose own machine is not in its numbers, MATLAB directly on the Mac; the final check of a design in Simulink is on neither side. The 180 ran four pairs at a time on a busy computer, so their times are not given. One session hung on its first request to the model for ten minutes; it was ended from outside, and by the rule laid down its pair ran again.
+Added up over the 24 jobs: sessions 3,141 against 5,531 s, tools 313 against 1,954 s, processor 249 against 2,366 s. MATLAB stayed open during a session: it was started once in 17 of the 24, two to eight times in the others. The tools' time includes the starts of MATLAB. One session with fxsim ended at its money limit and is counted, which can only shorten its time. **Bounds:** one computer, one model, 24 jobs, middle values without an interval; fxsim ran in a Linux container whose own machine is not in its numbers, MATLAB directly on the Mac; the final check of a design in Simulink is on neither side. The 180 ran four pairs at a time on a busy computer, so their times are not given. One session hung on its first request to the model for ten minutes; it was ended from outside and run again, by the rule laid down; the broken try is not counted.
 
 The model cost 2.66 cents a job with fxsim and 2.83 with MATLAB, on the 150 jobs that both got right; 3.2 and 3.1 cents for each job done right.
 
@@ -53,7 +53,7 @@ In none of the 23 did we find that a number computed by fxsim differs from Simul
 
 15 authors, each a separate AI session that had never seen fxsim, wrote 12 jobs each: six kinds of design, each in a basic and an extended form, in equal thirds easy, middle and hard. All are discrete fixed-point designs built from a written specification. **Not covered:** changing an existing model, continuous time, code generation, large models, and larger language models. The jobs, their reference designs and their graders were made by AI; no human has checked them.
 
-A session had 60 replies and 30 minutes. A limit reached counts as not right, on both sides.
+A session had 60 replies, 30 minutes and a limit of money. A limit reached counts as not right, on both sides.
 
 ## What went wrong on our side
 
@@ -63,5 +63,5 @@ A session had 60 replies and 30 minutes. A limit reached counts as not right, on
 - **The plan was changed once,** before the first session: the rule for running on battery.
 - **Other work ran on the same computer for hours.** This is why the times are not given.
 - **Some lines were cut** from what the agent was shown, more often with fxsim: our program took bare check sums for secrets.
-- **The 180 jobs are not run again** with a newer version, which was repaired with their causes in view.
+- **The 180 jobs are not judged again** with a newer version, which was repaired with their causes in view.
 - The jobs of one author resemble each other. The intervals over jobs are therefore narrower than they should be; that is why the authors were drawn anew as well.

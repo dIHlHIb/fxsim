@@ -16,6 +16,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import shutil
 import sys
 
@@ -46,7 +47,7 @@ _FXG = None
 
 def run_fxgraph(req, export_hits=None, same_wide=False):
     """One engine run of an export; export_hits (this export's own list) takes the not-yet-supported lookup hits of
-    the run when it answers. same_wide: the run may use the ASIC /
+    the run when it answers. same_wide (lab1 WIN-117, isolated trial text, not a product admission): the run may use the ASIC /
     FPGA 3-D lookups with Same as output that engine/fxgraph's command line answers (fxgraph_lib ASIC_SAME_WIDE), on that
     command line's own terms: the request names ASIC / FPGA itself, and no fxsim facade started this process."""
     global _FXG
@@ -57,6 +58,8 @@ def run_fxgraph(req, export_hits=None, same_wide=False):
     wide = G.ASIC_SAME_WIDE.set(same_wide and G.asic_same_wide_admission(req, os.environ))
     try:
         res = _FXG.handle(json.loads(json.dumps(req)))
+        import told_values   # (as fxgraph does behind this answer)
+        told_values.widths(req, res)
     except G.GraphError as e:
         raise G.GraphError(e.code, e.where, "engine: " + e.message)
     finally:
@@ -375,7 +378,7 @@ def synthetic_stimulus(request):
             if per_ <= 0 or not 0 <= off_ < per_ or stop_ < off_:
                 return None
             # the hits o + k*P up to the stop, by the engine's own stop rule (a hit within 128 binary64 values above
-            # the stop is run; native recordings a recording) -- the generated samples must cover what the engine runs
+            # the stop is run; native receipts V011_STOP2) -- the generated samples must cover what the engine runs
             import fxmultirate as MR_
             try:
                 end_ = MR_.grid_stop(stop_, per_, off_)
@@ -464,7 +467,9 @@ def main():
         res, rc = {"status": "error", "code": "OOM", "where": "run", "message": "out of memory (FX_MEM_BYTES)",
                    "input_sha256": sha}, 1
     except (OverflowError, ValueError) as e:
-        if "cannot convert Infinity" in str(e) or "cannot convert NaN" in str(e):
+        if isinstance(e, OverflowError) and re.search(r"float|math range|out of range", str(e)):   # (a Numerator of 1.79e308: exact fractions on the way back to a double)
+            res, rc = {"status": "error", "code": "UNSUPPORTED", "where": "design", "message": "a number of this design, or one that is reckoned from its settings, is beyond the range of a double, 1.797e308: not computed here", "input_sha256": sha}, 1
+        elif "cannot convert Infinity" in str(e) or "cannot convert NaN" in str(e):
             # a non-finite block parameter (Inf / NaN / 1e400): rejected natively, not modelled (as in fxgraph)
             res, rc = {"status": "error", "code": "UNSUPPORTED", "where": "design",
                        "message": "a block parameter evaluates to a non-finite value (Inf, NaN or beyond the double "

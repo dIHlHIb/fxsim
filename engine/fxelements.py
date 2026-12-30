@@ -68,6 +68,8 @@ def plan(q):
             if w > 1 and "InputProcessing" in b and G.resolve_enums(t, {"InputProcessing": b["InputProcessing"]}, "design.blocks." + n)[
                     "InputProcessing"] != "Elements as channels (sample based)":
                 raise LookupError("a frame")   # (then the elements are samples of one signal, one after the other)
+            if w > 1 and "Multiplication" in b and G.resolve_enums(t, {"Multiplication": b["Multiplication"]}, "design.blocks." + n)["Multiplication"] == "Matrix(K*u) (u vector)":
+                raise LookupError("a matrix product")   # (it takes the elements together: Simulink stops at one gain on several of them)
             for k, v in b.items():
                 if "[" in str(v) and k != "type" and not (t in ("DiscreteFilter", "DiscreteTransferFcn") and k in ("Numerator", "Denominator")) and not (
                         t == "Relay" and k in SWITCHES and _row(v) is not None):

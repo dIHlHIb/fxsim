@@ -1378,7 +1378,7 @@ def _block(bt, b, ts, xs, nsteps, where, overflow_mode):
             # input, a recording), as for the Gain
             hi = _single_block_parameter(hi, where + ".UpperLimit", "UpperLimit", overflow_mode)
             lo = _single_block_parameter(lo, where + ".LowerLimit", "LowerLimit", overflow_mode)
-        clamp = [x if math.isnan(x) else lo if x <= lo else hi if x >= hi else x for x in xs[0]]
+        clamp = [x if math.isnan(x) else hi if x >= hi else lo if x <= lo else x for x in xs[0]]   # (the upper limit is asked first: seen where both are zeros of unlike sign, 30 December 2026)
         if isinstance(to_, tuple):
             # recordings of a Saturation after a Sum of a double Constant: clamped in double, then cast once into the
             # explicit output by RndMeth (limits inside the output's range only: the cast never overflows)

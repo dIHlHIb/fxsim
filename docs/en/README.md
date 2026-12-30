@@ -2,7 +2,7 @@
 
 **This version answers designs whose signals are real scalars or plain vectors, with integer, binary-point, Boolean, `double` or `single` types; with one sample rate, or several in the shapes that were compared; and enabled, triggered or resettable parts in a few shapes.** No matrices, no complex signals, no MATLAB Function block, no scripts. See [what is new](NEW.md) and [what is refused](REFUSED.md); the reply to your own request is what holds.
 
-**Ask instead of guessing.** A form described on these pages can still be refused where that combination was never compared with Simulink. The reply then names the block and says what to change.
+**Ask instead of guessing.** A form described on these pages can still be refused where that combination was never compared with Simulink. As a rule the reply then names the block and says what to change.
 
 fxsim simulates discrete, fixed-step, fixed-point block diagrams. `fxgraph` runs a design, `fxexport` writes it as a Simulink model with a check script. Each reads one JSON request and writes one JSON result.
 
@@ -22,7 +22,7 @@ Pages: [FIRST.md](FIRST.md) the first page, enough for an ordinary job; [GRAPH.m
 - **Output locations.** Use `runs/` for JSON tool outputs. fxexport writes only inside fxsim's own folder, which must be writable.
 - **Deterministic runs** reproduce the design results on the same build; timing and run metadata can change. Each export needs a fresh destination, or `"replace": true`, which replaces a whole, unchanged package of fxsim's own and nothing else.
 - **Strict requests**: an unknown request field, an unknown field of the design, of a line or of `error`, an unknown
-  block parameter or a malformed value is an error, never silently ignored. So are `Infinity` as a sample in `vals`, a field that does not belong beside `ints`, `vals` or `hex`, and `null` for a number: leave the field out. Parameters that Simulink accepts but that do not change the result are taken and not used.
+  block parameter or a malformed value is an error, not silently ignored. So are `Infinity` as a sample in `vals`, a field that does not belong beside `ints`, `vals` or `hex`, and `null` for a number: leave the field out. Parameters that Simulink accepts but that do not change the result are taken and not used.
 - **Omitted parameters** take the default of a block freshly placed from the Simulink library. Write the ones that matter to you: library defaults may differ from what you expect
   (Relational Operator `<=`, Lookup Table extrapolation `Linear`).
 - **Target hardware** (`hw`, the same field in every tool): omitted means the host, `Intel->x86-64 (Windows64)`;
@@ -34,7 +34,7 @@ Pages: [FIRST.md](FIRST.md) the first page, enough for an ordinary job; [GRAPH.m
   type's bound instead. Either way, `parameter_quantization` in the result lists parameters not used as
   written (not all of them, see [Result](GRAPH.md#result)). On the floating-point path a table value or a breakpoint of a lookup table that does not fit its type is refused in both settings (`BAD_PARAM`; with `"warning"` / `"none"` `UNSUPPORTED`). Exported packages support the default only.
 - **Fixed step** (`hw.FixedStep`): leave it out and the model steps at the design's one sample
-  time, which is also what an exported model writes. If written, it must be that sample time; any other is refused.
+  time, which is also what an exported model writes. If written, it must be that sample time; another is refused where the blocks write a sample time.
   With another step than 1 every Inport must write its `SampleTime`. With `stop_time` write `hw.FixedStep` or the Inports' `SampleTime`;
   with `nsteps` alone an Inport without one runs at 1.
 - **Tasking mode** (`hw.SolverMode`): leave it out in a design with one sample rate: it is the same in every mode. With several rates `SingleTasking` is what was compared.

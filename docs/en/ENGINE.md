@@ -21,7 +21,7 @@ A design is a discrete, fixed-step, single-tasking block diagram, simulated as S
    loop. Ties are ordered by name, so the order is deterministic. A loop of direct-feedthrough blocks
    is `ALGEBRAIC_LOOP`. A Discrete-Time Integrator (Forward Euler) has no direct feedthrough
    either: a loop closed through it runs, the integrator being updated after its input and read as its state.
-3. **Run**. At each step every block computes its output in that order with exact integer arithmetic on stored
+3. **Run**. At each step every fixed-point block computes its output in that order with exact integer arithmetic on stored
    integers: products and sums in their accumulator types, rounding (`Floor`, `Ceiling`, `Zero`, `Nearest`, `Round`,
    `Convergent`, `Simplest`) and overflow handling (wrap, or saturate with `SaturateOnIntegerOverflow: "on"`) exactly
    where the block applies them. A Product of three or more inputs multiplies in pairs from the left; each partial product is

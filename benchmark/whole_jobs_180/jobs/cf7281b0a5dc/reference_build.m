@@ -1,0 +1,37 @@
+function m = build()
+m = 'processunit';
+new_system(m);
+add_block('simulink/Sources/In1', [m '/east'], 'Port', '1', 'OutDataTypeStr', 'fixdt(1,9,2)', 'PortDimensions', '1', 'SampleTime', '0.0625', 'Interpolate', 'off');
+add_block('simulink/Sources/In1', [m '/west'], 'Port', '2', 'OutDataTypeStr', 'fixdt(1,9,2)', 'PortDimensions', '1', 'SampleTime', '0.0625', 'Interpolate', 'off');
+add_block('simulink/Math Operations/Sum', [m '/advantage'], 'Inputs', '+-', 'AccumDataTypeStr', 'fixdt(1,11,2)', 'OutDataTypeStr', 'fixdt(1,11,2)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Sources/Constant', [m '/code0'], 'Value', '0', 'OutDataTypeStr', 'fixdt(0,3,0)', 'SampleTime', '0.0625');
+add_block('simulink/Sources/Constant', [m '/code1'], 'Value', '1', 'OutDataTypeStr', 'fixdt(0,3,0)', 'SampleTime', '0.0625');
+add_block('simulink/Sources/Constant', [m '/code2'], 'Value', '2', 'OutDataTypeStr', 'fixdt(0,3,0)', 'SampleTime', '0.0625');
+add_block('simulink/Signal Routing/Switch', [m '/compareFeeds'], 'Criteria', 'u2 >= Threshold', 'Threshold', '2.25');
+add_block('simulink/Signal Routing/Switch', [m '/reserve'], 'Criteria', 'u2 >= Threshold', 'Threshold', '-6');
+add_block('simulink/Signal Routing/Switch', [m '/decision'], 'Criteria', 'u2 >= Threshold', 'Threshold', '-6');
+add_block('simulink/Signal Routing/Switch', [m '/feed'], 'Criteria', 'u2 >= Threshold', 'Threshold', '2');
+add_block('simulink/Sources/Constant', [m '/none'], 'Value', '-64', 'OutDataTypeStr', 'fixdt(1,9,2)', 'SampleTime', '0.0625');
+add_block('simulink/Signal Routing/Switch', [m '/reading'], 'Criteria', 'u2 >= Threshold', 'Threshold', '1');
+add_block('simulink/Sinks/Out1', [m '/site'], 'Port', '1');
+add_block('simulink/Sinks/Out1', [m '/margin'], 'Port', '2');
+add_line(m, 'west/1', 'advantage/1');
+add_line(m, 'east/1', 'advantage/2');
+add_line(m, 'code2/1', 'compareFeeds/1');
+add_line(m, 'advantage/1', 'compareFeeds/2');
+add_line(m, 'code1/1', 'compareFeeds/3');
+add_line(m, 'code2/1', 'reserve/1');
+add_line(m, 'west/1', 'reserve/2');
+add_line(m, 'code0/1', 'reserve/3');
+add_line(m, 'compareFeeds/1', 'decision/1');
+add_line(m, 'east/1', 'decision/2');
+add_line(m, 'reserve/1', 'decision/3');
+add_line(m, 'west/1', 'feed/1');
+add_line(m, 'decision/1', 'feed/2');
+add_line(m, 'east/1', 'feed/3');
+add_line(m, 'feed/1', 'reading/1');
+add_line(m, 'decision/1', 'reading/2');
+add_line(m, 'none/1', 'reading/3');
+add_line(m, 'decision/1', 'site/1');
+add_line(m, 'reading/1', 'margin/1');
+end

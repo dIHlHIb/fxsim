@@ -1,0 +1,34 @@
+function m = build()
+m = 'd051';
+new_system(m);
+set_param(m, 'SolverType', 'Fixed-step', 'Solver', 'FixedStepDiscrete', 'FixedStep', '0.125');
+add_block('simulink/Sources/In1', [m '/Sensor'], 'Port', '1', 'PortDimensions', '1', 'SampleTime', '0.125', 'OutDataTypeStr', 'fixdt(1,17,12)', 'Interpolate', 'off');
+add_block('simulink/Sources/Constant', [m '/b1'], 'Value', '0.75', 'OutDataTypeStr', 'fixdt(1,24,12)', 'SampleTime', '0.125');
+add_block('simulink/Math Operations/Product', [m '/b2'], 'OutDataTypeStr', 'fixdt(1,30,16)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on', 'Inputs', '2');
+add_block('simulink/Sources/Constant', [m '/b3'], 'Value', '-0.25', 'OutDataTypeStr', 'fixdt(1,30,16)', 'SampleTime', '0.125');
+add_block('simulink/Math Operations/Sum', [m '/b4'], 'OutDataTypeStr', 'fixdt(1,30,16)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on', 'Inputs', '++', 'AccumDataTypeStr', 'fixdt(1,30,16)');
+add_block('simulink/Signal Attributes/Data Type Conversion', [m '/b5'], 'OutDataTypeStr', 'fixdt(1,8,4)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Math Operations/Sum', [m '/b6'], 'OutDataTypeStr', 'fixdt(1,30,16)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on', 'Inputs', '+-', 'AccumDataTypeStr', 'fixdt(1,30,16)');
+add_block('simulink/Signal Attributes/Data Type Conversion', [m '/b7'], 'OutDataTypeStr', 'fixdt(0,8,10)', 'RndMeth', 'Nearest', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Signal Attributes/Data Type Conversion', [m '/b8'], 'OutDataTypeStr', 'fixdt(1,15,10)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Signal Attributes/Data Type Conversion', [m '/b9'], 'OutDataTypeStr', 'fixdt(0,14,13)', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on');
+add_block('simulink/Sources/Constant', [m '/b10'], 'Value', '8', 'OutDataTypeStr', 'fixdt(0,6,1)', 'SampleTime', '0.125');
+add_block('simulink/Sinks/Out1', [m '/Coarse'], 'Port', '1');
+add_block('simulink/Sinks/Out1', [m '/Fine'], 'Port', '2');
+add_block('simulink/Sinks/Out1', [m '/ScaleBits'], 'Port', '3');
+add_block('simulink/Sinks/Out1', [m '/FineBits'], 'Port', '4');
+add_line(m, 'Sensor/1', 'b2/1');
+add_line(m, 'b1/1', 'b2/2');
+add_line(m, 'b2/1', 'b4/1');
+add_line(m, 'b3/1', 'b4/2');
+add_line(m, 'b4/1', 'b5/1');
+add_line(m, 'b4/1', 'b6/1');
+add_line(m, 'b5/1', 'b6/2');
+add_line(m, 'b6/1', 'b7/1');
+add_line(m, 'b5/1', 'b8/1');
+add_line(m, 'b7/1', 'b9/1');
+add_line(m, 'b8/1', 'Coarse/1');
+add_line(m, 'b9/1', 'Fine/1');
+add_line(m, 'b10/1', 'ScaleBits/1');
+add_line(m, 'b10/1', 'FineBits/1');
+end

@@ -1,13 +1,13 @@
 ---
 name: fxsim
-description: Simulate a discrete fixed-point Simulink design given as JSON and get the stored integers of every output, step by step; export it as a Simulink model with a check. Use it for discrete designs whose signals are real scalars or plain vectors. Not for MATLAB scripts, MATLAB Function blocks, matrices or complex values - these are refused.
+description: Simulate a discrete fixed-point Simulink design given as JSON and get the stored integers of every output, step by step; export it as a Simulink model with a check. Use it for discrete designs whose signals are real scalars or plain vectors. Not for MATLAB scripts, MATLAB Function blocks, matrix signals or complex values - these are refused.
 ---
 
 # fxsim
 
 **An ordinary job (thresholds, latches, timers, counters, filters, ramps, simple loops, one sample rate)? Read [the first page](../../docs/en/FIRST.md) now, and nothing else, not even the rest of this one:** it holds a whole worked job to change into yours. What follows is for the rest.
 
-Version v0.3.0-preview: how it compares in speed on whole tasks is not measured.
+Version v0.3.1-preview: how an agent with it compares with one using MATLAB on whole jobs, in time and in right answers: [180 whole jobs](../../docs/en/WHOLE_JOBS.md).
 
 All paths are from the package's own folder. Once, before the first request: `sh install.sh`. No MATLAB is needed for the simulation.
 
@@ -33,7 +33,7 @@ E
 - `"status": "ok"`: `outputs.y.ints` holds the stored integers, here `[307, -768, 4608, 24575]`; divide by 2^12 for the real values.
 - An answer holds for the hardware it names (`hw`; x86-64 when you write none). If your model's hardware is refused, one for x86-64 is no substitute: say that it was not answered.
 - **What a page or a refusal tells you to write instead makes another design,** unless it says that the values are the same: types, rounding or timing can differ from the one that was refused. Say what you changed, and replay the design that you hand in.
-- `"status": "error"`: `code` and `where` name the place, `message` the reason. Do not work around a refusal by computing values yourself. Do what the message says first; then look in [what is new](../../docs/en/NEW.md), [what is refused](../../docs/en/REFUSED.md) and the ready [rebuilds](../../docs/en/RECIPES.md).
+- `"status": "error"`: `code` and `where` name the place, `message` the reason. Do not work around a refusal by computing values yourself. Read the place and the reason it names (five messages should not be followed: [known limits](../../KNOWN_LIMITS.md)); then look in [what is new](../../docs/en/NEW.md), [what is refused](../../docs/en/REFUSED.md) and the ready [rebuilds](../../docs/en/RECIPES.md).
 
 Taking a design from a model file? A parameter that is left out there can have another value than one left out here: read it in Simulink and write it. `LEFT_OUT` in `warnings` names those that may change this answer; read each message, some say that the effect was not checked.
 
@@ -77,7 +77,7 @@ else: print("in", e["out"], "run:", e["check_batch_command_here"])              
 engine/fxexport < examples/accumulator_export.json
 ```
 
-This writes `runs/accumulator/` with the model and `check_accumulator.m`. Each export needs a new `out`. **Before you hand in, hold `ports` in the reply of `fxexport` against the job, line by line:** number, name, type, width, sample time. A port's number is the order in which the Outports are declared in `blocks`, unless you write `Port`; the same holds for the Inports. On a computer with MATLAB, Simulink and Fixed-Point Designer (R2026b), inside that folder, run the `check_batch_command_here` of the reply. It ends with `FXSIM_VERDICT PASS`, `FAIL` or `INCOMPLETE`. **Do this before you rely on a design.** `PASS`: Simulink gave the same values, types and times on these samples. `INCOMPLETE`: nothing is verified yet; mend what `reason` names and run it again. `FAIL`: do not use the numbers; read `reason` and `first_diff`. For a value that differs `first_diff` names the output, the sample and both words; other failures have other fields.
+This writes `runs/accumulator/` with the model and `check_accumulator.m`. Each export needs a new `out`. **Before you hand in, hold `ports` in the reply of `fxexport` against the job, line by line:** number, name, type, width, sample time. A port's number is the order in which the Outports are declared in `blocks`, unless you write `Port`; the same holds for the Inports. On a computer with MATLAB, Simulink and Fixed-Point Designer (R2026b), inside that folder, run the `check_batch_command_here` of the reply. It ends with `FXSIM_VERDICT PASS`, `FAIL` or `INCOMPLETE`. **Do this before you rely on a design.** `PASS`: Simulink gave the same values, types and times on these samples (slopes and sample times within the few last places that [known limits](../../KNOWN_LIMITS.md#checks-and-port-numbers) names). `INCOMPLETE`: nothing is verified yet; mend what `reason` names and run it again. `FAIL`: do not use the numbers; read `reason` and `first_diff`. For a value that differs `first_diff` names the output, the sample and both words; other failures have other fields.
 
 **Many designs come as one script instead** (`"format": "script"` in the reply, only `main.m`): run `main.m`, for a PID draft the `check_command` of the reply. It prints the model's name with `PASS`, or `FAIL` and the reason; a PID draft prints lines of its settings and samples before that, so read the last line. There is no `FXSIM_VERDICT` and no `first_diff`. It compares values, types and times; which settings it looks at differs from script to script.
 

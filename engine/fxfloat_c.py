@@ -239,7 +239,7 @@ def _run(design, ins, n, types, execute=True, dcsum=False, elem=False, period=No
         Saturation block: -0 at a limit +0 gives +0, fxfloatsim._block)"""
         low, high = const(lo), const(hi)
         if closed:
-            return select(compare(s_, low, "<="), low, select(compare(s_, high, ">="), high, s_))
+            return select(compare(s_, high, ">="), high, select(compare(s_, low, "<="), low, s_))   # (the upper limit is asked first: seen where both are zeros of unlike sign, 30 December 2026)
         return select(compare(s_, low, "<"), low, select(compare(s_, high, ">"), high, s_))
 
     def elem_ops(x, ss, ts, to, dst):

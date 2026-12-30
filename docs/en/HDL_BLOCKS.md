@@ -21,7 +21,7 @@ defaults: [BLOCKS.md](BLOCKS.md).
   (whatever the direction), otherwise steps and wraps; Modulo counts `CountInit` .. `CountMax`.
 - `CountSampTime`: leave it at 1, and give the Inports of such a design the sample time 1. The reset, load, enable and direction ports are answered in a few forms, some together, at the sample times 1, 2 and 4; what is refused stands in [REFUSED.md](REFUSED.md). count_hit is the condition alone, but a reset or a load in the same step suppresses it; a Count
   limited hit also fires when the next step leaves the word. Modulo takes fraction length 0 only.
-  A negative step counts the other way in every type.
+  A negative step counts the other way in the types tried.
 - **Swept ranges** (a systematic recording of 108 counters): inside these word and fraction lengths any
   CountMax, CountInit and CountStep the type holds is accepted, a CountStep of 0 excepted. A Free
   running counter does not use CountMax: any value is accepted, even one the word cannot hold.

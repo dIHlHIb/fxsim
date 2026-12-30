@@ -20,6 +20,7 @@
    "b4": "fixdt(1,32,17)",
    "b5": "fixdt(1,16,4)",
    "b6": "fixdt(0,18,7)",
+   "c4": "fixdt(1,32,17)",
    "d5": "fixdt(0,18,7)",
    "x2": "fixdt(1,8,6)",
    "x3": "fixdt(1,8,6)",
@@ -150,6 +151,19 @@
      "stored_min": -53760,
      "stored_max": 196608
     },
+    "c4": {
+     "wraps": 0,
+     "saturations": 0,
+     "first_wrap_step": null,
+     "first_saturation_step": null,
+     "divisions_by_zero": 0,
+     "first_division_by_zero_step": null,
+     "type": "fixdt(1,32,17)",
+     "min": -4.0,
+     "max": 3.875,
+     "stored_min": -524288,
+     "stored_max": 507904
+    },
     "b5": {
      "wraps": 0,
      "saturations": 0,
@@ -178,6 +192,38 @@
     }
    }
   },
-  "input_sha256": "c7b9f7da7a5820d6ae4ea1da04fc9580d8befb97c78e7a92689cae5950c7142c"
+  "input_sha256": "ef3ce22dde2f96469213a051f76dd546ae4526698fe47808c6f5cc6ad728fca2",
+  "defaults_used": {
+   "b1": {
+    "BreakpointsForDimension1DataTypeStr": "Inherit: Same as corresponding input",
+    "FractionDataTypeStr": "Inherit: Inherit via internal rule",
+    "IntermediateResultsDataTypeStr": "Inherit: Same as output",
+    "InternalRulePriority": "Speed",
+    "RndMeth": "Simplest",
+    "TableDataTypeStr": "Inherit: Same as output"
+   },
+   "b4": {
+    "OutDataTypeStr": "Inherit: Inherit via internal rule",
+    "RndMeth": "Floor"
+   },
+   "c4": {
+    "ConvertRealWorld": "Real World Value (RWV)",
+    "RndMeth": "Floor",
+    "SaturateOnIntegerOverflow": "off"
+   },
+   "b5": {
+    "RndMeth": "Floor"
+   },
+   "b6": {
+    "AccumDataTypeStr": "Inherit: Inherit via internal rule"
+   }
+  },
+  "warnings": [
+   {
+    "code": "LEFT_OUT",
+    "block": "b2",
+    "message": "InputSameDT left out: off was used; in a model file a left-out one is on, which this release does not answer"
+   }
+  ]
  }
 }

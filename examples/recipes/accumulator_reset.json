@@ -1,0 +1,11 @@
+{"design": {"blocks": {
+  "x": {"type": "Inport", "SampleTime": "0.001"}, "rst": {"type": "Inport", "SampleTime": "0.001"},
+  "zero": {"type": "Constant", "Value": "0", "OutDataTypeStr": "fixdt(1,24,8)"},
+  "base": {"type": "Switch", "Criteria": "u2 ~= 0", "OutDataTypeStr": "fixdt(1,24,8)"},
+  "S": {"type": "Sum", "Inputs": "++", "AccumDataTypeStr": "fixdt(1,24,8)", "OutDataTypeStr": "fixdt(1,24,8)"},
+  "D": {"type": "UnitDelay", "InitialCondition": "0"}, "y": {"type": "Outport"}, "before": {"type": "Outport"}},
+ "lines": [
+  {"src": "zero", "dst": "base"}, {"src": "rst", "dst": "base", "dport": 2}, {"src": "D", "dst": "base", "dport": 3}, {"src": "base", "dst": "S"},
+  {"src": "x", "dst": "S", "dport": 2}, {"src": "S", "dst": "D"}, {"src": "S", "dst": "y"}, {"src": "base", "dst": "before"}]},
+ "inputs": {
+  "x": {"s": 1, "wl": 16, "fl": 8, "ints": [256, 512, 768, 1024, 1280, -256]}, "rst": {"type": "boolean", "ints": [0, 0, 0, 1, 0, 0]}}}

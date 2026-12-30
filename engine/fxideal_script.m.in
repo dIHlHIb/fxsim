@@ -1,0 +1,181 @@
+function fxideal(m,label,step,T,n,verbose,inputs,blocks,lines,outs,taps,want)
+% One ideal double graph: library blocks, every dialog written and read back, every signal measured.
+% With expected words the last line says PASS or FAIL. Without them the words are printed.
+stage='setup'; kinds={}; problem=''; T=str2double(T);
+try
+    assert(~bdIsLoaded(m),'fxsim:Name','A model named %s is open: close it or export under another name',m);
+    load_system('simulink');
+    new_system(m); guard=onCleanup(@() closeIdeal(m)); %#ok<NASGU>
+    ticks=(0:n-1)'*T;
+    set_param(m,'SimulationMode','normal','SolverType','Fixed-step','Solver','FixedStepDiscrete','FixedStep',step, ...
+        'StartTime','0','StopTime',sprintf('%.17g',(n-1)*T+T/4),'EnableMultiTasking','off','ReturnWorkspaceOutputs','on', ...
+        'SaveTime','off','SaveOutput','on','OutputSaveName','yout','SaveFormat','Dataset','LimitDataPoints','off', ...
+        'Decimation','1','SaveState','off','SaveFinalState','off','SignalLogging','off', ...
+        'LoadExternalInput','off','LoadInitialState','off','BlockReduction','off','ParameterPrecisionLossMsg','none', ...
+        'ProdHWDeviceType','Intel->x86-64 (Windows64)');
+    stage='inputs';
+    for q=1:numel(inputs)
+        c=inputs{q}; h=c{4};
+        switch c{3}
+            case 'double', v=hex2num(reshape(h,16,[])');
+            case 'single', v=typecast(uint32(hex2dec(reshape(h,8,[])')),'single');
+            otherwise, v=logical(h(:)-'0');
+        end
+        v=v(1:n); v=v(:);
+        % every sample is given a quarter period early and held, so no tick falls on a jump
+        knots=ticks; knots(2:end)=ticks(2:end)-T/4;
+        assignin(get_param(m,'ModelWorkspace'),['in_' c{1}],timeseries(v,knots));
+        addIdeal('simulink/Sources/From Workspace',[m '/' c{1}]);
+        set_param([m '/' c{1}],'VariableName',['in_' c{1}],'SampleTime',step,'Interpolate','off', ...
+            'OutputAfterFinalValue','Holding final value','ZeroCross','off','OutDataTypeStr','Inherit: auto');
+    end
+    stage='blocks';
+    for q=1:numel(blocks)
+        c=blocks{q}; p=[m '/' c{1}];
+        if startsWith(c{3},'dsparch4/'), load_system('dsparch4'); end
+        addIdeal(sprintf(c{3}),p);
+        bad=writeIdeal(label,c{2},p,c{4},c{5},verbose);
+        if isempty(problem), problem=bad; end
+        if verbose && ~any(strcmp(kinds,c{3})), kinds{end+1}=c{3}; restIdeal(label,c{2},p,[c{4}(1:2:end) c{5}(1:2:end)]); end %#ok<AGROW>
+    end
+    for q=1:numel(outs)
+        p=[m '/' outs{q}{1}]; addIdeal('simulink/Sinks/Out1',p); set_param(p,'Port',num2str(q));
+    end
+    stage='lines';
+    for q=1:numel(lines), c=lines{q}; add_line(m,[c{1} '/1'],sprintf('%s/%d',c{2},c{3})); end
+    for q=1:numel(taps)
+        c=taps{q};
+        if c{3}~=0, continue, end
+        p=[m '/save_' c{1}]; addIdeal('simulink/Sinks/To Workspace',p);
+        set_param(p,'VariableName',['log_' c{1}],'SaveFormat','Timeseries','MaxDataPoints','inf','Decimation','1','SampleTime','-1');
+        add_line(m,[c{1} '/1'],['save_' c{1} '/1']);
+    end
+    stage='simulation';
+    r=sim(m);
+    stage='readout'; stamps=''; saved=r.get('yout');
+    if numElements(saved)~=numel(outs), error('fxsim:Count','Wrong number of root Outports'); end
+    for q=1:numel(taps)
+        c=taps{q};
+        if c{3}==0
+            ts=r.get(['log_' c{1}]);
+        else
+            el=saved.get(c{3}); ts=el.Values;
+            if ~strcmp(el.BlockPath.getBlock(1),[m '/' c{1}]), error('fxsim:Port','Unexpected Outport %s',c{2}); end
+        end
+        v=ts.Data; v=v(:); t=double(ts.Time(:));
+        if islogical(v), w=char(v'+'0'); gap=' '; k='boolean';
+        elseif isa(v,'double') || isa(v,'single'), w=lower(num2hex(v)); gap=''; k=class(v);
+        else, error('fxsim:Type','Signal %s is %s',c{2},class(v)); end
+        if verbose
+            s=strjoin(cellstr(lower(num2hex(t))),' ');
+            if ~strcmp(s,stamps), fprintf('TIME|%s|%s|%s\n',label,c{2},s); stamps=s; end
+            if isempty(gap), s=strjoin(cellstr(w),' '); else, s=strjoin(num2cell(w),' '); end
+            fprintf('WORD|%s|%s|%s|%s\n',label,c{2},k,s);
+        end
+        if isempty(want) || ~isempty(problem), continue, end
+        e=want{q}; x=w.'; x=x(:).';
+        if ~strcmp(k,e{1}), problem=sprintf('%s expected %s got %s',c{2},e{1},k);
+        elseif numel(t)~=n || ~all(isfinite(t)) || ~all(abs(t-ticks)<=eps(ticks)), problem=sprintf('%s has other sample times',c{2});
+        elseif ~strcmp(x,e{2})
+            z=numel(x)/n; i=find(x~=e{2},1); i=floor((i-1)/z);
+            problem=sprintf('%s tick %d expected %s got %s',c{2},i,e{2}(i*z+1:i*z+z),x(i*z+1:i*z+z));
+        end
+    end
+    if verbose, fprintf('DONE|%s|%d\n',label,numel(taps)); end
+    if ~isempty(want)
+        if isempty(problem), fprintf('%s PASS\n',m); else, fprintf('%s FAIL check %s\n',m,problem); end
+    end
+catch e
+    c=''; if ~isempty(e.cause), c=[e.cause{1}.identifier ' ' e.cause{1}.message]; end
+    if verbose
+        fprintf('STOP|%s|%s|%s|%s|%s\n',label,stage,textIdeal(e.identifier),textIdeal(e.message),textIdeal(c));
+    end
+    if ~isempty(want), fprintf('%s FAIL %s %s %s %s\n',m,stage,textIdeal(e.identifier),textIdeal(e.message),textIdeal(c)); end
+end
+end
+
+function closeIdeal(m)
+if bdIsLoaded(m), close_system(m,0); end
+end
+
+function addIdeal(lib,p)
+% A displayed library name may hold a line break instead of a space: try the given name, then the other spellings.
+try, add_block(lib,p); return; catch first, end
+s=regexprep(lib,'\n',' '); k=find(s==' ');
+for q=0:2^numel(k)-1
+    a=s; a(k(bitget(q,1:numel(k))==1))=char(10);
+    try, add_block(a,p); return; catch, end
+end
+rethrow(first);
+end
+
+function bad=writeIdeal(id,name,p,asked,rest,verbose)
+% All fields of one block in one call; if the dialog refuses that, one by one. Only a requested field that did not take is a fault.
+bad='';
+try
+    set_param(p,asked{:},rest{:});
+catch
+    try
+        if ~isempty(asked), set_param(p,asked{:}); end
+    catch e
+        if verbose, fprintf('NOTE|%s|%s|requested|%s\n',id,name,textIdeal(e.message)); end
+        for j=1:2:numel(asked), try, set_param(p,asked{j:j+1}); catch, end, end
+    end
+    for j=1:2:numel(rest)
+        try
+            set_param(p,rest{j:j+1});
+        catch e
+            if verbose && ~isequal(getIdeal(p,rest{j}),rest{j+1}), fprintf('NOTE|%s|%s|%s|%s\n',id,name,rest{j},textIdeal(e.message)); end
+        end
+    end
+end
+s='';
+for j=1:2:numel(asked)
+    g=getIdeal(p,asked{j}); s=[s '|' asked{j} '=' textIdeal(g)]; %#ok<AGROW>
+    a=str2double(asked{j+1});
+    if isempty(bad) && ~strcmp(flatIdeal(g),flatIdeal(asked{j+1})) && ~(~isnan(a) && isequal(a,str2double(g)))
+        bad=sprintf('%s field %s did not take',name,asked{j});
+    end
+end
+if verbose
+    fprintf('READ|%s|%s%s\n',id,name,s);
+    for j=1:2:numel(rest)
+        g=getIdeal(p,rest{j});
+        if ~isequal(g,rest{j+1}) && ~(isempty(g) && isempty(rest{j+1}))
+            fprintf('DIFF|%s|%s|%s|wrote %s|reads %s\n',id,name,rest{j},textIdeal(rest{j+1}),textIdeal(g));
+        end
+    end
+end
+end
+
+function g=getIdeal(p,f)
+try, g=get_param(p,f); catch, g='(no such field)'; end
+end
+
+function restIdeal(id,name,p,known)
+% Fields of the dialog this script does not know, shown once for each kind of block.
+try
+    d=get_param(p,'DialogParameters'); if ~isstruct(d), return; end
+    f=fieldnames(d); s='';
+    for j=1:numel(f)
+        if any(strcmp(f{j},known)), continue; end
+        g=getIdeal(p,f{j});
+        if ischar(g), s=[s '|' f{j} '=' textIdeal(g)]; end %#ok<AGROW>
+    end
+    fprintf('REST|%s|%s|%s%s\n',id,name,get_param(p,'BlockType'),s);
+catch e
+    fprintf('NOTE|%s|%s|dialog|%s\n',id,name,textIdeal(e.message));
+end
+end
+
+function s=flatIdeal(s)
+if ~ischar(s), s=class(s); end
+s=strtrim(regexprep(s(:)','\s+',' '));
+end
+
+function s=textIdeal(s)
+if isstring(s), s=char(s); end
+if ~ischar(s), s=class(s); end
+s=regexprep(regexprep(s(:)','<[^>]*>',''),'[|\s]+',' ');
+s=s(1:min(end,400));
+end

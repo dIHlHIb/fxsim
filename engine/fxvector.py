@@ -8,6 +8,7 @@ is not elementwise (a one-input Sum or MinMax over a vector, vector Gain paramet
 The copies of one block share its parameters, so their data types stay equal: info["ties"] maps every copy to
 its first copy, and fxopt keeps one decision variable per original block (GraphProblem honours "_tie").
 Multiple output ports are only allowed on Demux (sport); everything else is single-output as in the engine."""
+import functools
 import json  # noqa: E402
 import fxgraph_lib as G
 import fxnum  # noqa: E402
@@ -375,13 +376,18 @@ STRUCT_PARAMS = {"Selector": {"NumberOfDimensions", "IndexMode", "IndexOptions",
                  "Mux": {"Inputs", "DisplayOption", "UseBusObject", "BusObject", "NonVirtualBus"}}
 
 
+@functools.lru_cache(maxsize=1)
+def _all_names():
+    return frozenset(set().union(*G.LIB_DIALOG_PARAMS.values()) | {k for d in G.DEFAULTS.values() for k in d})
+
+
 def check_ports(spec):
     """recordings: Outport numbers must run 1..N (Simulink BadOutportNum), and an Outport declaring more than one
     element on a design without vectors is a dimension mismatch (PortDimsMismatch); both were answered."""
     outs = [(n, b) for n, b in spec["blocks"].items() if isinstance(b, dict) and b.get("type") == "Outport"]
     G.ordered_ports(spec["blocks"], "Outport")
     G.ordered_ports(spec["blocks"], "Inport")
-    other = set().union(*G.LIB_DIALOG_PARAMS.values()) | {k for d in G.DEFAULTS.values() for k in d}
+    other = _all_names()
     for n, b in spec["blocks"].items():
         own = STRUCT_PARAMS.get(b.get("type")) if isinstance(b, dict) else None
         if own is None:
@@ -1279,6 +1285,7 @@ def scalarise(spec):
                                    % (hi, nin[n], b.get("Inputs", "2"), "" if "Inputs" in b else ", left out"))
         elif t == "BusCreator":
             nin[n] = _int1(b.get("Inputs", "2"), "design.blocks.%s.Inputs" % n)
+            G.bus_inputs(b.get("Inputs", "2"), n)
         elif t == "Selector" and _sel_port(b):
             nin[n] = 2
         elif t in ("Demux", "Selector", "BusSelector"):
@@ -1530,8 +1537,7 @@ def scalarise(spec):
         if key in back_edges and w != 1 and not (fe_pre and n.startswith(fe_pre)):
             # recordings (main): a feedback loop that carries a vector was not recorded; recorded
             # recorded vector loop is the accumulator inside a For Each, which stays accepted
-            raise G.GraphError("UNSUPPORTED", "design.blocks." + n, "feedback loop through a vector signal (width %d) "
-                               "is not supported outside a For Each subsystem: write the loop per element" % w)
+            raise G.GraphError("UNSUPPORTED", "design.blocks." + n, __import__("parameter_door").VECTOR_LOOP)
         if unresolved[0] == before or not busy:
             width[key] = w
         return w
@@ -1725,6 +1731,8 @@ def scalarise(spec):
             big = [x for x in (dims or []) if x != 1]
             want = None if dims is None else (dims[0] if len(dims) == 1 else
                                               ((big[0] if big else 1) if len(big) <= 1 else -2))
+            if w is None and want != -2:   # (a loop entered here: its width is not known yet, and is taken as a scalar's, as at every other block;
+                w = want or 1              # the way back is held against it when the loop is known)
             if want == -2 or (want is not None and want != w):
                 raise G.GraphError("TYPE_MISMATCH", "design.blocks." + n + ".Dimensions", "Signal Specification "
                                    "Dimensions %s, the input has width %d (Simulink: PortDimsMismatch42)"
@@ -1804,7 +1812,8 @@ def scalarise(spec):
             if t not in ELEMENTWISE:
                 ws = [wof(*s) for s in ins]
                 if any(x is not None and x > 1 for x in ws):
-                    raise G.GraphError("UNSUPPORTED", "design.blocks." + n, "%s on a vector signal" % t)
+                    raise G.GraphError("UNSUPPORTED", "design.blocks." + n, "%s on a vector signal: write one %s for each element, each fed from an Inport of its own; a Mux may "
+                                       "join the results%s" % (t, t, "" if t == "DiscreteIntegrator" else ". Simulink runs the block element by element, the values are the same"))
                 w = 1
             else:
                 u0_ = unresolved[0]

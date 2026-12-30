@@ -306,6 +306,15 @@ def counter_wl_text(b):
 COUNTER_VALUES = ("CountMax", "CountInit", "CountFrom")
 
 
+def counter_needs(b):
+    """what CountMax asks of the word length of an unsigned counter of whole numbers, said; "" where it does not say it plainly"""
+    import fxhdl
+    kind, sign, top, frac = (str(b.get(k, fxhdl.COUNTER_DEFAULTS.get(k, ""))).strip() for k in ("CountType", "CountDataType", "CountMax", "CountFracLen"))
+    if kind != "Count limited" or sign != "Unsigned" or frac != "0" or not (top.isascii() and top.isdigit() and len(top) < 16):
+        return ""
+    return ": CountMax %s takes %d bits or more" % (top, max(int(top).bit_length(), 1))
+
+
 def counter_value_unswept(b, p, raw, where):
     """Outside the swept setting an HDL Counter's CountMax / CountInit / CountFrom goes through the integer reader,
     where a value such as 3.5 would be BAD_PARAM "integer literal required" -- a request error. The value is valid:
@@ -366,8 +375,9 @@ def normalize_ints(spec):
     import fxcore
     from fractions import Fraction
     out = None
+    whole = {t for t, _ in BIT_INT_PARAMS}
     for n, b in spec["blocks"].items():
-        if not isinstance(b, dict):
+        if not isinstance(b, dict) or b.get("type") not in whole:
             continue
         for (t, k) in BIT_INT_PARAMS:
             if b.get("type") != t or k not in b or re.fullmatch(r"\s*[+-]?[0-9]+\s*", str(b[k])):
@@ -397,10 +407,14 @@ def check(spec):
     if not ENFORCE[0] or not isinstance(spec, dict) or not isinstance(spec.get("blocks"), dict):
         return
     import fxgraph_lib as G
+    import fxhdl
+    bounded = {bt for bt, _ in BOUNDS}
     for n, b in spec["blocks"].items():
         if INTERNAL in n or not isinstance(b, dict):
             continue
         t = b.get("type")
+        if t not in bounded:
+            continue
         # a recorded wide counter skips only the bounds of the parameters it is keyed on (review of recordings: CountFrom
         # and, for Free running, CountMax are still checked)
         skip = ()
@@ -448,10 +462,13 @@ def check(spec):
             if not lo <= v <= hi and t == "HDLCounter" and p == "CountWordLen" and counter_wl_text(b):
                 # the word lengths actually accepted: the swept interval of this counter's type and signedness, the
                 # bound below only outside that sweep
-                raise G.GraphError("UNSUPPORTED", where, "HDLCounter CountWordLen = %s%s is outside the accepted "
-                                   "word lengths: %s, %d..%d bits (%s) otherwise; not computed until Simulink is "
-                                   "recorded there" % (raw, "" if p in b else " (the default)", counter_wl_text(b),
-                                                       lo, hi, src))
+                # (said of this counter only: rules behind this one answer other word lengths at other periods)
+                raise G.GraphError("UNSUPPORTED", where, "HDLCounter CountWordLen = %s%s is not answered for this counter: %s"
+                                   "%s; not computed until Simulink is recorded there" % (
+                                       raw, "" if p in b else " (the default)", "recorded: " if counter_swept(dict(b, CountWordLen="16")) else
+                                       "with its CountSampTime %s, CountFromType %r and CountFracLen %s, %d..%d bits are (%s), as far as they hold its CountMax and its other numbers%s; recorded besides: " % (
+                                           *(str(b.get(k, fxhdl.COUNTER_DEFAULTS[k])).strip() for k in ("CountSampTime", "CountFromType", "CountFracLen")), lo, hi, src, counter_needs(b)),
+                                       counter_wl_text(b)))
             if not lo <= v <= hi:
                 raise G.GraphError("UNSUPPORTED", where,
                                    "%s %s = %s%s is outside the recorded range %d..%d (%s); not computed until "

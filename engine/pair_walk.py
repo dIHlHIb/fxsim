@@ -56,7 +56,8 @@ def lines(design):
 
 def walk(design):
     """([(source, target, role, name of the target)], [(source, way, target, role, name of the target)])"""
-    blocks, rows = design["blocks"], lines(design)
+    import meeting
+    blocks, rows = {n: dict(b, type=meeting.SAME_BLOCK.get(b["type"], b["type"])) for n, b in design["blocks"].items()}, lines(design)
     direct = [(source(blocks[a], s), blocks[d]["type"], role(blocks[d], j), d) for a, s, d, j in rows]
     into = {}
     for a, s, d, j in rows:
@@ -127,7 +128,10 @@ def missing(design):
     pairs, ways, kinds = table()
     for a, b, part, n in sorted(direct, key=lambda x: x[3]):
         if (a, b, part) not in pairs:
-            return n, "this release has not compared a %s feeding %s of a %s with Simulink" % (a, _port_words(b, part), b)
+            between = a != "DataTypeConversion" and (a, "DataTypeConversion", "1") in pairs and ("DataTypeConversion", b, part) in pairs
+            return n, "this release has not compared a %s feeding %s of a %s with Simulink%s" % (a, _port_words(b, part), b, "" if not between else
+                                                                                                 ": a Data Type Conversion that writes the signal's own type may "
+                                                                                                 "stand between them")
     for a, way, b, part, n in sorted(through, key=lambda x: x[4]):
         if (a, way, b, part) not in ways and not joined(a, way, b, part, pairs, kinds):
             return n, "this release has not compared a %s feeding %s of a %s through %s with Simulink" % (a, _port_words(b, part), b, way.replace(">", ", "))

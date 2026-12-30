@@ -2090,6 +2090,13 @@ static double fp_single(double x, int single) {
     return (double)(float)x;
 }
 
+/* engine/fxfloat.py falls(): x, finite and not zero, lies under the smallest normal number once scaled by 2^fl, fl < 0 */
+static int fp_falls(double x, int fl) {
+    if (fl >= 0) return 0;
+    double y = fabs(ldexp(x, fl));
+    return y < ldexp(1.0, -126) && (y < ldexp(1.0, -1022) || (double)(float)x == x);
+}
+
 /* the exact value x * 2^fl rounded by rnd, then saturated or wrapped into (sg, wl): every finite x, also when the
  * scaled value leaves the double range (engine/fxfloat.py float_to_fixed on the exact rational) */
 static int fp_tofixed(double x, int sg, int wl, int fl, int rnd, int sat, double *out) {
@@ -2097,6 +2104,7 @@ static int fp_tofixed(double x, int sg, int wl, int fl, int rnd, int sat, double
     if (isnan(x)) { *out = 0.0; return 0; }
     if (isinf(x)) { *out = sat ? (x > 0 ? hi : lo) : 0.0; return 0; }
     if (x == 0.0) { *out = 0.0; return 0; }
+    if (fp_falls(x, fl)) return 3;                   /* (the Python path says why) */
     int e;
     double m = frexp(x, &e);                         /* x = m * 2^e, 0.5 <= |m| < 1 */
     double n;

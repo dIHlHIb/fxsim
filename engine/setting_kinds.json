@@ -1,0 +1,8985 @@
+{
+"Abs": {
+"LockScale": [
+"yes/no"
+],
+"Orientation": [
+"free"
+],
+"OutDataTypeStr": [
+"type"
+],
+"OutMax": [
+"number",
+"one",
+""
+],
+"OutMin": [
+"number",
+"one",
+""
+],
+"RndMeth": [
+"word",
+[
+"Ceiling",
+"Convergent",
+"Floor",
+"Nearest",
+"Round",
+"Simplest",
+"Zero"
+],
+"whole"
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"SaturateOnIntegerOverflow": [
+"yes/no"
+],
+"ZeroCross": [
+"yes/no"
+]
+},
+"Assertion": {
+"AssertionFailFcn": [
+"free"
+],
+"Enabled": [
+"yes/no"
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"StopWhenAssertionFail": [
+"yes/no"
+]
+},
+"Bias": {
+"Bias": [
+"number",
+"list",
+""
+],
+"SaturateOnIntegerOverflow": [
+"yes/no"
+]
+},
+"BiquadFilter": {
+"BiQuadCoeffs": [
+"number",
+"list",
+""
+],
+"CoeffSource": [
+"word",
+[
+"Specify via dialog",
+"Input port(s)",
+"dfilt object"
+],
+"whole"
+],
+"FilterObject": [
+"free"
+],
+"FilterSource": [
+"word",
+[
+"Dialog parameters",
+"Input port(s)",
+"Filter object"
+],
+"whole"
+],
+"IC": [
+"number",
+"one",
+""
+],
+"ICden": [
+"number",
+"one",
+""
+],
+"ICnum": [
+"number",
+"one",
+""
+],
+"IIRFiltStruct": [
+"word",
+[
+"Direct form I",
+"Direct form I transposed",
+"Direct form II",
+"Direct form II transposed"
+],
+"whole"
+],
+"InputProcessing": [
+"word",
+[
+"Columns as channels (frame based)",
+"Elements as channels (sample based)"
+],
+"whole"
+],
+"LockScale": [
+"yes/no"
+],
+"ScaleValueMode": [
+"word",
+[
+"Specify via input port (g)",
+"Assume all are unity and optimize"
+],
+"whole"
+],
+"ScaleValues": [
+"number",
+"list",
+""
+],
+"a0Flag": [
+"word",
+[
+"None",
+"Warning",
+"Error"
+],
+"whole"
+],
+"accumFracLength": [
+"number",
+"one",
+""
+],
+"accumMode": [
+"word",
+[
+"Same as input",
+"Same as product output",
+"Binary point scaling"
+],
+"whole"
+],
+"accumWordLength": [
+"number",
+"one",
+""
+],
+"allowOverrides": [
+"yes/no"
+],
+"denAccumFracLength": [
+"number",
+"one",
+""
+],
+"denProdOutputFracLength": [
+"number",
+"one",
+""
+],
+"firstCoeffFracLength": [
+"number",
+"one",
+""
+],
+"firstCoeffMode": [
+"word",
+[
+"Same word length as input",
+"Specify word length",
+"Binary point scaling"
+],
+"whole"
+],
+"firstCoeffWordLength": [
+"number",
+"one",
+""
+],
+"memoryFracLength": [
+"number",
+"one",
+""
+],
+"memoryMode": [
+"word",
+[
+"Same as input",
+"Same as accumulator",
+"Binary point scaling"
+],
+"whole"
+],
+"memoryWordLength": [
+"number",
+"one",
+""
+],
+"multiplicandFracLength": [
+"number",
+"one",
+""
+],
+"multiplicandMode": [
+"word",
+[
+"Same as output",
+"Binary point scaling"
+],
+"whole"
+],
+"multiplicandWordLength": [
+"number",
+"one",
+""
+],
+"optimizeScaleValues": [
+"yes/no"
+],
+"outputFracLength": [
+"number",
+"one",
+""
+],
+"outputMode": [
+"word",
+[
+"Same as input",
+"Same as accumulator",
+"Binary point scaling"
+],
+"whole"
+],
+"outputWordLength": [
+"number",
+"one",
+""
+],
+"overflowMode": [
+"yes/no"
+],
+"prodOutputFracLength": [
+"number",
+"one",
+""
+],
+"prodOutputMode": [
+"word",
+[
+"Same as input",
+"Inherit via internal rule",
+"Binary point scaling"
+],
+"whole"
+],
+"prodOutputWordLength": [
+"number",
+"one",
+""
+],
+"roundingMode": [
+"word",
+[
+"Ceiling",
+"Convergent",
+"Floor",
+"Nearest",
+"Round",
+"Simplest",
+"Zero"
+],
+"whole"
+],
+"scaleValueFracLength": [
+"number",
+"one",
+""
+],
+"secondCoeffFracLength": [
+"number",
+"one",
+""
+],
+"secondCoeffMode": [
+"word",
+[
+"Same as numerator",
+"Same word length as numerator",
+"Same word length as input",
+"Binary point scaling"
+],
+"whole"
+],
+"secondCoeffWordLength": [
+"number",
+"one",
+""
+],
+"secondMemoryFracLength": [
+"number",
+"one",
+""
+],
+"stageInputFracLength": [
+"number",
+"one",
+""
+],
+"stageInputMode": [
+"word",
+[
+"Same as input",
+"Binary point scaling"
+],
+"whole"
+],
+"stageInputWordLength": [
+"number",
+"one",
+""
+],
+"stageOutputFracLength": [
+"number",
+"one",
+""
+],
+"stageOutputMode": [
+"word",
+[
+"Same as section input",
+"Binary point scaling"
+],
+"whole"
+],
+"stageOutputWordLength": [
+"number",
+"one",
+""
+]
+},
+"BitClear": {
+"iBit": [
+"number",
+"list",
+""
+]
+},
+"BitConcat": {
+"numInputs": [
+"number",
+"one",
+""
+]
+},
+"BitReduce": {
+"mode": [
+"word",
+[
+"AND",
+"OR",
+"XOR"
+],
+"whole"
+]
+},
+"BitRotate": {
+"N": [
+"number",
+"list",
+""
+],
+"mode": [
+"word",
+[
+"Rotate Left",
+"Rotate Right"
+],
+"whole"
+]
+},
+"BitSet": {
+"iBit": [
+"number",
+"list",
+""
+]
+},
+"BitShift": {
+"N": [
+"number",
+"list",
+""
+],
+"mode": [
+"word",
+[
+"Shift Left Logical",
+"Shift Right Logical",
+"Shift Right Arithmetic"
+],
+"whole"
+]
+},
+"BitSlice": {
+"lidx": [
+"number",
+"list",
+""
+],
+"ridx": [
+"number",
+"list",
+""
+]
+},
+"BitwiseOperator": {
+"BitMask": [
+"number",
+"list",
+""
+],
+"BitMaskRealWorld": [
+"word",
+[
+"Real World Value",
+"Stored Integer"
+],
+"whole"
+],
+"NumInputPorts": [
+"number",
+"list",
+""
+],
+"UseBitMask": [
+"yes/no"
+],
+"logicop": [
+"word",
+[
+"AND",
+"OR",
+"NAND",
+"NOR",
+"XOR",
+"NOT"
+],
+"whole"
+]
+},
+"BusAssignment": {
+"AssignedSignals": [
+"word",
+[
+"signal1",
+"signal2"
+]
+]
+},
+"BusCreator": {
+"Inputs": [
+"free"
+]
+},
+"BusSelector": {
+"OutputAsBus": [
+"yes/no"
+],
+"OutputSignals": [
+"free"
+]
+},
+"CICDecimation": {
+"BPS": [
+"number",
+"one",
+""
+],
+"FLPS": [
+"number",
+"one",
+""
+],
+"M": [
+"number",
+"one",
+""
+],
+"N": [
+"number",
+"one",
+""
+],
+"R": [
+"number",
+"one",
+""
+],
+"RateOptions": [
+"word",
+[
+"Allow multirate processing",
+"Enforce single-rate processing"
+]
+],
+"filtFrom": [
+"word",
+[
+"Dialog parameters"
+]
+],
+"filterInternals": [
+"word",
+[
+"Full precision"
+]
+],
+"filtobj": [
+"free"
+],
+"framing": [
+"word",
+[
+"Maintain input frame rate"
+]
+],
+"ftype": [
+"word",
+[
+"Decimator"
+]
+],
+"launchFVT": [
+"yes/no"
+],
+"outputFracLength": [
+"number",
+"one",
+""
+],
+"outputWordLength": [
+"number",
+"one",
+""
+]
+},
+"CICInterpolation": {
+"BPS": [
+"number",
+"one",
+""
+],
+"FLPS": [
+"number",
+"one",
+""
+],
+"InputProcessing": [
+"word",
+[
+"Columns as channels (frame based)"
+]
+],
+"M": [
+"number",
+"one",
+""
+],
+"N": [
+"number",
+"one",
+""
+],
+"OutputFrames": [
+"yes/no"
+],
+"R": [
+"number",
+"one",
+""
+],
+"filtFrom": [
+"word",
+[
+"Dialog parameters"
+]
+],
+"filterInternals": [
+"word",
+[
+"Full precision"
+]
+],
+"filtobj": [
+"free"
+],
+"framing": [
+"word",
+[
+"Enforce single-rate processing"
+]
+],
+"ftype": [
+"word",
+[
+"Interpolator"
+]
+],
+"launchFVT": [
+"yes/no"
+],
+"outputFracLength": [
+"number",
+"one",
+""
+],
+"outputWordLength": [
+"number",
+"one",
+""
+]
+},
+"CompareToConstant": {
+"OutDataTypeStr": [
+"word",
+[
+"uint8",
+"boolean"
+],
+"whole"
+],
+"ZeroCross": [
+"yes/no"
+],
+"const": [
+"number",
+"list",
+""
+],
+"relop": [
+"free"
+]
+},
+"CompareToZero": {
+"OutDataTypeStr": [
+"word",
+[
+"uint8",
+"boolean"
+],
+"whole"
+],
+"ZeroCross": [
+"yes/no"
+],
+"relop": [
+"free"
+]
+},
+"ComplexToMagnitudeAngle": {
+"ApproximationMethod": [
+"word",
+[
+"CORDIC"
+]
+],
+"NumberOfIterations": [
+"number",
+"one",
+""
+],
+"Output": [
+"word",
+[
+"Magnitude and angle"
+]
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"ScaleReciprocalGainFactor": [
+"yes/no"
+]
+},
+"ComplexToRealImag": {
+"Output": [
+"word",
+[
+"Real",
+"Imag",
+"Real and imag"
+],
+"whole"
+],
+"SampleTime": [
+"number",
+"list",
+""
+]
+},
+"Concatenate": {
+"ConcatenateDimension": [
+"number",
+"one",
+""
+],
+"Mode": [
+"word",
+[
+"Vector",
+"Multidimensional array"
+],
+"whole"
+],
+"NumInputs": [
+"number",
+"list",
+""
+]
+},
+"Constant": {
+"LockScale": [
+"yes/no"
+],
+"OutDataTypeStr": [
+"type"
+],
+"OutMax": [
+"number",
+"one",
+""
+],
+"OutMin": [
+"number",
+"list",
+""
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"Value": [
+"number",
+"list",
+""
+],
+"VectorParams1D": [
+"yes/no"
+]
+},
+"CounterFreeRunning": {
+"NumBits": [
+"number",
+"list",
+""
+],
+"tsamp": [
+"number",
+"one",
+""
+]
+},
+"CounterLimited": {
+"tsamp": [
+"number",
+"one",
+""
+],
+"uplimit": [
+"number",
+"list",
+""
+]
+},
+"DataStoreMemory": {
+"DataStoreName": [
+"word",
+[
+"store"
+]
+],
+"InitialValue": [
+"number",
+"one",
+""
+],
+"OutDataTypeStr": [
+"type"
+]
+},
+"DataStoreRead": {
+"DataStoreName": [
+"word",
+[
+"store"
+]
+],
+"IndexOptions": [
+"word",
+[
+"Index vector (dialog)"
+]
+],
+"Priority": [
+"free"
+]
+},
+"DataStoreWrite": {
+"DataStoreName": [
+"word",
+[
+"store"
+]
+],
+"IndexOptions": [
+"word",
+[
+"Index vector (dialog)"
+]
+],
+"Priority": [
+"free"
+]
+},
+"DataTypeConversion": {
+"ConvertRealWorld": [
+"word",
+[
+"Real World Value (RWV)",
+"Stored Integer (SI)"
+],
+"whole"
+],
+"LockScale": [
+"yes/no"
+],
+"OutDataTypeStr": [
+"type"
+],
+"OutMax": [
+"number",
+"one",
+""
+],
+"OutMin": [
+"number",
+"one",
+""
+],
+"RndMeth": [
+"word",
+[
+"Ceiling",
+"Convergent",
+"Floor",
+"Nearest",
+"Round",
+"Simplest",
+"Zero"
+],
+"whole"
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"SaturateOnIntegerOverflow": [
+"yes/no"
+]
+},
+"DataTypeDuplicate": {
+"NumInputPorts": [
+"number",
+"list",
+""
+]
+},
+"DeadZone": {
+"LinearizeAsGain": [
+"yes/no"
+],
+"LowerValue": [
+"number",
+"list",
+""
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"SaturateOnIntegerOverflow": [
+"yes/no"
+],
+"UpperValue": [
+"number",
+"list",
+""
+],
+"ZeroCross": [
+"yes/no"
+]
+},
+"Delay": {
+"CodeGenStateStorageTypeQualifier": [
+"free"
+],
+"DelayLength": [
+"number",
+"list",
+""
+],
+"DelayLengthSource": [
+"word",
+[
+"Dialog",
+"Input port"
+],
+"whole"
+],
+"DelayLengthUpperLimit": [
+"number",
+"list",
+""
+],
+"DiagnosticForDelayLength": [
+"word",
+[
+"None",
+"Warning",
+"Error"
+],
+"whole"
+],
+"ExternalReset": [
+"word",
+[
+"None",
+"Rising",
+"Falling",
+"Either",
+"Level",
+"Level hold"
+],
+"whole"
+],
+"InitialCondition": [
+"number",
+"list",
+""
+],
+"InitialConditionSource": [
+"word",
+[
+"Dialog",
+"Input port"
+],
+"whole"
+],
+"InputProcessing": [
+"word",
+[
+"Columns as channels (frame based)",
+"Elements as channels (sample based)"
+],
+"whole"
+],
+"PreventDirectFeedthrough": [
+"yes/no"
+],
+"RemoveDelayLengthCheckInGeneratedCode": [
+"yes/no"
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"ShowEnablePort": [
+"yes/no"
+],
+"StateMustResolveToSignalObject": [
+"yes/no"
+],
+"StateName": [
+"free"
+],
+"StateSignalObject": [
+"free"
+],
+"StateStorageClass": [
+"free"
+],
+"UseCircularBuffer": [
+"yes/no"
+]
+},
+"Demux": {
+"DisplayOption": [
+"free"
+],
+"Outputs": [
+"number",
+"list",
+""
+]
+},
+"DetectChange": {
+"InputProcessing": [
+"word",
+[
+"Columns as channels (frame based)",
+"Elements as channels (sample based)"
+],
+"whole"
+],
+"OutDataTypeStr": [
+"word",
+[
+"uint8",
+"boolean"
+],
+"whole"
+],
+"vinit": [
+"number",
+"one",
+""
+]
+},
+"DetectDecrease": {
+"InputProcessing": [
+"word",
+[
+"Columns as channels (frame based)",
+"Elements as channels (sample based)"
+],
+"whole"
+],
+"OutDataTypeStr": [
+"word",
+[
+"uint8",
+"boolean"
+],
+"whole"
+],
+"vinit": [
+"number",
+"one",
+""
+]
+},
+"DetectFallNegative": {
+"InputProcessing": [
+"word",
+[
+"Columns as channels (frame based)",
+"Elements as channels (sample based)"
+],
+"whole"
+],
+"OutDataTypeStr": [
+"word",
+[
+"uint8",
+"boolean"
+],
+"whole"
+],
+"vinit": [
+"number",
+"one",
+""
+]
+},
+"DetectFallNonpositive": {
+"InputProcessing": [
+"word",
+[
+"Columns as channels (frame based)",
+"Elements as channels (sample based)"
+],
+"whole"
+],
+"OutDataTypeStr": [
+"word",
+[
+"uint8",
+"boolean"
+],
+"whole"
+],
+"vinit": [
+"number",
+"one",
+""
+]
+},
+"DetectIncrease": {
+"InputProcessing": [
+"word",
+[
+"Columns as channels (frame based)",
+"Elements as channels (sample based)"
+],
+"whole"
+],
+"OutDataTypeStr": [
+"word",
+[
+"uint8",
+"boolean"
+],
+"whole"
+],
+"vinit": [
+"number",
+"list",
+""
+]
+},
+"DetectRiseNonnegative": {
+"InputProcessing": [
+"word",
+[
+"Columns as channels (frame based)",
+"Elements as channels (sample based)"
+],
+"whole"
+],
+"OutDataTypeStr": [
+"word",
+[
+"uint8",
+"boolean"
+],
+"whole"
+],
+"vinit": [
+"number",
+"one",
+""
+]
+},
+"DetectRisePositive": {
+"InputProcessing": [
+"word",
+[
+"Columns as channels (frame based)",
+"Elements as channels (sample based)",
+"Inherited"
+],
+"whole"
+],
+"OutDataTypeStr": [
+"word",
+[
+"uint8",
+"boolean"
+],
+"whole"
+],
+"vinit": [
+"number",
+"one",
+""
+]
+},
+"DirectLookupND": {
+"DiagnosticForOutOfRangeInput": [
+"word",
+[
+"None",
+"Warning",
+"Error"
+],
+"whole"
+],
+"InputsSelectThisObjectFromTable": [
+"word",
+[
+"Element",
+"Vector",
+"2-D Matrix",
+"Column"
+],
+"whole"
+],
+"NumberOfTableDimensions": [
+"number",
+"one",
+""
+],
+"RemoveProtectionInput": [
+"yes/no"
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"Table": [
+"number",
+"list",
+""
+],
+"TableDataTypeStr": [
+"type"
+]
+},
+"DiscreteFilter": {
+"DenAccumDataTypeStr": [
+"type"
+],
+"DenCoefDataTypeStr": [
+"type"
+],
+"DenCoefMax": [
+"number",
+"one",
+""
+],
+"DenCoefMin": [
+"number",
+"one",
+""
+],
+"DenProductDataTypeStr": [
+"type"
+],
+"Denominator": [
+"number",
+"list",
+""
+],
+"DenominatorSource": [
+"word",
+[
+"Dialog",
+"Input port"
+],
+"whole"
+],
+"ExternalReset": [
+"word",
+[
+"None",
+"Rising",
+"Falling",
+"Either",
+"Level",
+"Level hold"
+],
+"whole"
+],
+"FilterStructure": [
+"word",
+[
+"Direct form I",
+"Direct form I transposed",
+"Direct form II",
+"Direct form II transposed"
+],
+"whole"
+],
+"InitialDenominatorStates": [
+"number",
+"one",
+""
+],
+"InitialStates": [
+"number",
+"one",
+""
+],
+"InitialStatesSource": [
+"word",
+[
+"Dialog",
+"Input port"
+],
+"whole"
+],
+"InputProcessing": [
+"word",
+[
+"Columns as channels (frame based)",
+"Elements as channels (sample based)"
+],
+"whole"
+],
+"LockScale": [
+"yes/no"
+],
+"MultiplicandDataTypeStr": [
+"type"
+],
+"NumAccumDataTypeStr": [
+"type"
+],
+"NumCoefDataTypeStr": [
+"type"
+],
+"NumCoefMax": [
+"number",
+"one",
+""
+],
+"NumCoefMin": [
+"number",
+"one",
+""
+],
+"NumProductDataTypeStr": [
+"type"
+],
+"Numerator": [
+"number",
+"list",
+""
+],
+"NumeratorSource": [
+"word",
+[
+"Dialog",
+"Input port"
+],
+"whole"
+],
+"OutDataTypeStr": [
+"type"
+],
+"OutMax": [
+"number",
+"one",
+""
+],
+"OutMin": [
+"number",
+"one",
+""
+],
+"RndMeth": [
+"word",
+[
+"Ceiling",
+"Convergent",
+"Floor",
+"Nearest",
+"Round",
+"Simplest",
+"Zero"
+],
+"whole"
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"SaturateOnIntegerOverflow": [
+"yes/no"
+],
+"StateDataTypeStr": [
+"type"
+],
+"a0EqualsOne": [
+"yes/no"
+]
+},
+"DiscreteFir": {
+"AccumDataTypeStr": [
+"type"
+],
+"CoefDataTypeStr": [
+"type"
+],
+"CoefMax": [
+"number",
+"one",
+""
+],
+"CoefMin": [
+"number",
+"one",
+""
+],
+"CoefSource": [
+"word",
+[
+"Dialog parameters",
+"Input port"
+],
+"whole"
+],
+"Coefficients": [
+"number",
+"list",
+""
+],
+"ExternalReset": [
+"word",
+[
+"None",
+"Rising",
+"Falling",
+"Either",
+"Level",
+"Level hold"
+],
+"whole"
+],
+"FilterStructure": [
+"word",
+[
+"Direct form",
+"Direct form symmetric",
+"Direct form antisymmetric",
+"Direct form transposed",
+"Lattice MA"
+],
+"whole"
+],
+"InitialStates": [
+"number",
+"list",
+""
+],
+"InputProcessing": [
+"word",
+[
+"Columns as channels (frame based)",
+"Elements as channels (sample based)"
+],
+"whole"
+],
+"LockScale": [
+"yes/no"
+],
+"OutDataTypeStr": [
+"type"
+],
+"OutMax": [
+"number",
+"one",
+""
+],
+"OutMin": [
+"number",
+"one",
+""
+],
+"ProductDataTypeStr": [
+"type"
+],
+"RTWStateStorageTypeQualifier": [
+"free"
+],
+"RndMeth": [
+"word",
+[
+"Ceiling",
+"Convergent",
+"Floor",
+"Nearest",
+"Round",
+"Simplest",
+"Zero"
+],
+"whole"
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"SaturateOnIntegerOverflow": [
+"yes/no"
+],
+"ShowEnablePort": [
+"yes/no"
+],
+"StateDataTypeStr": [
+"type"
+],
+"StateMustResolveToSignalObject": [
+"yes/no"
+],
+"StateName": [
+"free"
+],
+"StateSignalObject": [
+"free"
+],
+"StateStorageClass": [
+"free"
+],
+"TapSumDataTypeStr": [
+"type"
+]
+},
+"DiscreteIntegrator": {
+"ExternalReset": [
+"word",
+[
+"none",
+"rising",
+"falling",
+"either",
+"level",
+"sampled level"
+],
+"whole"
+],
+"IgnoreLimit": [
+"yes/no"
+],
+"InitialCondition": [
+"number",
+"list",
+""
+],
+"InitialConditionSetting": [
+"word",
+[
+"Auto",
+"Output",
+"Compatibility"
+],
+"whole"
+],
+"InitialConditionSource": [
+"word",
+[
+"internal",
+"external"
+],
+"whole"
+],
+"IntegratorMethod": [
+"word",
+[
+"Integration: Forward Euler",
+"Integration: Backward Euler",
+"Integration: Trapezoidal",
+"Accumulation: Forward Euler",
+"Accumulation: Backward Euler",
+"Accumulation: Trapezoidal"
+],
+"whole"
+],
+"LimitOutput": [
+"yes/no"
+],
+"LockScale": [
+"yes/no"
+],
+"LowerSaturationLimit": [
+"number",
+"list",
+""
+],
+"OutDataTypeStr": [
+"type"
+],
+"OutMax": [
+"number",
+"one",
+""
+],
+"OutMin": [
+"number",
+"one",
+""
+],
+"RTWStateStorageTypeQualifier": [
+"free"
+],
+"RndMeth": [
+"word",
+[
+"Ceiling",
+"Convergent",
+"Floor",
+"Nearest",
+"Round",
+"Simplest",
+"Zero"
+],
+"whole"
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"SaturateOnIntegerOverflow": [
+"yes/no"
+],
+"ShowSaturationPort": [
+"yes/no"
+],
+"ShowStatePort": [
+"yes/no"
+],
+"StateMustResolveToSignalObject": [
+"yes/no"
+],
+"StateName": [
+"free"
+],
+"StateSignalObject": [
+"free"
+],
+"StateStorageClass": [
+"free"
+],
+"UpperSaturationLimit": [
+"number",
+"list",
+""
+],
+"gainval": [
+"number",
+"list",
+""
+]
+},
+"DiscretePulseGenerator": {
+"Amplitude": [
+"number",
+"one",
+""
+],
+"NameLocation": [
+"word",
+[
+"bottom",
+"left",
+"top",
+"right"
+],
+"whole"
+],
+"Orientation": [
+"word",
+[
+"right",
+"left",
+"up",
+"down"
+],
+"whole"
+],
+"Period": [
+"number",
+"one",
+""
+],
+"PhaseDelay": [
+"number",
+"one",
+""
+],
+"PulseType": [
+"word",
+[
+"Time based",
+"Sample based"
+],
+"whole"
+],
+"PulseWidth": [
+"number",
+"one",
+""
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"TimeSource": [
+"word",
+[
+"Use simulation time",
+"Use external signal"
+],
+"whole"
+],
+"VectorParams1D": [
+"yes/no"
+]
+},
+"DiscreteTransferFcn": {
+"DenAccumDataTypeStr": [
+"type"
+],
+"DenCoefDataTypeStr": [
+"type"
+],
+"DenCoefMax": [
+"number",
+"one",
+""
+],
+"DenCoefMin": [
+"number",
+"one",
+""
+],
+"DenProductDataTypeStr": [
+"type"
+],
+"Denominator": [
+"number",
+"list",
+""
+],
+"DenominatorSource": [
+"word",
+[
+"Dialog",
+"Input port"
+],
+"whole"
+],
+"ExternalReset": [
+"word",
+[
+"None",
+"Rising",
+"Falling",
+"Either",
+"Level",
+"Level hold"
+],
+"whole"
+],
+"FilterStructure": [
+"word",
+[
+"Direct form I",
+"Direct form I transposed",
+"Direct form II",
+"Direct form II transposed"
+],
+"whole"
+],
+"InitialDenominatorStates": [
+"number",
+"one",
+""
+],
+"InitialStates": [
+"number",
+"one",
+""
+],
+"InitialStatesSource": [
+"word",
+[
+"Dialog",
+"Input port"
+],
+"whole"
+],
+"InputProcessing": [
+"word",
+[
+"Columns as channels (frame based)",
+"Elements as channels (sample based)"
+],
+"whole"
+],
+"LockScale": [
+"yes/no"
+],
+"MultiplicandDataTypeStr": [
+"type"
+],
+"NumAccumDataTypeStr": [
+"type"
+],
+"NumCoefDataTypeStr": [
+"type"
+],
+"NumCoefMax": [
+"number",
+"one",
+""
+],
+"NumCoefMin": [
+"number",
+"one",
+""
+],
+"NumProductDataTypeStr": [
+"type"
+],
+"Numerator": [
+"number",
+"list",
+""
+],
+"NumeratorSource": [
+"word",
+[
+"Dialog",
+"Input port"
+],
+"whole"
+],
+"OutDataTypeStr": [
+"type"
+],
+"OutMax": [
+"number",
+"one",
+""
+],
+"OutMin": [
+"number",
+"one",
+""
+],
+"RndMeth": [
+"word",
+[
+"Ceiling",
+"Convergent",
+"Floor",
+"Nearest",
+"Round",
+"Simplest",
+"Zero"
+],
+"whole"
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"SaturateOnIntegerOverflow": [
+"yes/no"
+],
+"StateDataTypeStr": [
+"type"
+],
+"a0EqualsOne": [
+"yes/no"
+]
+},
+"Downsample": {
+"AllowArbitraryFixedInput": [
+"yes/no"
+],
+"DownsamplingFactor": [
+"number",
+"one",
+""
+],
+"FactorSource": [
+"word",
+[
+"Dialog parameter",
+"Input port"
+],
+"whole"
+],
+"InitialConditions": [
+"number",
+"one",
+""
+],
+"InputProcessing": [
+"word",
+[
+"Columns as channels (frame based)",
+"Elements as channels (sample based)"
+],
+"whole"
+],
+"RateOptions": [
+"word",
+[
+"Enforce single-rate processing",
+"Allow multirate processing"
+],
+"whole"
+],
+"SampleOffset": [
+"number",
+"one",
+""
+]
+},
+"EnablePort": {
+"OutMax": [
+"number",
+"one",
+""
+],
+"OutMin": [
+"number",
+"one",
+""
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"ShowOutputPort": [
+"yes/no"
+],
+"StatesWhenEnabling": [
+"word",
+[
+"held",
+"reset"
+]
+]
+},
+"EnabledOutport": {
+"InitialOutput": [
+"number",
+"one",
+""
+],
+"OutputWhenDisabled": [
+"word",
+[
+"held",
+"reset"
+]
+]
+},
+"ExtractBits": {
+"bitIdxRange": [
+"free"
+],
+"bitsToExtract": [
+"word",
+[
+"Upper half",
+"Lower half",
+"Range starting with most significant bit",
+"Range ending with least significant bit",
+"Range of bits"
+],
+"whole"
+],
+"numBits": [
+"number",
+"list",
+""
+],
+"outScalingMode": [
+"word",
+[
+"Preserve fixed-point scaling",
+"Treat bit field as an integer"
+],
+"whole"
+]
+},
+"FIRDecimation": {
+"AllowArbitraryInputLength": [
+"yes/no"
+],
+"D": [
+"number",
+"one",
+""
+],
+"FilterObject": [
+"free"
+],
+"FilterSource": [
+"word",
+[
+"Dialog parameters",
+"Input port",
+"Filter object",
+"Auto"
+],
+"whole"
+],
+"InputProcessing": [
+"word",
+[
+"Columns as channels (frame based)",
+"Elements as channels (sample based)"
+],
+"whole"
+],
+"LockScale": [
+"yes/no"
+],
+"accumDataTypeStr": [
+"type"
+],
+"accumFracLength": [
+"number",
+"one",
+""
+],
+"accumLastDataTypeStr": [
+"type"
+],
+"accumMode": [
+"word",
+[
+"Inherit via internal rule",
+"Same as product output",
+"Same as input",
+"Binary point scaling",
+"Slope and bias scaling",
+"User-defined"
+],
+"whole"
+],
+"accumWordLength": [
+"number",
+"one",
+""
+],
+"filtStruct": [
+"word",
+[
+"Direct form",
+"Direct form transposed"
+],
+"whole"
+],
+"firstCoeffDataTypeStr": [
+"type"
+],
+"firstCoeffFracLength": [
+"number",
+"one",
+""
+],
+"firstCoeffLastDataTypeStr": [
+"type"
+],
+"firstCoeffMax": [
+"number",
+"one",
+""
+],
+"firstCoeffMin": [
+"number",
+"one",
+""
+],
+"firstCoeffMode": [
+"word",
+[
+"Same word length as input",
+"Specify word length",
+"Binary point scaling",
+"Slope and bias scaling",
+"User-defined"
+],
+"whole"
+],
+"firstCoeffWordLength": [
+"number",
+"one",
+""
+],
+"framing": [
+"word",
+[
+"Enforce single-rate processing",
+"Allow multirate processing"
+],
+"whole"
+],
+"h": [
+"number",
+"list",
+""
+],
+"outputBufInitCond": [
+"number",
+"one",
+""
+],
+"outputDataTypeStr": [
+"type"
+],
+"outputFracLength": [
+"number",
+"one",
+""
+],
+"outputLastDataTypeStr": [
+"type"
+],
+"outputMax": [
+"number",
+"one",
+""
+],
+"outputMin": [
+"number",
+"one",
+""
+],
+"outputMode": [
+"word",
+[
+"Same as accumulator",
+"Same as product output",
+"Same as input",
+"Binary point scaling",
+"Slope and bias scaling",
+"User-defined"
+],
+"whole"
+],
+"outputWordLength": [
+"number",
+"one",
+""
+],
+"overflowMode": [
+"yes/no"
+],
+"prodOutputDataTypeStr": [
+"type"
+],
+"prodOutputFracLength": [
+"number",
+"one",
+""
+],
+"prodOutputLastDataTypeStr": [
+"type"
+],
+"prodOutputMode": [
+"word",
+[
+"Inherit via internal rule",
+"Same as input",
+"Binary point scaling",
+"Slope and bias scaling",
+"User-defined"
+],
+"whole"
+],
+"prodOutputWordLength": [
+"number",
+"one",
+""
+],
+"roundingMode": [
+"word",
+[
+"Ceiling",
+"Convergent",
+"Floor",
+"Nearest",
+"Round",
+"Simplest",
+"Zero"
+],
+"whole"
+]
+},
+"FIRInterpolation": {
+"FilterObject": [
+"free"
+],
+"FilterSource": [
+"word",
+[
+"Dialog parameters",
+"Input port",
+"Filter object",
+"Auto"
+],
+"whole"
+],
+"InputProcessing": [
+"word",
+[
+"Columns as channels (frame based)",
+"Elements as channels (sample based)"
+],
+"whole"
+],
+"L": [
+"number",
+"one",
+""
+],
+"LockScale": [
+"yes/no"
+],
+"accumDataTypeStr": [
+"type"
+],
+"accumFracLength": [
+"number",
+"one",
+""
+],
+"accumLastDataTypeStr": [
+"type"
+],
+"accumMode": [
+"word",
+[
+"Inherit via internal rule",
+"Same as product output",
+"Same as input",
+"Binary point scaling",
+"Slope and bias scaling",
+"User-defined"
+],
+"whole"
+],
+"accumWordLength": [
+"number",
+"one",
+""
+],
+"firstCoeffDataTypeStr": [
+"type"
+],
+"firstCoeffFracLength": [
+"number",
+"one",
+""
+],
+"firstCoeffLastDataTypeStr": [
+"type"
+],
+"firstCoeffMax": [
+"number",
+"one",
+""
+],
+"firstCoeffMin": [
+"number",
+"one",
+""
+],
+"firstCoeffMode": [
+"word",
+[
+"Same word length as input",
+"Specify word length",
+"Binary point scaling",
+"Slope and bias scaling",
+"User-defined"
+],
+"whole"
+],
+"firstCoeffWordLength": [
+"number",
+"one",
+""
+],
+"framing": [
+"word",
+[
+"Enforce single-rate processing",
+"Allow multirate processing"
+],
+"whole"
+],
+"h": [
+"number",
+"list",
+""
+],
+"outputBufInitCond": [
+"number",
+"one",
+""
+],
+"outputDataTypeStr": [
+"type"
+],
+"outputFracLength": [
+"number",
+"one",
+""
+],
+"outputLastDataTypeStr": [
+"type"
+],
+"outputMax": [
+"number",
+"one",
+""
+],
+"outputMin": [
+"number",
+"one",
+""
+],
+"outputMode": [
+"word",
+[
+"Same as accumulator",
+"Same as product output",
+"Same as input",
+"Binary point scaling",
+"Slope and bias scaling",
+"User-defined"
+],
+"whole"
+],
+"outputWordLength": [
+"number",
+"one",
+""
+],
+"overflowMode": [
+"yes/no"
+],
+"prodOutputDataTypeStr": [
+"type"
+],
+"prodOutputFracLength": [
+"number",
+"one",
+""
+],
+"prodOutputLastDataTypeStr": [
+"type"
+],
+"prodOutputMode": [
+"word",
+[
+"Inherit via internal rule",
+"Same as input",
+"Binary point scaling",
+"Slope and bias scaling",
+"User-defined"
+],
+"whole"
+],
+"prodOutputWordLength": [
+"number",
+"one",
+""
+],
+"roundingMode": [
+"word",
+[
+"Ceiling",
+"Convergent",
+"Floor",
+"Nearest",
+"Round",
+"Simplest",
+"Zero"
+],
+"whole"
+]
+},
+"From": {
+"GotoTag": [
+"free"
+],
+"IconDisplay": [
+"free"
+]
+},
+"Gain": {
+"AttributesFormatString": [
+"word",
+[
+"%<foo>"
+]
+],
+"BackgroundColor": [
+"word",
+[
+"[0.1 0.2 0.3]",
+"red"
+]
+],
+"BlockMirror": [
+"yes/no"
+],
+"Description": [
+"free"
+],
+"FontSize": [
+"number",
+"one",
+""
+],
+"FontWeight": [
+"word",
+[
+"light",
+"normal",
+"demi",
+"bold",
+"auto"
+],
+"whole"
+],
+"Gain": [
+"number",
+"list",
+""
+],
+"LockScale": [
+"yes/no"
+],
+"Multiplication": [
+"word",
+[
+"Element-wise(K.*u)",
+"Matrix(K*u)",
+"Matrix(u*K)",
+"Matrix(K*u) (u vector)"
+],
+"whole"
+],
+"NamePlacement": [
+"word",
+[
+"normal",
+"alternate"
+],
+"whole"
+],
+"Orientation": [
+"free"
+],
+"OutDataTypeStr": [
+"type"
+],
+"OutMax": [
+"number",
+"list",
+""
+],
+"OutMin": [
+"number",
+"list",
+""
+],
+"ParamDataTypeStr": [
+"type"
+],
+"ParamMax": [
+"number",
+"list",
+""
+],
+"ParamMin": [
+"number",
+"list",
+""
+],
+"Position": [
+"number",
+"list",
+""
+],
+"RndMeth": [
+"word",
+[
+"Ceiling",
+"Convergent",
+"Floor",
+"Nearest",
+"Round",
+"Simplest",
+"Zero"
+],
+"whole"
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"SaturateOnIntegerOverflow": [
+"yes/no"
+],
+"Tag": [
+"free"
+],
+"ZOrder": [
+"number",
+"one",
+""
+]
+},
+"Goto": {
+"GotoTag": [
+"free"
+],
+"IconDisplay": [
+"free"
+],
+"TagVisibility": [
+"free"
+]
+},
+"HDLCounter": {
+"CountDataType": [
+"word",
+[
+"Unsigned",
+"Signed"
+],
+"whole"
+],
+"CountDirPort": [
+"yes/no"
+],
+"CountEnbPort": [
+"yes/no"
+],
+"CountFracLen": [
+"number",
+"one",
+""
+],
+"CountFrom": [
+"number",
+"one",
+""
+],
+"CountFromType": [
+"word",
+[
+"Initial value",
+"Specify"
+],
+"whole"
+],
+"CountHitOutputPort": [
+"yes/no"
+],
+"CountInit": [
+"number",
+"one",
+""
+],
+"CountLoadPort": [
+"yes/no"
+],
+"CountMax": [
+"number",
+"list",
+""
+],
+"CountResetPort": [
+"yes/no"
+],
+"CountSampTime": [
+"number",
+"one",
+""
+],
+"CountStep": [
+"number",
+"list",
+""
+],
+"CountType": [
+"word",
+[
+"Free running",
+"Count limited",
+"Modulo"
+],
+"whole"
+],
+"CountWordLen": [
+"number",
+"list",
+""
+]
+},
+"HDLFIFO": {
+"dataDim": [
+"number",
+"one",
+""
+],
+"fifo_size": [
+"number",
+"one",
+""
+],
+"mode": [
+"word",
+[
+"Classic",
+"FWFT"
+],
+"whole"
+],
+"pop_msg": [
+"word",
+[
+"Ignore",
+"Warning",
+"Error"
+],
+"whole"
+],
+"push_msg": [
+"word",
+[
+"Ignore",
+"Warning",
+"Error"
+],
+"whole"
+],
+"ratio": [
+"number",
+"one",
+""
+],
+"rst_port": [
+"yes/no"
+],
+"show_empty": [
+"yes/no"
+],
+"show_full": [
+"yes/no"
+],
+"show_num": [
+"yes/no"
+]
+},
+"HDLFIRDecimator": {
+"CoefficientsDataTypeStr": [
+"type"
+],
+"DecimationFactor": [
+"number",
+"one",
+""
+],
+"FilterStructure": [
+"word",
+[
+"Direct form systolic"
+]
+],
+"HDLGlobalReset": [
+"yes/no"
+],
+"LockScale": [
+"yes/no"
+],
+"NumCycles": [
+"number",
+"one",
+""
+],
+"Numerator": [
+"number",
+"list",
+""
+],
+"NumeratorPrototype": [
+"number",
+"list",
+""
+],
+"NumeratorSource": [
+"word",
+[
+"Property"
+]
+],
+"OptimizeSymmCoeff": [
+"yes/no"
+],
+"OutputDataTypeStr": [
+"type"
+],
+"ResetInputPort": [
+"yes/no"
+],
+"SimulateUsing": [
+"word",
+[
+"Code generation"
+]
+],
+"overflowMode": [
+"yes/no"
+],
+"roundingMode": [
+"word",
+[
+"Ceiling",
+"Convergent",
+"Floor",
+"Nearest",
+"Round",
+"Zero"
+]
+]
+},
+"HDLFIRFilter": {
+"CoeffMultiplier": [
+"word",
+[
+"Multiplier"
+]
+],
+"CoeffMultiplierSystolic": [
+"word",
+[
+"Multiplier"
+]
+],
+"CoefficientsDataTypeStr": [
+"type"
+],
+"FilterStructure": [
+"word",
+[
+"Direct form systolic",
+"Direct form transposed",
+"Partly serial systolic"
+]
+],
+"FrameInputSymmOptim": [
+"yes/no"
+],
+"HDLGlobalReset": [
+"yes/no"
+],
+"LockScale": [
+"yes/no"
+],
+"NumCycles": [
+"number",
+"one",
+""
+],
+"NumberOfMultipliers": [
+"number",
+"one",
+""
+],
+"Numerator": [
+"number",
+"list",
+""
+],
+"NumeratorPrototype": [
+"number",
+"list",
+""
+],
+"NumeratorSource": [
+"word",
+[
+"Property"
+]
+],
+"OutputDataTypeStr": [
+"type"
+],
+"ResetInputPort": [
+"yes/no"
+],
+"SerializationOption": [
+"word",
+[
+"Minimum number of cycles between valid input samples"
+]
+],
+"SimulateUsing": [
+"word",
+[
+"Code generation"
+]
+],
+"UseMultForPow2Coeff": [
+"yes/no"
+],
+"overflowMode": [
+"yes/no"
+],
+"roundingMode": [
+"word",
+[
+"Floor"
+]
+]
+},
+"HDLNCO": {
+"AccumulatorDataType": [
+"word",
+[
+"Binary point scaling"
+]
+],
+"AccumulatorFL": [
+"number",
+"one",
+""
+],
+"AccumulatorSigned": [
+"word",
+[
+"yes"
+]
+],
+"AccumulatorWL": [
+"number",
+"one",
+""
+],
+"DitherSource": [
+"word",
+[
+"None",
+"Property"
+]
+],
+"FreqResolution": [
+"number",
+"one",
+""
+],
+"Frequency": [
+"number",
+"one",
+""
+],
+"LUTCompress": [
+"yes/no"
+],
+"NumDitherBits": [
+"number",
+"one",
+""
+],
+"NumQuantizerAccumulatorBits": [
+"number",
+"one",
+""
+],
+"OutputDataType": [
+"word",
+[
+"Binary point scaling"
+]
+],
+"OutputFL": [
+"number",
+"one",
+""
+],
+"OutputSigned": [
+"word",
+[
+"yes"
+]
+],
+"OutputWL": [
+"number",
+"one",
+""
+],
+"OverflowAction": [
+"word",
+[
+"Wrap"
+]
+],
+"PhaseIncrement": [
+"number",
+"one",
+""
+],
+"PhaseIncrementSource": [
+"word",
+[
+"Input port",
+"Property"
+]
+],
+"PhaseOffset": [
+"number",
+"one",
+""
+],
+"PhaseOffsetR": [
+"number",
+"one",
+""
+],
+"PhaseOffsetSource": [
+"word",
+[
+"Input port",
+"Property"
+]
+],
+"PhasePort": [
+"yes/no"
+],
+"PhaseQuantization": [
+"yes/no"
+],
+"ResetAction": [
+"yes/no"
+],
+"RoundingMethod": [
+"word",
+[
+"Floor"
+]
+],
+"SamplesPerFrame": [
+"number",
+"one",
+""
+],
+"SamplingFreq": [
+"number",
+"one",
+""
+],
+"SimulateUsing": [
+"word",
+[
+"Code generation",
+"Interpreted execution"
+]
+],
+"Waveform": [
+"word",
+[
+"Complex exponential",
+"Cosine",
+"Sine",
+"Sine and cosine"
+]
+]
+},
+"HDLRAM": {
+"AddressBits": [
+"number",
+"list",
+""
+],
+"RAMInitialValue": [
+"number",
+"one",
+""
+],
+"RAMType": [
+"word",
+[
+"Dual port",
+"Simple dual port",
+"Single port"
+]
+],
+"WriteOutputValue": [
+"word",
+[
+"New data",
+"Old data"
+]
+]
+},
+"Inport": {
+"BusOutputAsStruct": [
+"yes/no"
+],
+"BusVirtuality": [
+"word",
+[
+"inherit",
+"virtual",
+"nonvirtual"
+],
+"whole"
+],
+"DataMode": [
+"word",
+[
+"inherit",
+"signal",
+"message"
+],
+"whole"
+],
+"Description": [
+"free"
+],
+"ExecSpecEvents": [
+"number",
+"one",
+""
+],
+"IconDisplay": [
+"free"
+],
+"InputConnect": [
+"free"
+],
+"Interpolate": [
+"yes/no"
+],
+"LatchByDelayingOutsideSignal": [
+"yes/no"
+],
+"LatchInputForFeedbackSignals": [
+"yes/no"
+],
+"LockScale": [
+"yes/no"
+],
+"MessageQueueCapacity": [
+"number",
+"one",
+""
+],
+"MessageQueueOverwriting": [
+"yes/no"
+],
+"MessageQueueType": [
+"word",
+[
+"FIFO",
+"LIFO"
+],
+"whole"
+],
+"MessageQueueUseDefaultAttributes": [
+"yes/no"
+],
+"OutDataTypeStr": [
+"type"
+],
+"OutMax": [
+"number",
+"one",
+""
+],
+"OutMin": [
+"number",
+"one",
+""
+],
+"OutputFunctionCall": [
+"yes/no"
+],
+"Port": [
+"number",
+"one",
+""
+],
+"PortDimensions": [
+"number",
+"list",
+""
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"SignalType": [
+"word",
+[
+"auto",
+"real",
+"complex"
+],
+"whole"
+],
+"Tag": [
+"free"
+],
+"Unit": [
+"free"
+],
+"UseBusObject": [
+"yes/no"
+],
+"VarSizeSig": [
+"word",
+[
+"Inherit",
+"No",
+"Yes"
+],
+"whole"
+]
+},
+"InterpolationUsingPrelookup": {
+"DiagnosticForOutOfRangeInput": [
+"word",
+[
+"None",
+"Warning",
+"Error"
+],
+"whole"
+],
+"ExtrapMethod": [
+"word",
+[
+"Clip",
+"Linear"
+],
+"whole"
+],
+"IntermediateResultsDataTypeStr": [
+"type"
+],
+"InternalRulePriority": [
+"word",
+[
+"Speed",
+"Precision"
+],
+"whole"
+],
+"InterpMethod": [
+"word",
+[
+"Flat",
+"Nearest",
+"Linear point-slope",
+"Linear Lagrange"
+],
+"whole"
+],
+"LockScale": [
+"yes/no"
+],
+"LookupTableObject": [
+"free"
+],
+"NumSelectionDims": [
+"number",
+"one",
+""
+],
+"NumberOfTableDimensions": [
+"number",
+"one",
+""
+],
+"OutDataTypeStr": [
+"type"
+],
+"OutMax": [
+"number",
+"list",
+""
+],
+"OutMin": [
+"number",
+"list",
+""
+],
+"RemoveProtectionIndex": [
+"yes/no"
+],
+"RequireIndexFractionAsBus": [
+"yes/no"
+],
+"RndMeth": [
+"word",
+[
+"Ceiling",
+"Convergent",
+"Floor",
+"Nearest",
+"Round",
+"Simplest",
+"Zero"
+],
+"whole"
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"SaturateOnIntegerOverflow": [
+"yes/no"
+],
+"Table": [
+"number",
+"list",
+""
+],
+"TableDataTypeStr": [
+"type"
+],
+"TableMax": [
+"number",
+"list",
+""
+],
+"TableMin": [
+"number",
+"list",
+""
+],
+"TableSource": [
+"word",
+[
+"Dialog",
+"Input port"
+],
+"whole"
+],
+"TableSpecification": [
+"word",
+[
+"Explicit values",
+"Lookup table object"
+],
+"whole"
+],
+"ValidIndexMayReachLast": [
+"yes/no"
+]
+},
+"Interpolation_n-D": {
+"ExtrapMethod": [
+"word",
+[
+"Clip"
+]
+],
+"IntermediateResultsDataTypeStr": [
+"type"
+],
+"InternalRulePriority": [
+"word",
+[
+"Speed"
+]
+],
+"InterpMethod": [
+"word",
+[
+"Flat",
+"Linear point-slope",
+"Nearest"
+]
+],
+"NumberOfTableDimensions": [
+"number",
+"one",
+""
+],
+"OutDataTypeStr": [
+"type"
+],
+"RndMeth": [
+"word",
+[
+"Ceiling",
+"Floor",
+"Nearest",
+"Round",
+"Zero"
+]
+],
+"SaturateOnIntegerOverflow": [
+"yes/no"
+],
+"Table": [
+"number",
+"list",
+""
+],
+"TableDataTypeStr": [
+"type"
+]
+},
+"LogicalOperator": {
+"AllPortsSameDT": [
+"yes/no"
+],
+"IconShape": [
+"free"
+],
+"Inputs": [
+"free"
+],
+"Operator": [
+"word",
+[
+"AND",
+"OR",
+"NAND",
+"NOR",
+"XOR",
+"NXOR",
+"NOT"
+],
+"whole"
+],
+"OutDataTypeStr": [
+"type"
+],
+"SampleTime": [
+"number",
+"list",
+""
+]
+},
+"Lookup1D": {
+"ApplyAccurateEfficientRounding": [
+"yes/no"
+],
+"ApplyFullPrecisionForLinearInterpolation": [
+"yes/no"
+],
+"BeginIndexSearchUsingPreviousIndexResult": [
+"yes/no"
+],
+"BreakpointsForDimension1": [
+"number",
+"list",
+""
+],
+"BreakpointsForDimension10": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension10DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension10FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension10Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension10Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension10Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension11": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension11DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension11FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension11Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension11Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension11Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension12": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension12DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension12FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension12Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension12Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension12Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension13": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension13DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension13FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension13Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension13Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension13Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension14": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension14DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension14FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension14Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension14Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension14Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension15": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension15DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension15FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension15Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension15Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension15Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension16": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension16DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension16FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension16Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension16Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension16Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension17": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension17DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension17FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension17Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension17Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension17Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension18": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension18DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension18FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension18Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension18Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension18Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension19": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension19DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension19FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension19Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension19Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension19Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension1DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension1FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension1Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension1Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension1Source": [
+"word",
+[
+"Dialog",
+"Input port"
+],
+"whole"
+],
+"BreakpointsForDimension1Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension2": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension20": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension20DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension20FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension20Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension20Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension20Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension21": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension21DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension21FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension21Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension21Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension21Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension22": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension22DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension22FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension22Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension22Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension22Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension23": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension23DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension23FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension23Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension23Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension23Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension24": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension24DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension24FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension24Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension24Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension24Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension25": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension25DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension25FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension25Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension25Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension25Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension26": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension26DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension26FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension26Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension26Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension26Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension27": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension27DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension27FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension27Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension27Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension27Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension28": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension28DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension28FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension28Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension28Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension28Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension29": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension29DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension29FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension29Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension29Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension29Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension2DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension2FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension2Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension2Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension2Source": [
+"word",
+[
+"Dialog",
+"Input port"
+],
+"whole"
+],
+"BreakpointsForDimension2Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension3": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension30": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension30DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension30FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension30Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension30Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension30Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension3DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension3FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension3Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension3Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension3Source": [
+"word",
+[
+"Dialog",
+"Input port"
+],
+"whole"
+],
+"BreakpointsForDimension3Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension4": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension4DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension4FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension4Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension4Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension4Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension5": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension5DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension5FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension5Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension5Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension5Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension6": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension6DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension6FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension6Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension6Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension6Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension7": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension7DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension7FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension7Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension7Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension7Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension8": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension8DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension8FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension8Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension8Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension8Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension9": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension9DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension9FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension9Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension9Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension9Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsSpecification": [
+"word",
+[
+"Explicit values",
+"Even spacing",
+"Breakpoint object"
+],
+"whole"
+],
+"DataSpecification": [
+"word",
+[
+"Table and breakpoints",
+"Lookup table object"
+],
+"whole"
+],
+"DiagnosticForOutOfRangeInput": [
+"word",
+[
+"None",
+"Warning",
+"Error"
+],
+"whole"
+],
+"ExtrapMethod": [
+"word",
+[
+"Clip",
+"Linear",
+"Cubic spline"
+],
+"whole"
+],
+"FractionDataTypeStr": [
+"type"
+],
+"IndexSearchMethod": [
+"word",
+[
+"Evenly spaced points",
+"Linear search",
+"Binary search"
+],
+"whole"
+],
+"InputSameDT": [
+"yes/no"
+],
+"IntermediateResultsDataTypeStr": [
+"type"
+],
+"InternalRulePriority": [
+"word",
+[
+"Speed",
+"Precision"
+],
+"whole"
+],
+"InterpMethod": [
+"word",
+[
+"Flat",
+"Nearest",
+"Linear point-slope",
+"Linear Lagrange",
+"Cubic spline",
+"Akima spline",
+"Above"
+],
+"whole"
+],
+"LockScale": [
+"yes/no"
+],
+"LookupTableObject": [
+"free"
+],
+"MaximumIndicesForEachDimension": [
+"number",
+"list",
+""
+],
+"N1": [
+"number",
+"one",
+""
+],
+"N10": [
+"number",
+"one",
+""
+],
+"N11": [
+"number",
+"one",
+""
+],
+"N12": [
+"number",
+"one",
+""
+],
+"N13": [
+"number",
+"one",
+""
+],
+"N14": [
+"number",
+"one",
+""
+],
+"N15": [
+"number",
+"one",
+""
+],
+"N16": [
+"number",
+"one",
+""
+],
+"N17": [
+"number",
+"one",
+""
+],
+"N18": [
+"number",
+"one",
+""
+],
+"N19": [
+"number",
+"one",
+""
+],
+"N2": [
+"number",
+"one",
+""
+],
+"N20": [
+"number",
+"one",
+""
+],
+"N21": [
+"number",
+"one",
+""
+],
+"N22": [
+"number",
+"one",
+""
+],
+"N23": [
+"number",
+"one",
+""
+],
+"N24": [
+"number",
+"one",
+""
+],
+"N25": [
+"number",
+"one",
+""
+],
+"N26": [
+"number",
+"one",
+""
+],
+"N27": [
+"number",
+"one",
+""
+],
+"N28": [
+"number",
+"one",
+""
+],
+"N29": [
+"number",
+"one",
+""
+],
+"N3": [
+"number",
+"one",
+""
+],
+"N30": [
+"number",
+"one",
+""
+],
+"N4": [
+"number",
+"one",
+""
+],
+"N5": [
+"number",
+"one",
+""
+],
+"N6": [
+"number",
+"one",
+""
+],
+"N7": [
+"number",
+"one",
+""
+],
+"N8": [
+"number",
+"one",
+""
+],
+"N9": [
+"number",
+"one",
+""
+],
+"NumberOfTableDimensions": [
+"number",
+"one",
+""
+],
+"OutDataTypeStr": [
+"type"
+],
+"OutMax": [
+"number",
+"one",
+""
+],
+"OutMin": [
+"number",
+"one",
+""
+],
+"RemoveProtectionInput": [
+"yes/no"
+],
+"RndMeth": [
+"word",
+[
+"Ceiling",
+"Convergent",
+"Floor",
+"Nearest",
+"Round",
+"Simplest",
+"Zero"
+],
+"whole"
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"SaturateOnIntegerOverflow": [
+"yes/no"
+],
+"SupportTunableSize": [
+"yes/no"
+],
+"SupportTunableTableSize": [
+"yes/no"
+],
+"Table": [
+"number",
+"list",
+""
+],
+"TableDataTypeStr": [
+"type"
+],
+"TableMax": [
+"number",
+"one",
+""
+],
+"TableMin": [
+"number",
+"one",
+""
+],
+"TableSource": [
+"word",
+[
+"Dialog",
+"Input port"
+],
+"whole"
+],
+"UseLastTableValue": [
+"yes/no"
+],
+"UseOneInputPortForAllInputData": [
+"yes/no"
+]
+},
+"Lookup2D": {
+"ApplyAccurateEfficientRounding": [
+"yes/no"
+],
+"ApplyFullPrecisionForLinearInterpolation": [
+"yes/no"
+],
+"BeginIndexSearchUsingPreviousIndexResult": [
+"yes/no"
+],
+"BreakpointsForDimension1": [
+"number",
+"list",
+""
+],
+"BreakpointsForDimension10": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension10DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension10FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension10Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension10Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension10Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension11": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension11DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension11FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension11Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension11Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension11Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension12": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension12DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension12FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension12Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension12Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension12Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension13": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension13DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension13FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension13Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension13Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension13Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension14": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension14DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension14FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension14Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension14Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension14Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension15": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension15DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension15FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension15Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension15Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension15Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension16": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension16DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension16FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension16Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension16Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension16Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension17": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension17DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension17FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension17Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension17Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension17Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension18": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension18DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension18FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension18Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension18Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension18Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension19": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension19DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension19FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension19Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension19Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension19Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension1DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension1FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension1Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension1Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension1Source": [
+"word",
+[
+"Dialog",
+"Input port"
+],
+"whole"
+],
+"BreakpointsForDimension1Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension2": [
+"number",
+"list",
+""
+],
+"BreakpointsForDimension20": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension20DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension20FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension20Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension20Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension20Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension21": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension21DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension21FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension21Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension21Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension21Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension22": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension22DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension22FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension22Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension22Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension22Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension23": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension23DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension23FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension23Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension23Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension23Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension24": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension24DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension24FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension24Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension24Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension24Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension25": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension25DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension25FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension25Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension25Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension25Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension26": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension26DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension26FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension26Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension26Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension26Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension27": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension27DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension27FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension27Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension27Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension27Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension28": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension28DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension28FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension28Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension28Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension28Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension29": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension29DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension29FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension29Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension29Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension29Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension2DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension2FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension2Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension2Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension2Source": [
+"word",
+[
+"Dialog",
+"Input port"
+],
+"whole"
+],
+"BreakpointsForDimension2Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension3": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension30": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension30DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension30FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension30Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension30Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension30Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension3DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension3FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension3Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension3Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension3Source": [
+"word",
+[
+"Dialog",
+"Input port"
+],
+"whole"
+],
+"BreakpointsForDimension3Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension4": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension4DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension4FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension4Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension4Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension4Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension5": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension5DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension5FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension5Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension5Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension5Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension6": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension6DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension6FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension6Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension6Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension6Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension7": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension7DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension7FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension7Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension7Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension7Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension8": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension8DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension8FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension8Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension8Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension8Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension9": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension9DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension9FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension9Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension9Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension9Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsSpecification": [
+"word",
+[
+"Explicit values",
+"Even spacing",
+"Breakpoint object"
+],
+"whole"
+],
+"DataSpecification": [
+"word",
+[
+"Table and breakpoints",
+"Lookup table object"
+],
+"whole"
+],
+"DiagnosticForOutOfRangeInput": [
+"word",
+[
+"None",
+"Warning",
+"Error"
+],
+"whole"
+],
+"ExtrapMethod": [
+"word",
+[
+"Clip",
+"Linear",
+"Cubic spline"
+],
+"whole"
+],
+"FractionDataTypeStr": [
+"type"
+],
+"IndexSearchMethod": [
+"word",
+[
+"Evenly spaced points",
+"Linear search",
+"Binary search"
+],
+"whole"
+],
+"InputSameDT": [
+"yes/no"
+],
+"IntermediateResultsDataTypeStr": [
+"type"
+],
+"InternalRulePriority": [
+"word",
+[
+"Speed",
+"Precision"
+],
+"whole"
+],
+"InterpMethod": [
+"word",
+[
+"Flat",
+"Nearest",
+"Linear point-slope",
+"Linear Lagrange",
+"Cubic spline",
+"Akima spline"
+],
+"whole"
+],
+"LockScale": [
+"yes/no"
+],
+"LookupTableObject": [
+"free"
+],
+"MaximumIndicesForEachDimension": [
+"number",
+"list",
+""
+],
+"N1": [
+"number",
+"one",
+""
+],
+"N10": [
+"number",
+"one",
+""
+],
+"N11": [
+"number",
+"one",
+""
+],
+"N12": [
+"number",
+"one",
+""
+],
+"N13": [
+"number",
+"one",
+""
+],
+"N14": [
+"number",
+"one",
+""
+],
+"N15": [
+"number",
+"one",
+""
+],
+"N16": [
+"number",
+"one",
+""
+],
+"N17": [
+"number",
+"one",
+""
+],
+"N18": [
+"number",
+"one",
+""
+],
+"N19": [
+"number",
+"one",
+""
+],
+"N2": [
+"number",
+"one",
+""
+],
+"N20": [
+"number",
+"one",
+""
+],
+"N21": [
+"number",
+"one",
+""
+],
+"N22": [
+"number",
+"one",
+""
+],
+"N23": [
+"number",
+"one",
+""
+],
+"N24": [
+"number",
+"one",
+""
+],
+"N25": [
+"number",
+"one",
+""
+],
+"N26": [
+"number",
+"one",
+""
+],
+"N27": [
+"number",
+"one",
+""
+],
+"N28": [
+"number",
+"one",
+""
+],
+"N29": [
+"number",
+"one",
+""
+],
+"N3": [
+"number",
+"one",
+""
+],
+"N30": [
+"number",
+"one",
+""
+],
+"N4": [
+"number",
+"one",
+""
+],
+"N5": [
+"number",
+"one",
+""
+],
+"N6": [
+"number",
+"one",
+""
+],
+"N7": [
+"number",
+"one",
+""
+],
+"N8": [
+"number",
+"one",
+""
+],
+"N9": [
+"number",
+"one",
+""
+],
+"NumberOfTableDimensions": [
+"number",
+"one",
+""
+],
+"OutDataTypeStr": [
+"type"
+],
+"OutMax": [
+"number",
+"one",
+""
+],
+"OutMin": [
+"number",
+"one",
+""
+],
+"RemoveProtectionInput": [
+"yes/no"
+],
+"RndMeth": [
+"word",
+[
+"Ceiling",
+"Convergent",
+"Floor",
+"Nearest",
+"Round",
+"Simplest",
+"Zero"
+],
+"whole"
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"SaturateOnIntegerOverflow": [
+"yes/no"
+],
+"SupportTunableSize": [
+"yes/no"
+],
+"SupportTunableTableSize": [
+"yes/no"
+],
+"Table": [
+"number",
+"list",
+""
+],
+"TableDataTypeStr": [
+"type"
+],
+"TableMax": [
+"number",
+"one",
+""
+],
+"TableMin": [
+"number",
+"one",
+""
+],
+"TableSource": [
+"word",
+[
+"Dialog",
+"Input port"
+],
+"whole"
+],
+"UseLastTableValue": [
+"yes/no"
+],
+"UseOneInputPortForAllInputData": [
+"yes/no"
+]
+},
+"LookupND": {
+"ApplyAccurateEfficientRounding": [
+"yes/no"
+],
+"ApplyFullPrecisionForLinearInterpolation": [
+"yes/no"
+],
+"BeginIndexSearchUsingPreviousIndexResult": [
+"yes/no"
+],
+"BreakpointsForDimension1": [
+"number",
+"list",
+""
+],
+"BreakpointsForDimension10": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension10DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension10FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension10Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension10Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension10Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension11": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension11DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension11FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension11Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension11Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension11Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension12": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension12DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension12FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension12Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension12Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension12Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension13": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension13DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension13FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension13Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension13Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension13Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension14": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension14DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension14FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension14Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension14Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension14Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension15": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension15DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension15FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension15Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension15Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension15Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension16": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension16DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension16FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension16Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension16Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension16Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension17": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension17DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension17FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension17Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension17Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension17Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension18": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension18DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension18FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension18Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension18Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension18Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension19": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension19DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension19FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension19Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension19Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension19Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension1DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension1FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension1Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension1Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension1Source": [
+"word",
+[
+"Dialog",
+"Input port"
+],
+"whole"
+],
+"BreakpointsForDimension1Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension2": [
+"number",
+"list",
+""
+],
+"BreakpointsForDimension20": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension20DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension20FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension20Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension20Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension20Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension21": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension21DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension21FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension21Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension21Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension21Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension22": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension22DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension22FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension22Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension22Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension22Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension23": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension23DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension23FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension23Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension23Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension23Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension24": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension24DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension24FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension24Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension24Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension24Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension25": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension25DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension25FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension25Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension25Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension25Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension26": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension26DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension26FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension26Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension26Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension26Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension27": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension27DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension27FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension27Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension27Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension27Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension28": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension28DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension28FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension28Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension28Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension28Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension29": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension29DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension29FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension29Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension29Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension29Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension2DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension2FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension2Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension2Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension2Source": [
+"word",
+[
+"Dialog",
+"Input port"
+],
+"whole"
+],
+"BreakpointsForDimension2Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension3": [
+"number",
+"list",
+""
+],
+"BreakpointsForDimension30": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension30DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension30FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension30Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension30Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension30Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension3DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension3FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension3Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension3Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension3Source": [
+"word",
+[
+"Dialog",
+"Input port"
+],
+"whole"
+],
+"BreakpointsForDimension3Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension4": [
+"number",
+"list",
+""
+],
+"BreakpointsForDimension4DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension4FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension4Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension4Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension4Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension5": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension5DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension5FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension5Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension5Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension5Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension6": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension6DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension6FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension6Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension6Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension6Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension7": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension7DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension7FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension7Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension7Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension7Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension8": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension8DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension8FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension8Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension8Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension8Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension9": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension9DataTypeStr": [
+"type"
+],
+"BreakpointsForDimension9FirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension9Max": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension9Min": [
+"number",
+"one",
+""
+],
+"BreakpointsForDimension9Spacing": [
+"number",
+"one",
+""
+],
+"BreakpointsSpecification": [
+"word",
+[
+"Explicit values",
+"Even spacing"
+],
+"whole"
+],
+"DataSpecification": [
+"word",
+[
+"Table and breakpoints",
+"Lookup table object"
+],
+"whole"
+],
+"DiagnosticForOutOfRangeInput": [
+"word",
+[
+"None",
+"Warning",
+"Error"
+],
+"whole"
+],
+"ExtrapMethod": [
+"word",
+[
+"Clip",
+"Linear",
+"Cubic spline"
+],
+"whole"
+],
+"FractionDataTypeStr": [
+"type"
+],
+"IndexSearchMethod": [
+"word",
+[
+"Evenly spaced points",
+"Linear search",
+"Binary search"
+],
+"whole"
+],
+"InputSameDT": [
+"yes/no"
+],
+"IntermediateResultsDataTypeStr": [
+"type"
+],
+"InternalRulePriority": [
+"word",
+[
+"Speed",
+"Precision"
+],
+"whole"
+],
+"InterpMethod": [
+"word",
+[
+"Flat",
+"Nearest",
+"Linear point-slope",
+"Linear Lagrange",
+"Cubic spline",
+"Akima spline"
+],
+"whole"
+],
+"LockScale": [
+"yes/no"
+],
+"LookupTableObject": [
+"free"
+],
+"MaximumIndicesForEachDimension": [
+"number",
+"list",
+""
+],
+"N1": [
+"number",
+"one",
+""
+],
+"N10": [
+"number",
+"one",
+""
+],
+"N11": [
+"number",
+"one",
+""
+],
+"N12": [
+"number",
+"one",
+""
+],
+"N13": [
+"number",
+"one",
+""
+],
+"N14": [
+"number",
+"one",
+""
+],
+"N15": [
+"number",
+"one",
+""
+],
+"N16": [
+"number",
+"one",
+""
+],
+"N17": [
+"number",
+"one",
+""
+],
+"N18": [
+"number",
+"one",
+""
+],
+"N19": [
+"number",
+"one",
+""
+],
+"N2": [
+"number",
+"one",
+""
+],
+"N20": [
+"number",
+"one",
+""
+],
+"N21": [
+"number",
+"one",
+""
+],
+"N22": [
+"number",
+"one",
+""
+],
+"N23": [
+"number",
+"one",
+""
+],
+"N24": [
+"number",
+"one",
+""
+],
+"N25": [
+"number",
+"one",
+""
+],
+"N26": [
+"number",
+"one",
+""
+],
+"N27": [
+"number",
+"one",
+""
+],
+"N28": [
+"number",
+"one",
+""
+],
+"N29": [
+"number",
+"one",
+""
+],
+"N3": [
+"number",
+"one",
+""
+],
+"N30": [
+"number",
+"one",
+""
+],
+"N4": [
+"number",
+"one",
+""
+],
+"N5": [
+"number",
+"one",
+""
+],
+"N6": [
+"number",
+"one",
+""
+],
+"N7": [
+"number",
+"one",
+""
+],
+"N8": [
+"number",
+"one",
+""
+],
+"N9": [
+"number",
+"one",
+""
+],
+"NumberOfTableDimensions": [
+"number",
+"one",
+""
+],
+"OutDataTypeStr": [
+"type"
+],
+"OutMax": [
+"number",
+"one",
+""
+],
+"OutMin": [
+"number",
+"one",
+""
+],
+"RemoveProtectionInput": [
+"yes/no"
+],
+"RndMeth": [
+"word",
+[
+"Ceiling",
+"Convergent",
+"Floor",
+"Nearest",
+"Round",
+"Simplest",
+"Zero"
+],
+"whole"
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"SaturateOnIntegerOverflow": [
+"yes/no"
+],
+"SupportTunableSize": [
+"yes/no"
+],
+"SupportTunableTableSize": [
+"yes/no"
+],
+"Table": [
+"number",
+"list",
+""
+],
+"TableDataTypeStr": [
+"type"
+],
+"TableMax": [
+"number",
+"one",
+""
+],
+"TableMin": [
+"number",
+"one",
+""
+],
+"TableSource": [
+"word",
+[
+"Dialog",
+"Input port"
+],
+"whole"
+],
+"UseLastTableValue": [
+"yes/no"
+],
+"UseOneInputPortForAllInputData": [
+"yes/no"
+]
+},
+"MagnitudeAngleToComplex": {
+"ApproximationMethod": [
+"word",
+[
+"CORDIC"
+]
+],
+"Input": [
+"word",
+[
+"Magnitude and angle"
+]
+],
+"NumberOfIterations": [
+"number",
+"one",
+""
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"ScaleReciprocalGainFactor": [
+"yes/no"
+]
+},
+"ManualSwitch": {
+"SampleTime": [
+"number",
+"list",
+""
+],
+"sw": [
+"number",
+"one",
+""
+]
+},
+"Math": {
+"Operator": [
+"word",
+[
+"exp",
+"log",
+"2^u",
+"10^u",
+"log10",
+"magnitude^2",
+"square",
+"pow",
+"conj",
+"reciprocal",
+"hypot",
+"rem",
+"mod",
+"transpose",
+"hermitian"
+],
+"whole"
+],
+"OutDataTypeStr": [
+"type"
+],
+"OutMax": [
+"number",
+"one",
+""
+],
+"OutMin": [
+"number",
+"one",
+""
+],
+"OutputSignalType": [
+"word",
+[
+"auto",
+"real",
+"complex"
+],
+"whole"
+],
+"RndMeth": [
+"word",
+[
+"Ceiling",
+"Convergent",
+"Floor",
+"Nearest",
+"Round",
+"Simplest",
+"Zero"
+],
+"whole"
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"SaturateOnIntegerOverflow": [
+"yes/no"
+]
+},
+"MinMax": {
+"CollapseDim": [
+"number",
+"one",
+""
+],
+"CollapseMode": [
+"word",
+[
+"All dimensions",
+"Specified dimension"
+],
+"whole"
+],
+"Function": [
+"word",
+[
+"min",
+"max"
+],
+"whole"
+],
+"InputSameDT": [
+"yes/no"
+],
+"Inputs": [
+"free"
+],
+"LockScale": [
+"yes/no"
+],
+"OutDataTypeStr": [
+"type"
+],
+"OutMax": [
+"number",
+"one",
+""
+],
+"OutMin": [
+"number",
+"one",
+""
+],
+"RndMeth": [
+"word",
+[
+"Ceiling",
+"Convergent",
+"Floor",
+"Nearest",
+"Round",
+"Simplest",
+"Zero"
+],
+"whole"
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"SaturateOnIntegerOverflow": [
+"yes/no"
+],
+"ZeroCross": [
+"yes/no"
+]
+},
+"MultiportSwitch": {
+"AllowDiffInputSizes": [
+"yes/no"
+],
+"DataPortForDefault": [
+"word",
+[
+"Last data port",
+"Additional data port"
+],
+"whole"
+],
+"DataPortIndices": [
+"free"
+],
+"DataPortOrder": [
+"word",
+[
+"Zero-based contiguous",
+"One-based contiguous",
+"Specify indices"
+],
+"whole"
+],
+"DiagnosticForDefault": [
+"word",
+[
+"None",
+"Warning",
+"Error"
+],
+"whole"
+],
+"InputSameDT": [
+"yes/no"
+],
+"Inputs": [
+"free"
+],
+"LockScale": [
+"yes/no"
+],
+"OutDataTypeStr": [
+"type"
+],
+"OutMax": [
+"number",
+"one",
+""
+],
+"OutMin": [
+"number",
+"one",
+""
+],
+"RndMeth": [
+"word",
+[
+"Ceiling",
+"Convergent",
+"Floor",
+"Nearest",
+"Round",
+"Simplest",
+"Zero"
+],
+"whole"
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"SaturateOnIntegerOverflow": [
+"yes/no"
+]
+},
+"Mux": {
+"DisplayOption": [
+"free"
+],
+"Inputs": [
+"free"
+]
+},
+"Outport": {
+"BusOutputAsStruct": [
+"yes/no"
+],
+"BusVirtuality": [
+"word",
+[
+"inherit",
+"virtual",
+"nonvirtual"
+],
+"whole"
+],
+"DataMode": [
+"word",
+[
+"inherit",
+"signal",
+"message"
+],
+"whole"
+],
+"EnsureOutportIsVirtual": [
+"yes/no"
+],
+"IconDisplay": [
+"free"
+],
+"InitialOutput": [
+"number",
+"list",
+""
+],
+"LockScale": [
+"yes/no"
+],
+"MustResolveToSignalObject": [
+"yes/no"
+],
+"OutDataTypeStr": [
+"type"
+],
+"OutMax": [
+"number",
+"list",
+""
+],
+"OutMin": [
+"number",
+"list",
+""
+],
+"OutputFunctionCall": [
+"yes/no"
+],
+"OutputWhenDisabled": [
+"word",
+[
+"held",
+"reset"
+],
+"whole"
+],
+"OutputWhenUnConnected": [
+"yes/no"
+],
+"OutputWhenUnconnectedValue": [
+"number",
+"list",
+""
+],
+"Port": [
+"number",
+"one",
+""
+],
+"PortDimensions": [
+"number",
+"list",
+""
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"SignalName": [
+"free"
+],
+"SignalObject": [
+"free"
+],
+"SignalType": [
+"word",
+[
+"auto",
+"real",
+"complex"
+],
+"whole"
+],
+"StorageClass": [
+"free"
+],
+"Unit": [
+"free"
+],
+"UseBusObject": [
+"yes/no"
+],
+"VarSizeSig": [
+"word",
+[
+"Inherit",
+"No",
+"Yes"
+],
+"whole"
+],
+"VectorParamsAs1DForOutWhenUnconnected": [
+"yes/no"
+]
+},
+"PreLookup": {
+"BreakpointsData": [
+"number",
+"list",
+""
+],
+"BreakpointsSpecification": [
+"word",
+[
+"Explicit values",
+"Even spacing",
+"Breakpoint object"
+],
+"whole"
+],
+"ExtrapMethod": [
+"word",
+[
+"Clip",
+"Linear"
+],
+"whole"
+],
+"FractionDataTypeStr": [
+"type"
+],
+"IndexDataTypeStr": [
+"type"
+],
+"RndMeth": [
+"word",
+[
+"Ceiling",
+"Convergent",
+"Floor",
+"Nearest",
+"Round",
+"Simplest",
+"Zero"
+],
+"whole"
+],
+"UseLastBreakpoint": [
+"yes/no"
+]
+},
+"Prelookup": {
+"BeginIndexSearchUsingPreviousIndexResult": [
+"yes/no"
+],
+"BreakpointDataTypeStr": [
+"type"
+],
+"BreakpointMax": [
+"number",
+"list",
+""
+],
+"BreakpointMin": [
+"number",
+"list",
+""
+],
+"BreakpointObject": [
+"free"
+],
+"BreakpointsData": [
+"number",
+"list",
+""
+],
+"BreakpointsDataSource": [
+"word",
+[
+"Dialog",
+"Input port"
+],
+"whole"
+],
+"BreakpointsFirstPoint": [
+"number",
+"one",
+""
+],
+"BreakpointsNumPoints": [
+"number",
+"one",
+""
+],
+"BreakpointsSpacing": [
+"number",
+"one",
+""
+],
+"BreakpointsSpecification": [
+"word",
+[
+"Explicit values",
+"Even spacing",
+"Breakpoint object"
+],
+"whole"
+],
+"DiagnosticForOutOfRangeInput": [
+"word",
+[
+"None",
+"Warning",
+"Error"
+],
+"whole"
+],
+"ExtrapMethod": [
+"word",
+[
+"Clip",
+"Linear"
+],
+"whole"
+],
+"FractionDataTypeStr": [
+"type"
+],
+"IndexDataTypeStr": [
+"type"
+],
+"IndexSearchMethod": [
+"word",
+[
+"Evenly spaced points",
+"Linear search",
+"Binary search"
+],
+"whole"
+],
+"LockScale": [
+"yes/no"
+],
+"OutputSelection": [
+"word",
+[
+"Index and fraction",
+"Index and fraction as bus",
+"Index only"
+],
+"whole"
+],
+"RemoveProtectionInput": [
+"yes/no"
+],
+"RndMeth": [
+"word",
+[
+"Ceiling",
+"Convergent",
+"Floor",
+"Nearest",
+"Round",
+"Simplest",
+"Zero"
+],
+"whole"
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"UseLastBreakpoint": [
+"yes/no"
+]
+},
+"Product": {
+"CollapseDim": [
+"number",
+"one",
+""
+],
+"CollapseMode": [
+"word",
+[
+"All dimensions",
+"Specified dimension"
+],
+"whole"
+],
+"InputSameDT": [
+"yes/no"
+],
+"Inputs": [
+"free"
+],
+"LockScale": [
+"yes/no"
+],
+"Multiplication": [
+"word",
+[
+"Element-wise(.*)",
+"Matrix(*)"
+],
+"whole"
+],
+"OutDataTypeStr": [
+"type"
+],
+"OutMax": [
+"number",
+"one",
+""
+],
+"OutMin": [
+"number",
+"one",
+""
+],
+"RndMeth": [
+"word",
+[
+"Ceiling",
+"Convergent",
+"Floor",
+"Nearest",
+"Round",
+"Simplest",
+"Zero"
+],
+"whole"
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"SaturateOnIntegerOverflow": [
+"yes/no"
+]
+},
+"PulseGenerator": {
+"Amplitude": [
+"number",
+"one",
+""
+],
+"NameLocation": [
+"word",
+[
+"bottom",
+"left",
+"top",
+"right"
+],
+"whole"
+],
+"Orientation": [
+"word",
+[
+"right",
+"left",
+"up",
+"down"
+],
+"whole"
+],
+"Period": [
+"number",
+"one",
+""
+],
+"PhaseDelay": [
+"number",
+"one",
+""
+],
+"PulseType": [
+"word",
+[
+"Time based",
+"Sample based"
+],
+"whole"
+],
+"PulseWidth": [
+"number",
+"one",
+""
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"TimeSource": [
+"word",
+[
+"Use simulation time",
+"Use external signal"
+],
+"whole"
+],
+"VectorParams1D": [
+"yes/no"
+]
+},
+"Ramp": {
+"InitialOutput": [
+"number",
+"one",
+""
+],
+"NameLocation": [
+"word",
+[
+"bottom",
+"left",
+"top",
+"right"
+],
+"whole"
+],
+"Orientation": [
+"word",
+[
+"right",
+"left",
+"up",
+"down"
+],
+"whole"
+],
+"VectorParams1D": [
+"yes/no"
+],
+"X0": [
+"number",
+"one",
+""
+],
+"slope": [
+"number",
+"one",
+""
+],
+"start": [
+"number",
+"one",
+""
+]
+},
+"RateLimiter": {
+"FallingSlewLimit": [
+"number",
+"list",
+""
+],
+"InitialCondition": [
+"number",
+"list",
+""
+],
+"LinearizeAsGain": [
+"yes/no"
+],
+"RisingSlewLimit": [
+"number",
+"list",
+""
+],
+"SampleTimeMode": [
+"word",
+[
+"continuous",
+"inherited"
+],
+"whole"
+]
+},
+"RateTransition": {
+"Deterministic": [
+"yes/no"
+],
+"InitialCondition": [
+"number",
+"one",
+""
+],
+"Integrity": [
+"yes/no"
+],
+"OutPortSampleTime": [
+"number",
+"list",
+""
+],
+"OutPortSampleTimeMultiple": [
+"number",
+"one",
+""
+],
+"OutPortSampleTimeOpt": [
+"word",
+[
+"Inherit",
+"Multiple of input port sample time",
+"Specify"
+]
+]
+},
+"RealImagToComplex": {
+"ConstantPart": [
+"number",
+"one",
+""
+],
+"Input": [
+"word",
+[
+"Real",
+"Imag",
+"Real and imag"
+],
+"whole"
+],
+"SampleTime": [
+"number",
+"list",
+""
+]
+},
+"RelationalOperator": {
+"InputSameDT": [
+"yes/no"
+],
+"Operator": [
+"word",
+[
+"==",
+"~=",
+"<",
+"<=",
+">=",
+">",
+"isInf",
+"isNaN",
+"isFinite"
+],
+"whole"
+],
+"OutDataTypeStr": [
+"type"
+],
+"RndMeth": [
+"word",
+[
+"Ceiling",
+"Convergent",
+"Floor",
+"Nearest",
+"Round",
+"Simplest",
+"Zero"
+],
+"whole"
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"ZeroCross": [
+"yes/no"
+]
+},
+"Relay": {
+"OffOutputValue": [
+"number",
+"list",
+""
+],
+"OffSwitchValue": [
+"number",
+"list",
+""
+],
+"OnOutputValue": [
+"number",
+"list",
+""
+],
+"OnSwitchValue": [
+"number",
+"list",
+""
+],
+"OutDataTypeStr": [
+"type"
+],
+"ZeroCross": [
+"yes/no"
+]
+},
+"Repeat": {
+"FactorSource": [
+"word",
+[
+"Dialog parameter",
+"Input port"
+],
+"whole"
+],
+"InputProcessing": [
+"word",
+[
+"Columns as channels (frame based)",
+"Elements as channels (sample based)"
+],
+"whole"
+],
+"N": [
+"number",
+"one",
+""
+],
+"Nmax": [
+"number",
+"one",
+""
+],
+"RateOptions": [
+"word",
+[
+"Enforce single-rate processing",
+"Allow multirate processing"
+],
+"whole"
+],
+"ic": [
+"number",
+"one",
+""
+],
+"mode": [
+"word",
+[
+"Unused parameter value",
+"Maintain input frame size",
+"Maintain input frame rate"
+],
+"whole"
+]
+},
+"RepeatingSequenceInterpolated": {
+"LockScale": [
+"yes/no"
+],
+"LookUpMeth": [
+"word",
+[
+"Interpolation-Use End Values",
+"Use Input Nearest",
+"Use Input Below",
+"Use Input Above"
+],
+"whole"
+],
+"NameLocation": [
+"word",
+[
+"bottom",
+"left",
+"top",
+"right"
+],
+"whole"
+],
+"Orientation": [
+"word",
+[
+"right",
+"left",
+"up",
+"down"
+],
+"whole"
+],
+"OutDataTypeStr": [
+"type"
+],
+"OutMax": [
+"number",
+"list",
+""
+],
+"OutMin": [
+"number",
+"list",
+""
+],
+"OutValues": [
+"number",
+"list",
+""
+],
+"TimeValues": [
+"number",
+"list",
+""
+],
+"tsamp": [
+"number",
+"one",
+""
+]
+},
+"RepeatingSequenceStair": {
+"LockScale": [
+"yes/no"
+],
+"NameLocation": [
+"word",
+[
+"bottom",
+"left",
+"top",
+"right"
+],
+"whole"
+],
+"Orientation": [
+"word",
+[
+"right",
+"left",
+"up",
+"down"
+],
+"whole"
+],
+"OutDataTypeStr": [
+"type"
+],
+"OutMax": [
+"number",
+"list",
+""
+],
+"OutMin": [
+"number",
+"list",
+""
+],
+"OutValues": [
+"number",
+"list",
+""
+],
+"tsamp": [
+"number",
+"one",
+""
+]
+},
+"Reshape": {
+"OutputDimensionality": [
+"word",
+[
+"1-D array",
+"Column vector (2-D)",
+"Row vector (2-D)",
+"Customize",
+"Derive from reference input port"
+],
+"whole"
+],
+"OutputDimensions": [
+"number",
+"list",
+""
+]
+},
+"Rounding": {
+"Operator": [
+"word",
+[
+"floor",
+"ceil",
+"round",
+"fix"
+],
+"whole"
+],
+"SampleTime": [
+"number",
+"list",
+""
+]
+},
+"SRFlipFlop": {
+"initial_condition": [
+"number",
+"one",
+""
+]
+},
+"Saturation": {
+"LinearizeAsGain": [
+"yes/no"
+],
+"LockScale": [
+"yes/no"
+],
+"LowerLimit": [
+"number",
+"list",
+""
+],
+"OutDataTypeStr": [
+"type"
+],
+"OutMax": [
+"number",
+"one",
+""
+],
+"OutMin": [
+"number",
+"one",
+""
+],
+"OutputSaturationStatus": [
+"yes/no"
+],
+"RndMeth": [
+"word",
+[
+"Ceiling",
+"Convergent",
+"Floor",
+"Nearest",
+"Round",
+"Simplest",
+"Zero"
+],
+"whole"
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"UpperLimit": [
+"number",
+"list",
+""
+],
+"ZeroCross": [
+"yes/no"
+]
+},
+"SaturationDynamic": {
+"OutDataTypeStr": [
+"type"
+]
+},
+"Selector": {
+"IndexMode": [
+"word",
+[
+"Zero-based",
+"One-based"
+],
+"whole"
+],
+"IndexOptions": [
+"word",
+[
+"INDEX VECTOR (DIALOG)",
+"Index Vector (Dialog)",
+"Index vector (dialog)",
+"Select all",
+"index vector (dialog)"
+]
+],
+"Indices": [
+"number",
+"list",
+""
+],
+"InputPortWidth": [
+"number",
+"one",
+""
+],
+"NumberOfDimensions": [
+"number",
+"one",
+""
+],
+"OutputSizes": [
+"number",
+"one",
+""
+],
+"RuntimeRangeChecks": [
+"yes/no"
+],
+"SampleTime": [
+"number",
+"list",
+""
+]
+},
+"ShiftArithmetic": {
+"BinPtShiftNumber": [
+"number",
+"list",
+""
+],
+"BitShiftDirection": [
+"word",
+[
+"Left",
+"Right",
+"Bidirectional"
+],
+"whole"
+],
+"BitShiftNumber": [
+"number",
+"list",
+""
+],
+"BitShiftNumberSource": [
+"word",
+[
+"Dialog",
+"Input port"
+],
+"whole"
+],
+"CheckOORBitShift": [
+"yes/no"
+],
+"DiagnosticForOORShift": [
+"word",
+[
+"None",
+"Warning",
+"Error"
+],
+"whole"
+]
+},
+"SignalSpecification": {
+"Dimensions": [
+"number",
+"list",
+""
+],
+"OutDataTypeStr": [
+"type"
+],
+"OutMax": [
+"number",
+"one",
+""
+],
+"OutMin": [
+"number",
+"one",
+""
+],
+"SampleTime": [
+"number",
+"list",
+""
+]
+},
+"Signum": {
+"SampleTime": [
+"number",
+"list",
+""
+],
+"ZeroCross": [
+"yes/no"
+]
+},
+"Sin": {
+"Amplitude": [
+"number",
+"one",
+""
+],
+"Bias": [
+"number",
+"one",
+""
+],
+"Frequency": [
+"number",
+"one",
+""
+],
+"NameLocation": [
+"word",
+[
+"bottom",
+"left",
+"top",
+"right"
+],
+"whole"
+],
+"Offset": [
+"number",
+"one",
+""
+],
+"Orientation": [
+"word",
+[
+"right",
+"left",
+"up",
+"down"
+],
+"whole"
+],
+"Phase": [
+"number",
+"one",
+""
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"Samples": [
+"number",
+"one",
+""
+],
+"SineType": [
+"word",
+[
+"Time based",
+"Sample based"
+],
+"whole"
+],
+"TimeSource": [
+"word",
+[
+"Use simulation time",
+"Use external signal"
+],
+"whole"
+],
+"VectorParams1D": [
+"yes/no"
+]
+},
+"Sine": {
+"Amplitude": [
+"number",
+"one",
+""
+],
+"Bias": [
+"number",
+"one",
+""
+],
+"Frequency": [
+"number",
+"one",
+""
+],
+"NameLocation": [
+"word",
+[
+"bottom",
+"left",
+"top",
+"right"
+],
+"whole"
+],
+"Offset": [
+"number",
+"one",
+""
+],
+"Orientation": [
+"word",
+[
+"right",
+"left",
+"up",
+"down"
+],
+"whole"
+],
+"Phase": [
+"number",
+"one",
+""
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"Samples": [
+"number",
+"one",
+""
+],
+"SineType": [
+"word",
+[
+"Time based",
+"Sample based"
+],
+"whole"
+],
+"TimeSource": [
+"word",
+[
+"Use simulation time",
+"Use external signal"
+],
+"whole"
+],
+"VectorParams1D": [
+"yes/no"
+]
+},
+"SineWave": {
+"Amplitude": [
+"number",
+"one",
+""
+],
+"Bias": [
+"number",
+"one",
+""
+],
+"Frequency": [
+"number",
+"one",
+""
+],
+"NameLocation": [
+"word",
+[
+"bottom",
+"left",
+"top",
+"right"
+],
+"whole"
+],
+"Offset": [
+"number",
+"one",
+""
+],
+"Orientation": [
+"word",
+[
+"right",
+"left",
+"up",
+"down"
+],
+"whole"
+],
+"Phase": [
+"number",
+"one",
+""
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"Samples": [
+"number",
+"one",
+""
+],
+"SineType": [
+"word",
+[
+"Time based",
+"Sample based"
+],
+"whole"
+],
+"TimeSource": [
+"word",
+[
+"Use simulation time",
+"Use external signal"
+],
+"whole"
+],
+"VectorParams1D": [
+"yes/no"
+]
+},
+"Sqrt": {
+"AlgorithmType": [
+"word",
+[
+"Exact",
+"Newton-Raphson"
+]
+],
+"IntermediateResultsDataTypeStr": [
+"type"
+],
+"Iterations": [
+"number",
+"one",
+""
+],
+"LockScale": [
+"yes/no"
+],
+"Operator": [
+"word",
+[
+"sqrt",
+"signedSqrt",
+"rSqrt"
+],
+"whole"
+],
+"OutDataTypeStr": [
+"type"
+],
+"OutMax": [
+"number",
+"list",
+""
+],
+"OutMin": [
+"number",
+"list",
+""
+],
+"OutputSignalType": [
+"word",
+[
+"auto",
+"real",
+"complex"
+],
+"whole"
+],
+"RndMeth": [
+"word",
+[
+"Ceiling",
+"Convergent",
+"Floor",
+"Nearest",
+"Round",
+"Simplest",
+"Zero"
+],
+"whole"
+],
+"RsqrtAlgorithmType": [
+"word",
+[
+"Exact",
+"Newton-Raphson"
+],
+"whole"
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"SaturateOnIntegerOverflow": [
+"yes/no"
+],
+"SqrtAlgorithmType": [
+"word",
+[
+"Exact",
+"Lookup"
+],
+"whole"
+]
+},
+"Step": {
+"After": [
+"number",
+"one",
+""
+],
+"Before": [
+"number",
+"one",
+""
+],
+"FinalValue": [
+"number",
+"one",
+""
+],
+"InitialValue": [
+"number",
+"one",
+""
+],
+"NameLocation": [
+"word",
+[
+"bottom",
+"left",
+"top",
+"right"
+],
+"whole"
+],
+"Orientation": [
+"word",
+[
+"right",
+"left",
+"up",
+"down"
+],
+"whole"
+],
+"OutDataTypeStr": [
+"type"
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"Time": [
+"number",
+"one",
+""
+],
+"VectorParams1D": [
+"yes/no"
+],
+"ZeroCross": [
+"yes/no"
+]
+},
+"Sum": {
+"AccumDataTypeStr": [
+"type"
+],
+"CollapseDim": [
+"number",
+"one",
+""
+],
+"CollapseMode": [
+"word",
+[
+"All dimensions",
+"Specified dimension"
+],
+"whole"
+],
+"IconShape": [
+"free"
+],
+"InputSameDT": [
+"yes/no"
+],
+"Inputs": [
+"free"
+],
+"LockScale": [
+"yes/no"
+],
+"OutDataTypeStr": [
+"type"
+],
+"OutMax": [
+"number",
+"one",
+""
+],
+"OutMin": [
+"number",
+"one",
+""
+],
+"RndMeth": [
+"word",
+[
+"Ceiling",
+"Convergent",
+"Floor",
+"Nearest",
+"Round",
+"Simplest",
+"Zero"
+],
+"whole"
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"SaturateOnIntegerOverflow": [
+"yes/no"
+]
+},
+"Switch": {
+"AllowDiffInputSizes": [
+"yes/no"
+],
+"Criteria": [
+"word",
+[
+"u2 >= Threshold",
+"u2 > Threshold",
+"u2 ~= 0"
+],
+"whole"
+],
+"InputSameDT": [
+"yes/no"
+],
+"LockScale": [
+"yes/no"
+],
+"OutDataTypeStr": [
+"type"
+],
+"OutMax": [
+"number",
+"one",
+""
+],
+"OutMin": [
+"number",
+"one",
+""
+],
+"RndMeth": [
+"word",
+[
+"Ceiling",
+"Convergent",
+"Floor",
+"Nearest",
+"Round",
+"Simplest",
+"Zero"
+],
+"whole"
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"SaturateOnIntegerOverflow": [
+"yes/no"
+],
+"Threshold": [
+"number",
+"list",
+""
+],
+"ZeroCross": [
+"yes/no"
+]
+},
+"TappedDelay": {
+"DelayOrder": [
+"word",
+[
+"Oldest",
+"Newest"
+],
+"whole"
+],
+"NumDelays": [
+"number",
+"list",
+""
+],
+"includeCurrent": [
+"yes/no"
+],
+"samptime": [
+"number",
+"one",
+""
+],
+"vinit": [
+"number",
+"list",
+""
+]
+},
+"TappedDelayEnabledSynchronous": {
+"DelayOrder": [
+"word",
+[
+"Oldest",
+"Newest"
+],
+"whole"
+],
+"NumDelays": [
+"number",
+"one",
+""
+],
+"includeCurrent": [
+"yes/no"
+],
+"samptime": [
+"number",
+"one",
+""
+],
+"vinit": [
+"number",
+"one",
+""
+]
+},
+"TriggerPort": {
+"StatesWhenEnabling": [
+"word",
+[
+"held"
+]
+],
+"TriggerType": [
+"word",
+[
+"either",
+"falling",
+"rising"
+]
+]
+},
+"Trigonometry": {
+"ApproximationMethod": [
+"word",
+[
+"None",
+"CORDIC",
+"Lookup"
+],
+"whole"
+],
+"NumberOfIterations": [
+"number",
+"one",
+""
+],
+"Operator": [
+"word",
+[
+"sin",
+"cos",
+"tan",
+"asin",
+"acos",
+"atan",
+"atan2",
+"sinh",
+"cosh",
+"tanh",
+"asinh",
+"acosh",
+"atanh",
+"sincos",
+"cos + jsin"
+],
+"whole"
+],
+"OutputSignalType": [
+"word",
+[
+"auto",
+"real",
+"complex"
+],
+"whole"
+],
+"SampleTime": [
+"number",
+"list",
+""
+]
+},
+"UnaryMinus": {
+"SampleTime": [
+"number",
+"list",
+""
+],
+"SaturateOnIntegerOverflow": [
+"yes/no"
+]
+},
+"UnitDelay": {
+"CodeGenStateStorageTypeQualifier": [
+"word",
+[
+"",
+"a b",
+"const"
+]
+],
+"InitialCondition": [
+"number",
+"list",
+""
+],
+"InputProcessing": [
+"word",
+[
+"Columns as channels (frame based)",
+"Elements as channels (sample based)"
+],
+"whole"
+],
+"SampleTime": [
+"number",
+"list",
+""
+],
+"StateMustResolveToSignalObject": [
+"yes/no"
+],
+"StateName": [
+"free"
+],
+"StateSignalObject": [
+"free"
+],
+"StateStorageClass": [
+"free"
+]
+},
+"UnitDelayEnabledResettableSynchronous": {
+"InitialCondition": [
+"number",
+"one",
+""
+],
+"SampleTime": [
+"number",
+"list",
+""
+]
+},
+"UnitDelayEnabledSynchronous": {
+"InitialCondition": [
+"number",
+"one",
+""
+],
+"SampleTime": [
+"number",
+"list",
+""
+]
+},
+"UnitDelayResettableSynchronous": {
+"InitialCondition": [
+"number",
+"one",
+""
+],
+"SampleTime": [
+"number",
+"list",
+""
+]
+},
+"Upsample": {
+"FactorSource": [
+"word",
+[
+"Dialog parameter",
+"Input port"
+],
+"whole"
+],
+"InitialConditions": [
+"number",
+"one",
+""
+],
+"InputProcessing": [
+"word",
+[
+"Columns as channels (frame based)",
+"Elements as channels (sample based)"
+],
+"whole"
+],
+"MaxUpsamplingFactor": [
+"number",
+"one",
+""
+],
+"RateOptions": [
+"word",
+[
+"Enforce single-rate processing",
+"Allow multirate processing"
+],
+"whole"
+],
+"SampleOffset": [
+"number",
+"one",
+""
+],
+"UpsamplingFactor": [
+"number",
+"one",
+""
+],
+"mode": [
+"word",
+[
+"Unused parameter value",
+"Maintain input frame size",
+"Maintain input frame rate"
+],
+"whole"
+]
+},
+"WrapToZero": {
+"Threshold": [
+"number",
+"list",
+""
+]
+},
+"ZeroOrderHold": {
+"SampleTime": [
+"number",
+"list",
+""
+]
+}
+}

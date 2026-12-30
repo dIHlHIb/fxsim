@@ -16,18 +16,19 @@ Rules (every one of them is a refusal, never a guess):
 """
 import hashlib
 import io
+import functools
 import json
 import math
 import os
 import re
 import struct
-import zipfile
 from copy import deepcopy
 from fractions import Fraction
-from xml.sax.saxutils import escape, quoteattr
+from fxmarkup import escape, quoteattr
 
 import fxgraph_lib as G
-import fxslx_lib as S
+from fxdefer import Module
+S = Module("fxslx_lib")  # Name suggestions need the tables alone.
 import blockspec as BS
 import fxvector as V
 
@@ -548,7 +549,7 @@ def block_params(name, b, et, nconnected=None):
     for k, v in tmpl[2].items():
         if et == "Downsample" and k == "InputProcessing" and p.get(k) == "Columns as channels (frame based)" and \
                 str(p.get("RateOptions", "")).strip() == "Allow multirate processing":
-            # native recordings ds_frame_* designs: the frame-based multirate Downsample is written as designed
+            # native recordings a recording ds_frame_* designs: the frame-based multirate Downsample is written as designed
             continue
         if p.get(k, v) != v:
             raise ExportError("UNSUPPORTED_EXPORT", where + "." + k, "%s=%r (the export writes %r)" % (k, p[k], v))
@@ -810,7 +811,7 @@ def _regular_hits(stamps, offset):
     return len(ex) < 2 or all(ex[i] == ex[0] + i * (ex[1] - ex[0]) for i in range(len(ex)))
 
 def _tasking_mode_shape(design):
-    """The recorded shapes saved in their own Auto / MultiTasking mode (native recordings cs_inf_us2_au,
+    """The recorded shapes saved in their own Auto / MultiTasking mode (native recordings a recording cs_inf_us2_au,
     rs_i3_o0p5_offoff_au, tc_us2_ds21_mt, us_i1_k2_o0_sr_mt, us_i2_k4_o1_mr_mt): Inports, Outports, constant
     Constants, Upsample / Downsample / Rate Transition blocks, and at most a single Gain / inherited Unit Delay right
     after an Upsample or Rate Transition that feeds only Outports. Longer chains and blocks before a rate change
@@ -835,8 +836,8 @@ def _tasking_mode_shape(design):
 
 
 def _auto_fast_tail(design, name):
-    """A Gain or Unit Delay that native R2026b recordings show inside an Auto (MultiTasking) export (packages,
-    independently built designs, every word as fxgraph computes):
+    """A Gain or Unit Delay that native R2026b recordings show inside an Auto (MultiTasking) export (-A packages,
+    -D independently built designs, every word as fxgraph computes):
     - after a sample-based Upsample: a chain of at most two Gain / Unit Delay blocks ending in Outports (Gain 1 or 3;
       Unit Delay with a scalar initial condition, 0 or 5 recorded, inherited sample time; Gain then Unit Delay);
     - before an Upsample: one Gain fed by the Inport and feeding only the Upsample (slow domain).
@@ -1552,6 +1553,7 @@ def _mlfn_parts(parts, mlfns):
 
 
 def _zip(parts, comment=b""):
+    import zipfile
     buf = io.BytesIO()
     order = ["[Content_Types].xml", "_rels/.rels"] + sorted(n for n in parts if n not in ("[Content_Types].xml",
                                                                                           "_rels/.rels"))
@@ -1719,6 +1721,18 @@ def _counter_ts(b):
     """a Counter Limited / Free-Running block's stated sample time text (SampleTime, else tsamp; absent: '1', as
     block_params writes it)"""
     return str(b.get("SampleTime", b.get("tsamp", "1"))).strip()
+
+
+def _counter_periods(design):
+    """the periods that the counters of a design state; an empty set where one of them is no plain number"""
+    out = set()
+    for b in design["blocks"].values():
+        if b.get("type") in _COUNTERS and _counter_ts(b) != "-1":
+            try:
+                out.add(Fraction(_counter_ts(b)))
+            except (ValueError, ZeroDivisionError):
+                return set()
+    return out if all(p > 0 for p in out) else set()
 
 
 def _counter_stated_period(b):
@@ -1917,6 +1931,7 @@ def float_export_keys(design, req, res):
             "values": vals}
 
 
+@functools.lru_cache(maxsize=1)   # (read, never written into)
 def _float_export_domain():
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "float_export_domain.json")
     try:
@@ -2014,6 +2029,18 @@ def _float_table(design, res):
                str(ct.get(ln["src"])) in FLOAT_TYPES for ln in design.get("lines", []))
 
 
+def _the_one_period(blocks, b):
+    """a block states the period that every Inport of the design has: the same model as with the time left out"""
+    text = str(b["SampleTime"]).strip()
+    if b.get("type") == "Constant":   # (the library's own value)
+        return text.lower() == "inf"
+    try:
+        times = {Fraction(str(x.get("SampleTime", "1")).strip()) for x in blocks.values() if x.get("type") == "Inport"}
+        return b.get("type") in ("Gain", "Sum", "UnitDelay", "DiscreteIntegrator") and times == {Fraction(text)}
+    except (ValueError, ZeroDivisionError):
+        return False
+
+
 def _float_export_shape(design, req, res, observed, nan_blocks=(), lookups=False):
     """A floating-point answer (fxgraph's python-float path): None when its package can be exported (every axis
     inside the natively checked packages' domain), "lookup" for the recorded lookup programs, else the reason it is not.
@@ -2044,7 +2071,7 @@ def _float_export_shape(design, req, res, observed, nan_blocks=(), lookups=False
     if str(req.get("fixed_step", 1)) != "1" or "sample_times" in res or "stop_time" in req:
         return ("a floating-point design is exported single-rate, nsteps steps of period 1")
     for n, b in sorted(blocks.items()):
-        if b.get("type") not in ("Inport", "Outport") and str(b.get("SampleTime", "-1")).strip() != "-1":
+        if b.get("type") not in ("Inport", "Outport") and str(b.get("SampleTime", "-1")).strip() != "-1" and not _the_one_period(blocks, b):
             return "%s.SampleTime: a floating-point design is exported with inherited block sample times" % n
         if b.get("type") == "Inport" and str(b.get("SampleTime", "-1")).strip() not in ("-1", "1"):
             return "%s.SampleTime: a floating-point design is exported with input period 1" % n
@@ -2771,6 +2798,10 @@ try
     lastwarn('', '');
     so = sim(in);
     [wmsg, wid] = lastwarn;
+    if ~isempty(so.ErrorMessage)   %% a run that came back with an error is no PASS, whatever it has logged
+        r.reason = 'SIM_ERROR'; r.first_diff = struct('message', so.ErrorMessage);
+        emit(r); return
+    end
     if ~isempty(wmsg) && allowed_warning(wa, mdl, wid, wmsg)
         %% an allowed run-time warning is reported like a compile-time one
         if ~any(strcmp(r.warnings_allowed, wid)), r.warnings_allowed{end + 1} = wid; end
@@ -2853,6 +2884,7 @@ try
                 emit(r); return
             end
             gt = sprintf('%%d,%%d,%%d', d.Signed, d.WordLength, d.FractionLength);
+            if d.Bias ~= 0 || (~any(o.type == ' ') && d.Slope ~= 2^(-d.FractionLength)), gt = sprintf('%%s, slope %%.17g, bias %%.17g', gt, d.Slope, d.Bias); end
             if ~strcmp(gt, o.type)
                 r.reason = 'OUTPUT_TYPE_MISMATCH';
                 r.first_diff = struct('port', o.port, 'expected', o.type, 'actual', gt);
@@ -2863,6 +2895,13 @@ try
         end
         want = want(:); got = got(:); wt = double(o.t(:));
         n = min(numel(want), numel(got));
+        kb = find(~isfinite(tt(:)) | [false; diff(tt(:)) <= 0], 1);   %% as many finite, rising times as words, before any of them is compared
+        if ~isempty(tt) && ~isempty(wt) && wt(1) == 0 && tt(1) ~= 0, kb = 1; end
+        if numel(tt) ~= numel(got) || ~isempty(kb)
+            r.reason = 'SAMPLE_TIME_MISMATCH';
+            r.first_diff = struct('port', o.port, 'element', o.element, 'words', numel(got), 'times', numel(tt), 'sample', kb - 1);
+            emit(r); return
+        end
         kd = find(~strcmp(want(1:n), got(1:n)), 1);
         kt = find(abs(wt(1:min(n, numel(tt))) - tt(1:min(n, numel(tt)))) > 8 * eps(abs(wt(1:min(n, numel(tt))))), 1);
         if ~isempty(kt) && (isempty(kd) || kt <= kd)
@@ -3213,7 +3252,7 @@ if isempty(t), c = ''; else, c = strjoin(reshape(cellstr(num2hex(t)), 1, []), ',
 end
 
 function [ok, h] = sha256_of(f)
-%% Use Java for SHA-256 when available. Validate the MATLAB fallback against both FIPS 180-2 test vectors before use.
+%% SHA-256 is computed in MATLAB itself, without Java, and checked against both FIPS 180-2 test vectors before use.
 ok = false; h = '';
 try
     fid = fopen(f, 'r'); data = fread(fid, inf, '*uint8'); fclose(fid);
@@ -3226,13 +3265,6 @@ end
 function [ok, h] = sha256_data(data)
 ok = false; h = '';
 data = reshape(uint8(data), [], 1);
-try
-    md = java.security.MessageDigest.getInstance('SHA-256');
-    md.update(typecast(data, 'int8'));
-    d = typecast(md.digest(), 'uint8');
-    h = lower(reshape(dec2hex(d, 2)', 1, [])); ok = true; return
-catch
-end
 try
     if ~strcmp(sha256_plain(uint8('abc')), ...
                'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad') || ...
@@ -3496,6 +3528,9 @@ def float_checker(text):
             raise ExportError("INTERNAL", "design", "check script segment for floating-point ports not found")
         text = text.replace(old, new)
     return text
+
+
+SUBMITTED = [None]   # the design as the command line was given it: the manifest names it by its digest, also where a word or a block name was put into its one form
 
 
 def matlab_script(model, request_sha256, design_sha256, exact=False, binding_sha256=""):
@@ -3852,7 +3887,6 @@ def _fifo_warnings(design, res):
 def _direct_index_warnings(design, res, inputs, fx, run_fxgraph):
     """Predict a Direct Lookup Table's clamp warnings (Warning diagnostic, an out-of-range index) from the checked
     input trace, for on-grid and off-grid tables alike (native: both warn)."""
-    import fxfloatsim as FS
     import parameter_bounds
 
     # Inspect the exact graph sources, before changing the saved model. Computed
@@ -3879,6 +3913,7 @@ def _direct_index_warnings(design, res, inputs, fx, run_fxgraph):
     for name, b in blocks.items():
         if b.get("type") != "DirectLookupND" or b.get("DiagnosticForOutOfRangeInput", "Warning").strip() != "Warning":
             continue
+        import fxfloatsim as FS
         where = "design.blocks." + name
         nd = parameter_bounds.pint(b["NumberOfTableDimensions"], where + ".NumberOfTableDimensions")
         if nd == 3:
@@ -4233,7 +4268,7 @@ def export_package(req, run_fxgraph, read_slx, list_slx, *, flat_port_clock=Fals
         blocks = design.get("blocks") if isinstance(design, dict) else None
         if isinstance(blocks, dict) and not any(isinstance(b, dict) and b.get("type") in G.MR_BLOCKS
                                                 for b in blocks.values()) and _own_clock_refusal(err, blocks):
-            # native recordings ex_* designs: a block's own explicit [P o] (offset, or a period other than
+            # native recordings a recording ex_* designs: a block's own explicit [P o] (offset, or a period other than
             # the model step) with no rate-changing block -- written and read back with the exact clocks
             return _export_package(req, run_fxgraph, read_slx, list_slx, exact=True, flat_port_clock=flat_port_clock)
         if not isinstance(blocks, dict) or not any(isinstance(b, dict) and b.get("type") in G.MR_BLOCKS
@@ -4256,7 +4291,7 @@ _OWN_CLOCK_TYPES = ("Gain", "Sum", "UnitDelay", "Constant")
 
 
 def _own_clock_refusal(err, blocks):
-    """The standalone reader refused a non-Inport/Outport block's own explicit sample time (native recordings
+    """The standalone reader refused a non-Inport/Outport block's own explicit sample time (native recordings a recording
     ex_* designs, cs_2_out_st, cs_21_out_au: a Gain / Sum / Unit Delay / Constant at its own [P o])."""
     if err.code != "UNSUPPORTED_EXPORT" or not err.where.startswith("design.blocks.") or \
             not err.where.endswith(".SampleTime"):
@@ -4342,7 +4377,7 @@ def _export_package(req, run_fxgraph, read_slx, list_slx, exact=False, *, flat_p
         # the request as written is validated first -- its refusal is the export's refusal, and the
         # observed run must give the same answer on every original output
         r0 = run_fxgraph(dict(fx, design=original))
-    import fxfloatsim as FS_
+    import fxfloat as FS_
     FS_.NAN_WATCH = set()   # blocks whose output holds a NaN sample in this run (floating-point path only)
     try:
         res = run_fxgraph(fx)
@@ -4472,8 +4507,9 @@ def _export_package(req, run_fxgraph, read_slx, list_slx, exact=False, *, flat_p
             raise ExportError("UNSUPPORTED_EXPORT", "design.blocks." + n_, "a Sum with a double Constant and a given accumulator on the host: " + why_ +
                               ": no package of this class has been checked in Simulink")
     for u in (res.get("simulink_warnings") or {}).get("unchecked") or [] if flat_port_clock else ():
-        if FS_.DCSUM_RULE_MARK in str(u.get("why")):
-            raise ExportError("UNSUPPORTED_EXPORT", "design.blocks.%s" % u.get("block"), FS_.DCSUM_RULE_MARK +
+        from fxfloatsim import DCSUM_RULE_MARK
+        if DCSUM_RULE_MARK in str(u.get("why")):
+            raise ExportError("UNSUPPORTED_EXPORT", "design.blocks.%s" % u.get("block"), DCSUM_RULE_MARK +
                               "a saved model replayed as a package: no package of this class has been checked in Simulink")
     _overflow_warnings(fx, res, run_fxgraph)
     for block_name, block in design["blocks"].items():
@@ -4526,7 +4562,7 @@ def _export_package(req, run_fxgraph, read_slx, list_slx, exact=False, *, flat_p
         if (diff_ or any(rs_.get(k) != res.get(k) for k in ("compiled_types", "compiled_port_types"))) and \
                 mode_ in ("Auto", "MultiTasking") and len(set((res.get("sample_times") or {}).values()) - {"constant"}) > 1 \
                 and _tasking_mode_shape(design):
-            # native recordings cs_inf_us2_au, rs_i3_o0p5_offoff_au, tc_us2_ds21_mt, us_*_mt: a multirate
+            # native recordings a recording cs_inf_us2_au, rs_i3_o0p5_offoff_au, tc_us2_ds21_mt, us_*_mt: a multirate
             # design whose answer depends on the tasking mode is saved in its own mode (Auto / MultiTasking, checked
             # MultiTasking) with the exact clocks, never rewritten as SingleTasking
             designed_mode = mode_
@@ -4724,19 +4760,19 @@ def _export_package(req, run_fxgraph, read_slx, list_slx, exact=False, *, flat_p
                                    "[%s %s]" % (_period_text(Fraction(p)), _period_text(o_off)))
     else:
         nsteps = res["metrics"]["nsteps"]
-        pers = {p for (_, _, _, _, p, _) in in_plan} or {Fraction(1)}
+        counted = _counter_periods(design)
+        pers = {p for (_, _, _, _, p, _) in in_plan} or (set(counted) if len(counted) == 1 else {Fraction(1)})
         offs = {o for (_, _, _, _, _, o) in in_plan}
         if len(pers) != 1 or offs - {Fraction(0)}:
             raise ExportError("UNSUPPORTED_EXPORT", "design", "single-rate design with input periods %s / offsets %s"
                               % (sorted(map(str, pers)), sorted(map(str, offs))))
         P = pers.pop()
         for n, b in design["blocks"].items():
-            if b.get("type") in _COUNTERS and _counter_ts(b) not in ("1", "-1"):
-                # single-rate designs keep the base step 1 only (a counter with a whole period of its own is
-                # exported in a multirate design, where the engine gives its period)
-                raise ExportError("UNSUPPORTED_EXPORT", "design.blocks.%s.tsamp" % n, "counter sample time %r in a "
-                                  "single-rate design (the base step 1 only)" % _counter_ts(b))
-        if P != 1 and (any(b.get("type") in _COUNTERS for b in design["blocks"].values()) or
+            if b.get("type") in _COUNTERS and counted != {P} and not (P == 1 and _counter_ts(b) in ("1", "-1")):
+                # (recorded: counter_tsamp_native, a counter at its own tsamp runs at the model's one step)
+                raise ExportError("UNSUPPORTED_EXPORT", "design.blocks.%s.tsamp" % n, "counter sample time %r in a design whose one period is %s: "
+                                  "write tsamp %s at every counter" % (_counter_ts(b), P, P))
+        if P != 1 and (any(b.get("type") in _COUNTERS and _counter_ts(b) == "-1" for b in design["blocks"].values()) or
                        any(b.get("type") == "HDLCounter" and Fraction(str(b.get("CountSampTime", "1")).strip()) != P
                            for b in design["blocks"].values())):
             # (an HDL Counter whose CountSampTime is the inputs' period: recordings, below)
@@ -4772,7 +4808,10 @@ def _export_package(req, run_fxgraph, read_slx, list_slx, exact=False, *, flat_p
         solver["FixedStep"] = _period_text(requested)
     if exact:
         if not multirate:
-            raise ExportError("UNSUPPORTED_EXPORT", "design", "An explicit multirate clock could not be established.")
+            timed = [n for n, b in design["blocks"].items() if b.get("type") == "Constant" and "SampleTime" in b]
+            raise ExportError("UNSUPPORTED_EXPORT", "design", "An explicit multirate clock could not be established." + (
+                " Leave SampleTime out of the Constant%s %s: a constant has the same value at every step"
+                % ("s" * (len(timed) > 1), ", ".join(timed[:4])) if timed else ""))
         step = requested if "fixed_step" in req else base
         ticks = round(stop / step)
         if stop != ticks * step and stop != Fraction(float(ticks * step)):
@@ -4800,8 +4839,16 @@ def _export_package(req, run_fxgraph, read_slx, list_slx, exact=False, *, flat_p
     data, checks, info = build_model(design, hw, name, [(n, t, ty, v) for (n, t, ty, v, _, _) in in_plan], outs,
                                      solver, out_periods, exact=exact, out_types=(None if multirate or V.has_vectors(design) else res.get("compiled_types")))
     # 2. roundtrip through the project's own reader + engine
-    rt = roundtrip(data, design, hw, req, res, in_plan, info["dut"], run_fxgraph, read_slx, list_slx, exact=exact,
-                   solver_mode=solver["SolverMode"])
+    try:
+        rt = roundtrip(data, design, hw, req, res, in_plan, info["dut"], run_fxgraph, read_slx, list_slx, exact=exact,
+                       solver_mode=solver["SolverMode"])
+    except ExportError as e:
+        bare = sorted(n_ for n_, b_ in design["blocks"].items() if b_.get("type") == "DiscreteIntegrator" and n_ not in dti_new) if dti_new and P != 1 else []
+        if e.code != "EXPORT_ROUNDTRIP_MISMATCH" or not bare or "SampleTime" not in str(e.where) + str(e.message):
+            raise
+        raise ExportError("UNSUPPORTED_EXPORT", "design.blocks." + bare[0], "the export of a loop with the integrators %s is not supported: the period %s is written into %s only, "
+                          "and the file then does not say that %s runs at it. No such package was compared with Simulink. fxgraph answers the design"
+                          % (", ".join(sorted(set(dti_new) | set(bare))), _period_text(P), ", ".join(sorted(dti_new)), ", ".join(bare))) from None
     # 3. the package
     sha = hashlib.sha256(data).hexdigest()
     io_obj = {"format": FORMAT_IO, "model": name, "model_sha256": sha, "dut": info["dut"],
@@ -4813,6 +4860,9 @@ def _export_package(req, run_fxgraph, read_slx, list_slx, exact=False, *, flat_p
     for (n, txt, ty, var, per, off) in in_plan:
         # element-major for a vector input: all samples of element 1, then element 2, ... (the script reshapes n x w)
         cols = [_float_words(inputs[kk], ty) if ty in FLOAT_TYPES else inputs[kk]["ints"] for kk in in_keys[n]]
+        if len({len(c) for c in cols}) != 1:   # (one table, all samples of an element after another)
+            raise ExportError("BAD_INPUT", "inputs." + n, "the elements of the vector input %s need the same number of "
+                              "samples: %s" % (n, ", ".join("%s has %d" % (kk, len(c)) for kk, c in zip(in_keys[n], cols))))
         stamps = _input_stamps(per, off, len(cols[0]))
         last_hit = off + (len(cols[0]) - 1) * per
         horizon = stop if multirate else (nsteps - 1) * P
@@ -4853,6 +4903,8 @@ def _export_package(req, run_fxgraph, read_slx, list_slx, exact=False, *, flat_p
                 vals, tkey, bins = o["bool"], "boolean", [str(int(x)) for x in o["bool"]]
             else:
                 vals, tkey = o["ints"], "%d,%d,%d" % (o["s"], o["wl"], o["fl"])
+                if o.get("slope") is not None:   # (real value = stored integer * slope, written so that it reads back to the same double; the check compares it)
+                    tkey += " slope %r" % float(Fraction(str(o["slope"])))
                 bins = [_bins(x, o["s"], o["wl"]) for x in vals]
             if tkey not in FLOAT_TYPES:
                 payload = {"bins": bins, "ints": [str(int(x)) for x in vals]}
@@ -4966,11 +5018,25 @@ def _export_package(req, run_fxgraph, read_slx, list_slx, exact=False, *, flat_p
     if why:
         raise ExportError("INTERNAL", "design", "the package expectation is incomplete: " + why)
     io_bytes = (json.dumps(io_obj, separators=(",", ":")) + "\n").encode()
-    request_sha256 = hashlib.sha256(_canon(request_design).encode()).hexdigest()
+    request_sha256 = hashlib.sha256(_canon(request_design if SUBMITTED[0] is None else SUBMITTED[0]).encode()).hexdigest()
     design_sha256 = hashlib.sha256(_canon(design).encode()).hexdigest()
     mfile = matlab_script(name, request_sha256, design_sha256, exact=exact,
                           binding_sha256=binding_sha256(io_obj["inputs"], io_obj["config"]["SolverMode"],
                                                         io_obj["outputs"]))
+    if any(" slope " in o["type"] for o in io_obj["outputs"]):
+        was = "            gt = sprintf('%d,%d,%d', d.Signed, d.WordLength, d.FractionLength);\n"
+        text = mfile
+        if text.count(was) != 1:
+            raise ExportError("INTERNAL", "check", "the check script has no single place for the slope of an output")
+        text = text.replace(was, was + """\
+            if d.Slope ~= 2^(-d.FractionLength)   % an output type with a slope: compared up to 4 units in the last place
+                ws = sscanf(o.type, '%*d,%*d,%*d slope %f');
+                if numel(ws) == 1 && abs(d.Slope - ws) <= 4 * eps(ws), gt = [gt o.type(find(o.type == ' ', 1):end)];
+                else, gt = sprintf('%s slope %.17g', gt, d.Slope); end
+            end
+            if d.Bias ~= 0, gt = sprintf('%s bias %.17g', gt, d.Bias); end
+""")
+        mfile = text
     if any(e.get("type") in FLOAT_TYPES for e in io_obj["inputs"] + io_obj["outputs"]):
         mfile = float_checker(mfile)
     mfile = mfile.encode()
@@ -5003,7 +5069,7 @@ def _export_package(req, run_fxgraph, read_slx, list_slx, exact=False, *, flat_p
     summary = {"model": name, "files": manifest["files"], "blocks": len(design["blocks"]), "multirate": multirate,
                "hw_profile": hw_kind, "outputs": manifest["outputs"], "roundtrip": rt,
                "unobserved_templates": info["unobserved_templates"], "dropped_parameters": info["dropped_parameters"],
-               "assumed_defaults": manifest["assumed_defaults"]}
+               "assumed_defaults": manifest["assumed_defaults"], "_types": res.get("compiled_types")}
     return files, summary
 
 
@@ -5181,7 +5247,7 @@ def roundtrip(data, design, hw, req, res, in_plan, dut, run_fxgraph, read_slx, l
                           "model (%s at %s: %s)" % (e.code, e.where, e.message[:200]))
     ob, bb = design["blocks"], back["blocks"]
     for n, b in ob.items():
-        # native recordings ds_frame_* designs: InputProcessing is skipped below; a Downsample's must read
+        # native recordings a recording ds_frame_* designs: InputProcessing is skipped below; a Downsample's must read
         # back as designed
         if isinstance(b, dict) and b.get("type") == "Downsample" and n in bb:
             want = str(b.get("InputProcessing", "Elements as channels (sample based)")).strip()
@@ -5304,6 +5370,10 @@ def roundtrip(data, design, hw, req, res, in_plan, dut, run_fxgraph, read_slx, l
             loc = "design.blocks." + n
             written = fxmultirate.canonical_sample_time(block, loc)
             observed = fxmultirate.canonical_sample_time(dict(SampleTime=bb[n].get("SampleTime", "inf")), loc)
+            if not exact and "SampleTime" not in bb[n] and written == fxmultirate.canonical_sample_time(dict(SampleTime=info["solver"]["fixed_step"]), loc):
+                # one rate, and the Constant states it: the reader leaves out a clock that is the model's own step. The file itself holds it
+                stands = S._params(elements[n][1]).get("SampleTime")
+                observed = fxmultirate.canonical_sample_time(dict(SampleTime=stands or "inf"), loc)
             if written != observed:
                 raise ExportError("UNSUPPORTED_EXPORT", loc + ".SampleTime",
                                   "Standalone DUT read-back gives Constant clock %s for the requested %s" %
@@ -5362,7 +5432,8 @@ def roundtrip(data, design, hw, req, res, in_plan, dut, run_fxgraph, read_slx, l
     else:
         count = res["metrics"]["nsteps"]
         if count > 1:
-            port_period = in_plan[0][4] if in_plan else Fraction(info["solver"]["fixed_step"])
+            counted = _counter_periods(design)   # (the step in the file is the nearest double of a period like 1/48000)
+            port_period = in_plan[0][4] if in_plan else next(iter(counted)) if len(counted) == 1 else Fraction(info["solver"]["fixed_step"])
             if saved_stop != Fraction(_period_text((count-1)*port_period)):
                 raise ExportError("EXPORT_ROUNDTRIP_MISMATCH", "roundtrip.StopTime", "Saved horizon differs.")
         elif saved_stop != 0:

@@ -14,7 +14,9 @@ Timing rules: recordings, fitted to recordings (recordings*_dev):
 Anything else (non-zero offsets, Enforce single-rate Upsample, explicit periods that clash) is refused."""
 import os
 import re
+from fxpattern import Late
 import collections
+import exact_log2
 import math
 import struct
 from fractions import Fraction
@@ -360,7 +362,7 @@ def _fir_coef_fl(c, w):
     """Best-precision fraction length of one FIR Decimation / Interpolation coefficient in a signed w-bit word: the
     largest f with -2^(w-1) <= c 2^f < 2^(w-1) (before rounding)."""
     x = Fraction(c)
-    f = w - 1 - (math.floor(math.log2(abs(c))) if c else 0)
+    f = w - 1 - (exact_log2.floor(abs(c)) if c else 0)
     lim = Fraction(1 << (w - 1))
     while not (-lim <= x * Fraction(2) ** f < lim):
         f -= 1
@@ -560,7 +562,7 @@ def _best_fl(h, w):
     m = max(abs(x) for x in h) if h else 0
     if m == 0:
         return w - 1
-    f = w - 2 - math.floor(math.log2(m))
+    f = w - 2 - exact_log2.floor(m)
     hi = (1 << (w - 1)) - 1
     while round(m * 2 ** f) > hi:
         f -= 1
@@ -749,7 +751,7 @@ def _cic_types(p, xt, dec, where):
         full = []
         for j in range(1, 2 * N + 1):
             g = Fraction(2 ** j) if j <= N else Fraction(2 ** (2 * N - j) * (R * M) ** (j - N), R)
-            full.append(win + (math.ceil(math.log2(g)) if g > 1 else 0))
+            full.append(win + (exact_log2.ceil(g) if g > 1 else 0))
     mode = p["filterInternals"]
     if mode == "Full precision":
         return [(w, fin) for w in full], (1, full[-1], fin)
@@ -866,7 +868,7 @@ def _explicit_rate(d, n, bt, pe, oe, new, new_off, where):
         unit = new if rel == "base" else Fraction(1)
         if (rel, bt, str(pe / unit), str(oe / unit)) in _offset_domain():
             return (pe, oe)
-    # native recordings (15 SingleTasking designs: Gain, Sum, Unit Delay and Outport with periods 2 / 3 / 4 and
+    # native recordings a recording (15 SingleTasking designs: Gain, Sum, Unit Delay and Outport with periods 2 / 3 / 4 and
     # offsets against Inport periods 1 / 2 / [2 1] / [4 1]): a block fed only by root Inports that writes its own
     # [P o] runs at it and reads each input's latest value at or before its hit
     srcs_ = [s_ for s_ in d.src[n] if s_ is not None]
@@ -874,7 +876,7 @@ def _explicit_rate(d, n, bt, pe, oe, new, new_off, where):
             and bt in ("Gain", "Sum", "UnitDelay", "Outport") and pe is not None and pe > 0 and 0 <= oe < pe
             and new and ((pe / new).denominator == 1 or (pe / new).numerator == 1 or Fraction(1, 8) <= pe / new <= 8
                          or (bt in ("UnitDelay", "Gain") and 8 < pe / new <= 16 + Fraction(1, 2 ** 20)))):
-        # (native: a Unit Delay / Gain fed straight by a root Inport at a decimal
+        # (a reviewer, native a recording: a Unit Delay / Gain fed straight by a root Inport at a decimal
         #  multiple 10 / 16 of its period whose binary64 ratio is not whole; the decimal step is scheduled by
         #  _decimal_offset_clocks, which refuses anything its recorded range does not cover)
         # (a recording ratios lie within 1/2 .. 4; a recording, 24 SingleTasking runs: integer or reciprocal ratios 16 and
@@ -917,7 +919,7 @@ AUTO_RATE_CHANGERS = ("Downsample", "Upsample", "FIRDecimation", "FIRInterpolati
 
 
 def _constant_fed_base(d, n, bt, p, mode):
-    """A rate block fed only by constants (sample time inf): native recordings (36 runs, Inport periods 0.5 / 3 /
+    """A rate block fed only by constants (sample time inf): native recordings a recording (36 runs, Inport periods 0.5 / 3 /
     1/3) and a recording cs_inf (period 1): a Downsample / Upsample and a Rate Transition with a specified output period
     run from the model's base period (the root Inports' common period); a Rate Transition with 'Multiple of input port
     sample time' stays constant (one sample at t = 0), which is refused here. Returns the base period or None."""
@@ -1060,7 +1062,7 @@ def _declared_base(d):
 
 def _sim_mode(d):
     """the tasking the simulation follows: SolverMode MultiTasking runs as Auto does (native: Auto is multitasking for
-    a multirate model; recordings - every MultiTasking design the Auto rules answer gives native's MultiTasking
+    a multirate model; recordings a recording - every MultiTasking design the Auto rules answer gives native's MultiTasking
     output times and words, 10 of 10)"""
     mode = str((getattr(d, "hw", None) or {}).get("SolverMode", "SingleTasking")).strip()
     return "Auto" if mode == "MultiTasking" else mode
@@ -1158,7 +1160,7 @@ def rates(d):
             for s_ in d.src[n]:
                 if (s_ is not None and d.btype.get(s_) == "Inport" and "SampleTime" in uk_.get(s_, set())
                         and str(d.params[s_].get("SampleTime", "")).strip() == "-1"):
-                    # native recordings inh_inport ii_ds2_* / ii_us2_* (10 runs, FixedStep auto and 0.5,
+                    # native recordings a recording inh_inport ii_ds2_* / ii_us2_* (10 runs, FixedStep auto and 0.5,
                     # SingleTasking and Auto) and i_*_none (6 runs, all three modes): a root Inport with an
                     # inherited sample time straight into a Downsample / Upsample, in a design that declares no clock
                     # anywhere, is rejected (dspshared:block:sampleTimeNotDiscrete). Review finding 3: with
@@ -1398,7 +1400,7 @@ def rates(d):
                                 # (a recording c3_nei_178 / c3_nei_204: an inheriting destination with another input -
                                 # a Sum also fed by the 0.5 s root - sets the output period natively, or native rejects
                                 # the model (InconsistentBlockBasedTs); only destinations fed by this block alone)
-                                # native recordings ri_inh *_two (a Gain [2] and an Outport): the one explicit
+                                # native recordings a recording ri_inh *_two (a Gain [2] and an Outport): the one explicit
                                 # destination period is the output period
                                 return ts_.pop()
                             if not ts_:
@@ -1409,7 +1411,7 @@ def rates(d):
                             if (dsts and not ts_ and all(d.btype[m] in ("Gain", "Outport") for m in dsts) and not o_in
                                     and len(fed_) == 1 and d.btype.get(fed_[0]) == "Inport" and _one_root_clock(d, per, off)
                                     and _faster_clock(d, n, pin) is None):
-                                # native recordings ri_inh *_g: fed straight by a zero-phase root Inport,
+                                # native recordings a recording ri_inh *_g: fed straight by a zero-phase root Inport,
                                 # destinations that all inherit -- the output runs at the input's period (an offset
                                 # input and a Rate Transition behind a Downsample run otherwise natively: refused)
                                 return "pass"
@@ -1484,7 +1486,7 @@ def rates(d):
                                 relation = (new / pin, phase / pin)
                                 recorded_ = (mode == "SingleTasking" and not o_in and p["Integrity"] == "off"
                                              and p["Deterministic"] == "off" and relation in ((2,1), (3,1), (4,2)))
-                                # native recordings (22 designs): an output offset on a Rate Transition fed
+                                # native recordings a recording (22 designs): an output offset on a Rate Transition fed
                                 # straight by a root Inport (any input period / offset) samples the input's latest
                                 # value at or before each output hit, SingleTasking or Auto, unless Integrity and
                                 # Deterministic are both on (native SampleTimeOffsetMustZero); also fed by a Downsample
@@ -1548,7 +1550,7 @@ def rates(d):
                                 new_off and p.get("Deterministic") == "off" and len(fed_o) == 1
                                 and d.btype.get(fed_o[0]) == "Inport"):
                             # an output with its own offset, fed straight by a root Inport, Deterministic off: each
-                            # output hit holds the input's latest value at or before it (native recordings
+                            # output hit holds the input's latest value at or before it (native recordings a recording
                             # rio_i32_s41: [3 2] -> [4 1], Integrity on / off, SingleTasking and Auto). A zero-phase
                             # output faster than an offset input updates only on the input period's grid natively
                             # (rio_i32_s1, rio_i21_mh) -- still refused
@@ -1732,8 +1734,8 @@ def rates(d):
         # the Auto support domain (engine/auto_domain.json, the regression check): the block types and Upsample
         # (factor, offset) pairs of the Auto recordings Simulink ran
         dom = _auto_domain()
-        # the refusals below name the model's own SolverMode (MultiTasking runs these rules too;
-        # 'SolverMode Auto' was untrue for a MultiTasking model)
+        # the refusals below name the model's own SolverMode (MultiTasking runs these rules too; clk q13a_base review
+        # F2: 'SolverMode Auto' was untrue for a MultiTasking model)
         mw_ = "SolverMode " + str((getattr(d, "hw", None) or {}).get("SolverMode", "Auto")).strip()
         for n in d.names:
             bt = d.btype[n]
@@ -1786,7 +1788,7 @@ def rates(d):
                 if (not ok_ and d.params[n].get("Deterministic") == "off" and len(src_auto) == 1
                         and d.btype.get(src_auto[0]) == "Inport" and pi_ and po_
                         and ((po_ / pi_).denominator == 1 or (po_ / pi_).numerator == 1 or po_ > pi_)):
-                    # Auto, Deterministic off, fed straight by a root Inport: native recordings (5 designs:
+                    # Auto, Deterministic off, fed straight by a root Inport: native recordings a recording (5 designs:
                     # fast-to-slow 2 -> 3 / 3 -> [4 1], slow-to-fast 3 -> 0.5, Integrity on / off) equal the engine's
                     # SingleTasking sampling; a slow-to-fast non-integer ratio (2 -> 1.5) differs -- refused
                     ok_ = True
@@ -1842,9 +1844,9 @@ def rates(d):
 # every block parameter that declares a sample time (the engine's block vocabulary: SampleTime on most blocks, tsamp on
 # the counters, samptime on Tapped Delay, Ts, SystemSampleTime / TriggerSignalSampleTime, sampleTime, a Rate
 # Transition's OutPortSampleTime); option keys that only choose how the clock is given are handled separately
-_CLOCK_KEY = re.compile(r"(?i)^(sample_?time|tsamp|samptime|ts|systemsampletime|triggersignalsampletime|"
+_CLOCK_KEY = Late(r"(?i)^(sample_?time|tsamp|samptime|ts|systemsampletime|triggersignalsampletime|"
                         r"outportsampletime)$")
-_CLOCK_OPTION_KEY = re.compile(r"(?i)(sample_?time|tsamp|samptime).*(opt|mode|type|multiple)$")
+_CLOCK_OPTION_KEY = Late(r"(?i)(sample_?time|tsamp|samptime).*(opt|mode|type|multiple)$")
 _CLOCK_OPTION_DEFAULT = {"OutPortSampleTimeOpt": ("Specify", "Inherit"), "SampleTimeMode": ("inherited",),
                          "OutPortSampleTimeMultiple": None}
 
@@ -1924,7 +1926,7 @@ def _base_steps(t_stop, base, periods):
                            "decimal clocks are not supported together" % (
                                ", ".join(sorted({repr(float(p)) for p in periods})),
                                -(base.denominator.bit_length() - 1) if base.numerator == 1 else
-                               math.floor(math.log2(base))))
+                               exact_log2.floor(base)))
     if nsteps > MAX_BASE_STEPS:
         raise G.GraphError("LIMIT_EXCEEDED", "stop_time", "%d base steps (base step %s) exceed the limit of %d for one "
                            "multirate simulation" % (nsteps, base, MAX_BASE_STEPS))
@@ -1948,7 +1950,7 @@ G2_COUNTERS = ()
 
 def _decimal_offset_clocks(d, per):
     """Declared decimal clocks with offsets whose binary64 values share no coarse common step (root Inport
-    [0.3 0.1]: fl(0.3) and fl(0.1) only share 2^-55 s). Native recordings sb_* (11 designs: Inport [0.3 0.1] /
+    [0.3 0.1]: fl(0.3) and fl(0.1) only share 2^-55 s). Native recordings a recording sb_* (11 designs: Inport [0.3 0.1] /
     [0.7 0.2] / [0.6 0.2] / [1.2 0.4] / [0.12 0.04] into an Outport or an inheriting Unit Delay, SingleTasking and
     Auto, FixedStep auto or written 0.1; a Unit Delay or a Gain with SampleTime [0.3 0.1] fed by a root at 0.1): native
     runs every such clock as a whole multiple of the decimal common step g of the written periods and offsets (the
@@ -1958,7 +1960,7 @@ def _decimal_offset_clocks(d, per):
     literal (or inherits one), every period and offset at most 8 g and every offset's schedule its own double,
     SingleTasking or Auto (not MultiTasking), simulation only; otherwise the clocks are left as they were (and
     refused as before).
-    Class G2 (G2_BASE / G2_KINDS / G2_MT): native recordings b012 / b018 / b040 / h039, a recording c2_o28-o36,
+    Class G2 (G2_BASE / G2_KINDS / G2_MT): native recordings a recording b012 / b018 / b040 / h039, a recording c2_o28-o36,
     a recording c3_c2_021-030, a recording c4p_p2_ic5_offst / c4p_p2_o015, a recording c5p_q2_o035, a recording c6p_r2_o03
     (26 designs: roots [0.4 0.3] / [0.4 0.25] / [0.4 0.35] / [0.4 0.15], a root 0.4 into a Rate Transition [0.2 0.15],
     a Rate Transition 0.1 / 0.2 / 0.8 / [0.2 0.1] / [0.2 0.05] after an offset root; every Integrity / Deterministic
@@ -2041,9 +2043,9 @@ def _decimal_offset_clocks(d, per):
         fg = Fraction(float(Fraction(float(t_)) / (t_ / g)))
     # (the recordings' clocks are at most 8 g; larger multiples are not recorded. Without G2_BASE each offset's
     # scheduled value (o/g) * fl(g) must be fl(o) itself)
-    # (native: up to 16 g when the design is only root Inports, Outports and
+    # (a reviewer, native a recording / _2: up to 16 g when the design is only root Inports, Outports and
     #  Unit Delays / Gains fed straight by a root Inport - no Rate Transition, no counter)
-    # (limited to the recordings' form: every root Inport without an offset and every Unit Delay /
+    # (a reviewer, limited to the recordings' form: every root Inport without an offset and every Unit Delay /
     #  Gain with its own written SampleTime -- a root [P O] with an inheriting block past 8 g is not recorded)
     cap_ = 16 if (not rts_ and not counters_ and all(
         (d.btype.get(n) == "Inport" and not offs.get(n)) or d.btype.get(n) == "Outport" or (

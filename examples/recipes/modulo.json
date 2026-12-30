@@ -1,0 +1,11 @@
+{"design": {"blocks": {
+  "x": {"type": "Inport", "SampleTime": "0.001"}, "M": {"type": "Constant", "Value": "360", "OutDataTypeStr": "fixdt(1,16,6)"},
+  "q": {"type": "Product", "Inputs": "*/", "RndMeth": "Floor", "OutDataTypeStr": "fixdt(1,16,0)"},
+  "qM": {"type": "Product", "Inputs": "**", "OutDataTypeStr": "fixdt(1,32,8)"},
+  "r": {"type": "Sum", "Inputs": "+-", "AccumDataTypeStr": "fixdt(1,33,8)", "OutDataTypeStr": "fixdt(1,18,8)"}, "y": {"type": "Outport"},
+  "turns": {"type": "Outport"}},
+ "lines": [
+  {"src": "x", "dst": "q"}, {"src": "M", "dst": "q", "dport": 2}, {"src": "q", "dst": "qM"}, {"src": "M", "dst": "qM", "dport": 2},
+  {"src": "x", "dst": "r"}, {"src": "qM", "dst": "r", "dport": 2}, {"src": "r", "dst": "y"}, {"src": "q", "dst": "turns"}]},
+ "inputs": {
+  "x": {"s": 1, "wl": 24, "fl": 8, "ints": [0, 92159, 92160, 100000, -1, -92160, -100000, 1000000]}}}

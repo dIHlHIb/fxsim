@@ -167,7 +167,7 @@ def compute(b, xs, count, period):
     if t == "Sqrt":
         if min(x) < 0:
             raise Left
-        return [math.sqrt(v) for v in x]
+        return [math.sqrt(v) + 0.0 for v in x]   # (+0 for -0, as recorded)
     if t == "Switch":
         test, limit = CRITERIA.get(str(b.get("Criteria", "u2 >= Threshold"))), _value(b, "Threshold", "0")
         if test is None:

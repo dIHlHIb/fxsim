@@ -9,10 +9,14 @@ canonical form the engine's float() calls read ("[0.5]" -> "0.5"). Anything else
 """
 import math
 import re
+try:
+    from fxpattern import Late
+except ImportError:   # (fxsim takes this module as engine.fxnum, without the folder engine on the path)
+    from engine.fxpattern import Late
 
 _NUM = r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|[+-]?(?:Inf|inf|NaN|nan)"
-_NUM_RE = re.compile(r"^(?:%s)$" % _NUM)
-_TOKEN = re.compile(r"\s+|(?P<num>(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)|(?P<id>[A-Za-z][A-Za-z0-9_]*)"
+_NUM_RE = Late(r"^(?:%s)$" % _NUM)
+_TOKEN = Late(r"\s+|(?P<num>(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)|(?P<id>[A-Za-z][A-Za-z0-9_]*)"
                     r"|(?P<op>\.\^|\.\*|\./|[-+*/^'(),;\[\]:])")
 
 
@@ -71,7 +75,7 @@ def _classify_other(t):
 # sqrt, abs, floor, ceil, round, fix and mod / rem of integer-valued operands give MATLAB's double exactly (signed
 # zeros included); x/0, a complex result, a non-exact power and any other name stay refused
 FUNCTIONS = ("nextpow2", "sqrt", "abs", "floor", "ceil", "round", "fix", "mod", "rem")
-_ATOK = re.compile(r"\s*(?:(?P<num>(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)|(?P<lst>\[[^\[\]]*\])"
+_ATOK = Late(r"\s*(?:(?P<num>(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)|(?P<lst>\[[^\[\]]*\])"
                    r"|(?P<fn>nextpow2|sqrt|abs|floor|ceil|round|fix|mod|rem|exp|log2|log10|log|sin|cos|tan|atan)(?=\s*\()|(?P<pi>pi)(?![A-Za-z0-9_(])"
                    r"|(?P<op>\.\^|\.\*|\./|[-+*/^(),]))")
 
@@ -570,7 +574,7 @@ def _elementwise_arith(body):
     return "[" + "; ".join(" ".join(r) for r in rows) + "]"
 
 
-_RANGE_RE = re.compile(r"^(?:%s)(?::(?:%s)){1,2}$" % (_NUM, _NUM))
+_RANGE_RE = Late(r"^(?:%s)(?::(?:%s)){1,2}$" % (_NUM, _NUM))
 
 
 def _elements(body):
@@ -593,7 +597,7 @@ def _elements(body):
 
 # typed constants the engine reads itself (ref/fxcore.py _const_value / the Constant block; recordings:
 # fi(value, s, wl, fl) and int8(...) .. uint32(...)): passed through as written
-_TYPED = re.compile(r"^(?:fi\(\s*%s\s*,\s*[01]\s*,\s*[0-9]+\s*,\s*-?[0-9]+\s*\)|u?int(?:8|16|32)\(\s*%s\s*\))$"
+_TYPED = Late(r"^(?:fi\(\s*%s\s*,\s*[01]\s*,\s*[0-9]+\s*,\s*-?[0-9]+\s*\)|u?int(?:8|16|32)\(\s*%s\s*\))$"
                     % ("(?:%s)" % _NUM, "(?:%s)" % _NUM))
 
 
@@ -676,6 +680,10 @@ def _fi_with_expr(t):
 
 
 def canonical(text, kind="any"):
+    return _canonical_kept(text, kind) if type(text) is str else _canonical(text, kind)
+
+
+def _canonical(text, kind="any"):
     """The canonical numeric text of a parameter value, or NumError. kind (blockspec.NUMERIC_VALUES):
       'scalar'  one value;          'int'     one integral value (2.0 / 2e0 / 2. are 2);
       'typed'   one value, or a typed constant fi(...) / int8(...) .. uint32(...) the block reads itself;
@@ -824,4 +832,19 @@ def canonical(text, kind="any"):
         if v != v or v in (float("inf"), float("-inf")) or v != int(v):
             return NumError("BAD_PARAM", "an integer is required, got %r" % t[:60])
         return str(int(v))
+    return out
+
+
+_CANONICAL = {}   # (kept as in once_each.py; this file stands alone: the library reads it without the engine's folder)
+
+
+def _canonical_kept(text, kind):
+    key = text, kind
+    out = _CANONICAL.get(key)
+    if out is None:
+        out = _canonical(text, kind)
+        if type(out) is str and len(text) <= 2000:
+            if len(_CANONICAL) >= 20000:
+                _CANONICAL.clear()
+            _CANONICAL[key] = out
     return out

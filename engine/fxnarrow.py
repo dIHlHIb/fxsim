@@ -26,7 +26,8 @@ STEPS  f = (u - b[k]) / (b[k+1] - b[k]) rounded to F bits, u clipped to the brea
   with 'use last table value', a fraction below one that rounds to one is one step below one: host only when F is 8 or 16, ASIC always
   dimension 1 first: y = start + slope, start = table value cast into the working type W, slope = f * difference; then the results of dimension 1 are interpolated in dimension 2, and so on
   every cast rounds with RndMeth and saturates or wraps as the block says
-  HOST  W = (i.signed, c(i.word)), fraction i.fraction. D = (signed, c(i.word + 1)). same: t = i = o. um: i unsigned and t = (0, c(i.word), i.fraction) with t.word 8 or 16
+  HOST  W = (i.signed, c(i.word)), fraction i.fraction. D = (signed, c(i.word + 1)). same: t = i = o. um: i unsigned and t = (0, c(i.word), i.fraction) with t.word 8 or 16, and F + t.word at most 32
+        (Precision keeps 31 or 32 bits: a falling slope is then the signed one, and where t = i = o only the sum saturates; a test)
         the difference of two table values is exact; later differences WRAP in D (um: unsigned, c(i.word)), saturation or not
         falling step taken from its size (y - f*|d|): dimension 1 when t.word = 32 or um; later when i.word = 32 or um; the slope is then cast into D when same, else W
         other steps: the slope is cast into D when same and not (d < 0 and i unsigned), else into W;  the sum into W
@@ -58,12 +59,13 @@ def fraction_bits(dims,x,t,i,asic,precision,last):
     return min(B,top)
 def table(x,t,i,o,inputs,breaks,values,rm,sat,last,asic=False,precision=False,F=None):
     "stored integers in, stored integers out. inputs, breaks: one list per dimension; values: dimension 1 runs fastest"
-    dims=len(breaks); F=fraction_bits(dims,x,t,i,asic,precision,last) if F is None else F; one=1<<F; same=t==i==o; c=cont(i[1]); um=not asic and not i[0] and t==(0,c,i[2]) and t[1] in(8,16); W=(i[0],i[1] if asic else c); D=(1,cont(i[1]+1)); stride=[1]; out=[]
+    dims=len(breaks); F=fraction_bits(dims,x,t,i,asic,precision,last) if F is None else F; one=1<<F; same=t==i==o; c=cont(i[1]); full=not asic and not i[0] and t==(0,c,i[2]) and t[1] in(8,16); um=full and F+t[1]<=32; W=(i[0],i[1] if asic else c); D=(1,cont(i[1]+1)); stride=[1]; out=[]
     for b in breaks[:-1]: stride.append(stride[-1]*len(b))
     def step(y,d,f,k,first):
         "y + f*d; d has k fraction bits fewer than the working type"
         if asic: p=shift(f*d,F-k,rm); return fit(y+(p if same else fit(p,*W,sat)),*W,sat)
         if d<0 and (um or (t[1] if first else i[1])==32): return fit(y-fit(shift(f*-d,F-k,rm),*(D if same else W),sat),*W,sat)
+        if d<0 and same and full: return fit(y+shift(f*d,F-k,rm),*W,sat)
         if not first: d=fit(d,*((0,c) if um else D),False)
         return fit(y+fit(shift(f*d,F-k,rm),*(D if same and not(d<0 and not i[0]) else W),sat),*W,sat)
     for j in range(len(inputs[0])):

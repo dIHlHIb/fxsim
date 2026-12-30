@@ -1,0 +1,9 @@
+controller,form,integrator,filter,limits,word,recorded
+PD,Parallel,-,Forward Euler,off,mixed,PD1_04/d060
+PD,Parallel,-,off,off,mixed,PD1_04/d009 PD1_04/d040
+PI,Parallel,Backward Euler,-,back-calculation,mixed,PD1_04/d004
+PI,Parallel,Forward Euler,-,back-calculation,mixed,PD1_04/d104
+PI,Parallel,Forward Euler,-,off,mixed,PD1_04/d134
+PI,Parallel,Trapezoidal,-,off,mixed,PD1_04/d036
+PID,Parallel,Forward Euler,Forward Euler,off,mixed,PD1_04/d105
+PID,Parallel,Forward Euler,off,off,mixed,PD1_04/d048

@@ -138,6 +138,17 @@
     }
    }
   },
-  "input_sha256": "fdeac114d3b243926825c60d5c0aa28ec185a287e0c0b3795592b259f87d96d6"
+  "input_sha256": "fdeac114d3b243926825c60d5c0aa28ec185a287e0c0b3795592b259f87d96d6",
+  "defaults_used": {
+   "S": {
+    "AccumDataTypeStr": "Inherit: Inherit via internal rule",
+    "RndMeth": "Floor",
+    "SaturateOnIntegerOverflow": "off"
+   },
+   "A": {
+    "RndMeth": "Floor",
+    "SaturateOnIntegerOverflow": "off"
+   }
+  }
  }
 }

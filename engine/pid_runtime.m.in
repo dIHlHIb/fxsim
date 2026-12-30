@@ -1,0 +1,190 @@
+function fxrun(tag,step,n,inputs,nodes,lines,port,want)
+phase = 'SETUP';
+try
+    parts = strsplit(step,'/');
+    period = str2double(parts{1});
+    if numel(parts)==2, period = period / str2double(parts{2}); end
+    time = (0:n-1)' * period;
+    stepText = sprintf('%.17g',period);
+    fprintf('FX80|%s|BEGIN|%s|%d\n',tag,num2hex(period),n);
+    new_system(tag);
+    guard = onCleanup(@() close_system(tag,0));
+    host = 'Intel->x86-64 (Windows64)';
+    set_param(tag,'SolverType','Fixed-step','Solver','FixedStepDiscrete','SolverMode','SingleTasking', ...
+        'FixedStep',stepText,'StartTime','0','StopTime',sprintf('%.17g',time(end)), ...
+        'ReturnWorkspaceOutputs','on','ProdHWDeviceType',host, ...
+        'SaveOutput','on','OutputSaveName','yout','SaveFormat','Dataset', ...
+        'LimitDataPoints','off','Decimation','1');
+    [device,~] = readField(tag,'ProdHWDeviceType');
+    fprintf('HOST|%s|%s\n',tag,printed(device));
+    stimulus = Simulink.SimulationData.Dataset;
+    for j = 1:numel(inputs)
+        rec = inputs{j}; k = rec{1}; dtype = rec{2}; t = rec{3};
+        w = t{2}; nt = numerictype(t{1},w,t{3});
+        words = reshape(t{4},w,n).';
+        val = fi(zeros(n,1),nt); z = fi(0,nt);
+        for i=1:n
+            z.bin = words(i,:);
+            val(i) = z;
+            assert(strcmp(bin(val(i)),words(i,:)),'FX80:Bits','Input words changed');
+        end
+        if strcmp(dtype,'int16'), val = int16(val); end
+        if strcmp(dtype,'int32'), val = int32(val); end
+        % A sample at every hit through StopTime. No extrapolation.
+        configure(tag,k,'simulink/Ports & Subsystems/In1','',{'Port',num2str(j), ...
+            'OutDataTypeStr',dtype,'SampleTime',stepText,'PortDimensions','1','Interpolate','off'});
+        stimulus = stimulus.addElement(timeseries(val,time),k);
+    end
+    for j = 1:numel(nodes)
+        b = nodes{j};
+        configure(tag,b{1},b{2},b{3},b{4});
+    end
+    configure(tag,port,'simulink/Ports & Subsystems/Out1','',{'Port','1','OutDataTypeStr','Inherit: auto'});
+    for j = 1:numel(lines)
+        a = lines{j};
+        add_line(tag,[a{1} '/1'],sprintf('%s/%d',a{2},a{3}),'autorouting','on');
+    end
+    simin = Simulink.SimulationInput(tag);
+    simin = simin.setExternalInput(stimulus);
+    phase = 'STOP';
+    so = sim(simin);
+    phase = 'READ';
+    dataset = so.get('yout');
+    assert(numElements(dataset)==1,'FX80:Count','Expected one output');
+    el = dataset.get(1);
+    assert(strcmp(el.BlockPath.getBlock(1),[tag '/' port]),'FX80:Port','Wrong output');
+    observe(tag,port,el.Values,time,want);
+    fprintf('%s PASS\n',tag);
+catch ex
+    cause = '';
+    if ~isempty(ex.cause), cause = ex.cause{1}.identifier; end
+    fprintf('%s FAIL %s %s %s %s\n',tag,phase,ex.identifier,cause,regexprep(ex.message,'\s+',' '));
+end
+end
+
+function configure(tag,block,lib,grid,args)
+h = add_block(lib,[tag '/' block]);
+keys = fieldsOf(h);
+plan = struct();
+% Snapshot the entire instance before any change. Variant selectors are
+% owned by the block. Include them in the observations below.
+for j=1:numel(keys)
+    k = keys{j};
+    [v,ok] = readField(h,k);
+    if ~ok || endsWith(k,'Variant'), continue; end
+    if ~isempty(grid) && ~strcmp(grid,'Inherit') && endsWith(k,'DataTypeStr') && ...
+            ischar(v) && startsWith(strtrim(v),'Inherit')
+        v = grid;
+    end
+    plan.(k) = v;
+end
+first = {};
+for j=1:2:numel(args)
+    k = args{j};
+    ix = find(strcmpi(keys,k),1);
+    if isempty(ix)
+        if strcmp(k,'LimitIntegratorOutput'), k = 'LimitIntegrator'; end
+        if strcmp(k,'UseExternalDerivative'), k = 'UseExternalDerivativeSource'; end
+        ix = find(strcmpi(keys,k),1);
+    end
+    if isempty(ix)
+        [~,ok] = readField(h,k);
+        if ~ok
+            fprintf('ABSENT|%s|%s|%s|%s\n',tag,block,k,printed(args{j+1}));
+            continue;
+        end
+        name = k;
+    else
+        name = keys{ix};
+    end
+    first{end+1} = name;
+    plan.(name) = args{j+1};
+end
+order = [first(:);setdiff(fieldnames(plan),first(:),'stable')];
+% Keep selectors and dependent values in one setter, including on releases
+% where a read-only library default prevents the full call.
+explicit = ismember(order,first) | endsWith(order,'DataTypeStr');
+pairs = cell(2,numel(order));
+for i=1:numel(order)
+    pairs{1,i}=order{i}; pairs{2,i}=plan.(order{i});
+end
+try
+    if ~isempty(pairs), set_param(h,pairs{:}); end
+catch
+    for i=find(~explicit(:))'
+        try
+            set_param(h,pairs{:,i});
+        catch problem
+            fprintf('SETFAIL|%s|%s|%s|%s\n',tag,block,order{i},problem.identifier);
+        end
+    end
+    args = pairs(:,explicit);
+    if ~isempty(args), set_param(h,args{:}); end
+end
+% No retry, assertion or write based on readback.
+try
+    names = unique([keys(:);order(:);fieldsOf(h)],'stable');
+    for i=1:numel(names)
+        k = names{i};
+        [value,ok] = readField(h,k);
+        want = '-';
+        if isfield(plan,k), want = printed(plan.(k)); end
+        fprintf('DIALOG|%s|%s|%s|%d|%s|%s\n',tag,block,k,ok,want,printed(value));
+    end
+catch note
+    fprintf('READBACK|%s|%s|%s\n',tag,block,note.identifier);
+end
+end
+
+function keys = fieldsOf(h)
+[d,~] = readField(h,'DialogParameters');
+if ~isstruct(d), d = struct(); end
+[mask,~] = readField(h,'MaskNames');
+if ~iscell(mask), mask = {}; end
+keys = unique([fieldnames(d);mask(:)],'stable');
+end
+
+function [v,ok] = readField(h,k)
+try
+    v = get_param(h,k);
+    ok = true;
+catch ex
+    v = ex.identifier;
+    ok = false;
+end
+end
+
+function s = printed(v)
+try
+    s = strrep(jsonencode(v,'ConvertInfAndNaN',false),'|','\u007c');
+catch
+    s = ['<' class(v) '>'];
+end
+end
+
+function observe(tag,key,ts,time,want)
+n = numel(time); tt = ts.Time(:); v = ts.Data(:);
+assert(numel(v)==n && numel(tt)==n && isreal(v),'FX80:Length','Expected %d scalar samples at %s',n,key);
+if isinteger(v), v = fi(v); end
+assert(isfi(v) && isfixed(v),'FX80:Type','Expected fixed output on %s',key);
+t = numerictype(v);
+s = issigned(v); w = t.WordLength;
+data = cell(1,n);
+for i=1:n
+    if s, data{i}=strtrim(sdec(v(i))); else, data{i}=strtrim(dec(v(i))); end
+end
+fprintf('FX80|%s|SIG|%s|%d|%d|%s|%s|%d|%s|%s\n',tag,key,s,w,num2hex(t.Slope), ...
+    num2hex(t.Bias),n,strjoin(cellstr(num2hex(tt)),','),strjoin(data,','));
+tt(tt==0) = 0;
+a = typecast(tt,'uint64'); b = typecast(time,'uint64');
+assert(all(max(a,b)-min(a,b)<=uint64(1)),'FX80:Clock','Time differs by more than one ULP');
+assert(s==want{1} && w==want{2} && t.Slope==2^(-want{3}) && t.Bias==0, ...
+    'FX80:Type','Expected fixdt(%d,%d,%d) on %s',want{1},want{2},want{3},key);
+words = reshape(want{4},w,n).';
+for i=1:n
+    got=bin(v(i));
+    if ~strcmp(got,words(i,:))
+        error('FX80:Word','%s tick %d expected %s got %s',key,i-1,words(i,:),got);
+    end
+end
+end

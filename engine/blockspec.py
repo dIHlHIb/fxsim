@@ -5,6 +5,7 @@ fxopt cannot drift apart (the .slx reader dropped two arithmetic flags the JSON 
 Moved here unchanged from engine/fxgraph_lib.py, engine/fxslx_lib.py and engine/fxgopt_lib.py, which import these
 names back; check() states the cross-table rules and is run by the regression check."""
 import re
+from fxpattern import Late
 
 # the same strings as ref/fxcore.py _INHERIT_RULE / _SAME_FIRST (the regression check checks they agree)
 INHERIT_RULE = "Inherit: Inherit via internal rule"
@@ -93,8 +94,7 @@ DEFAULTS = {
                "RAMInitialValue": "0"},
     "HDLFIFO": {"fifo_size": "10", "mode": "Classic", "ratio": "1", "dataDim": "1", "push_msg": "Warning",
                 "pop_msg": "Warning", "show_empty": "on", "show_full": "on", "show_num": "on", "rst_port": "off"},   # recordings (engine/fxhdlfifo.py)
-    "DetectRisePositive": {"vinit": "0", "InputProcessing": "Elements as channels (sample based)",
-                           "OutDataTypeStr": "boolean"},
+    "DetectRisePositive": {"vinit": "0", "OutDataTypeStr": "boolean"},
     "DirectLookupND": {"NumberOfTableDimensions": "1", "InputsSelectThisObjectFromTable": "Element", "Table": "[]",
                        "TableDataTypeStr": "Inherit: Inherit from 'Table data'",
                        "DiagnosticForOutOfRangeInput": "Warning", "RemoveProtectionInput": "off"},
@@ -152,7 +152,6 @@ DEFAULTS = {
     # library defaults (Compare To Zero relop '<=', boolean output;
     # Detect Rise / Fall vinit 0, boolean output)
     "CompareToZero": {"relop": "<=", "OutDataTypeStr": "boolean"},
-    "DetectRisePositive": {"vinit": "0", "OutDataTypeStr": "boolean"},
     "DetectRiseNonnegative": {"vinit": "0", "OutDataTypeStr": "boolean"},
     "DetectFallNegative": {"vinit": "0", "OutDataTypeStr": "boolean"},
     "DetectFallNonpositive": {"vinit": "0", "OutDataTypeStr": "boolean"},
@@ -406,7 +405,7 @@ JSON_LIBRARY_DEFAULTS = {
 }
 
 
-# Library defaults of parameters the engine does not read but whose library value it does not support (earlier
+# Library defaults of parameters the engine does not read but whose library value it does not support (review
 # recordings): the library Downsample, Upsample, FIR Decimation and CIC Interpolation are frame based. Written out, that
 # value is refused (META_VALUES); left out, a JSON design is refused the same way instead of being answered sample
 # based (the frame-based scalar case is not recorded). FIR Interpolation is not listed: frame based + multirate is
@@ -505,10 +504,10 @@ META_VALUES = {"OutputSignalType": (), "DiagnosticForOutOfRangeInput": ("None", 
                "Multiplication": ("Element-wise(.*)", "Matrix(*)", "Element-wise(K.*u)", "Matrix(K*u)", "Matrix(u*K)",
                                   "Matrix(K*u) (u vector)")}
 
-_UNUSED_DIM2 = re.compile(r"^(BreakpointsForDimension([3-9]|[12]\d|30)(DataTypeStr|FirstPoint|Spacing|Min|Max|Source)?|"
+_UNUSED_DIM2 = Late(r"^(BreakpointsForDimension([3-9]|[12]\d|30)(DataTypeStr|FirstPoint|Spacing|Min|Max|Source)?|"
                           r"BreakpointsForDimension[12](Min|Max|Source)|N([1-9]|[12]\d|30))$")
 
-_UNUSED_DIM = re.compile(r"^(BreakpointsForDimension([2-9]|[12]\d|30)(DataTypeStr|FirstPoint|Spacing|Min|Max|Source)?|N([1-9]|[12]\d|30))$")
+_UNUSED_DIM = Late(r"^(BreakpointsForDimension([2-9]|[12]\d|30)(DataTypeStr|FirstPoint|Spacing|Min|Max|Source)?|N([1-9]|[12]\d|30))$")
 
 
 # ================================================================ .slx reader (engine/fxslx_lib.py)
@@ -664,7 +663,7 @@ LIBRARY = {"Compare To Constant": ("CompareToConstant", ("relop", "const", "OutD
            "Tapped Delay Enabled Synchronous": ("TappedDelayEnabledSynchronous",
                                                 ("vinit", "NumDelays", "DelayOrder", "includeCurrent", "samptime")),
            "Wrap To Zero": ("WrapToZero", ("Threshold",)),
-           "Detect Rise Positive": ("DetectRisePositive", ("vinit", "OutDataTypeStr", "InputProcessing")),
+           "Detect Rise Positive": ("DetectRisePositive", ("vinit", "InputProcessing", "OutDataTypeStr")),
            "Detect Rise Nonnegative": ("DetectRiseNonnegative", ("vinit", "OutDataTypeStr", "InputProcessing")),
            "Detect Fall Negative": ("DetectFallNegative", ("vinit", "OutDataTypeStr", "InputProcessing")),
            "Detect Fall Nonpositive": ("DetectFallNonpositive", ("vinit", "OutDataTypeStr", "InputProcessing")),
@@ -720,8 +719,6 @@ LIBRARY = {"Compare To Constant": ("CompareToConstant", ("relop", "const", "OutD
            # 
            "HDL FIFO": ("HDLFIFO", ("fifo_size", "mode", "ratio", "dataDim", "push_msg", "pop_msg", "show_empty",
                                     "show_full", "show_num", "rst_port")),
-           
-           "Detect Rise Positive": ("DetectRisePositive", ("vinit", "InputProcessing", "OutDataTypeStr")),
            "Repeat": ("Repeat", ("N", "ic", "InputProcessing", "RateOptions", "FactorSource")),
            # a test-bench source read as an Inport (fxslx_lib: sample based, literal Ts)
            "Signal From Workspace": ("Inport", ("SampleTime",)),
@@ -839,16 +836,27 @@ COSMETIC = {"Position", "ZOrder", "Port", "ContentPreviewEnabled", "BackgroundCo
 
 
 # ================================================================ optimiser type roles (engine/fxgopt_lib.py)
-import fxrecords as _R  # noqa: E402
-# Decision-variable type parameters. Blocks with a compiled record (Sum, Gain, Product, Discrete FIR) take them from
-# the record's TYPE_ROLES -- one source for the optimiser and the compiled types; the rest are listed here.
-VARBLOCKS = {**{bt: tuple(k for k, _ in rc.TYPE_ROLES) for bt, rc in _R.RECORD_OF.items()},
-             "DataTypeConversion": ("OutDataTypeStr",),
-             "MinMax": ("OutDataTypeStr",), "Switch": ("OutDataTypeStr",), "MultiportSwitch": ("OutDataTypeStr",),
-             "Constant": ("OutDataTypeStr",),
-             "Lookup1D": ("OutDataTypeStr",), "Lookup2D": ("OutDataTypeStr",),
-             # explicit output types validated by recordings
-             "Saturation": ("OutDataTypeStr",), "Abs": ("OutDataTypeStr",)}
+def _variable_blocks():
+    import fxrecords as _R
+    # Decision-variable type parameters. Blocks with a compiled record (Sum, Gain, Product, Discrete FIR) take them from
+    # the record's TYPE_ROLES -- one source for the optimiser and the compiled types; the rest are listed here.
+    return {**{bt: tuple(k for k, _ in rc.TYPE_ROLES) for bt, rc in _R.RECORD_OF.items()},
+                 "DataTypeConversion": ("OutDataTypeStr",),
+                 "MinMax": ("OutDataTypeStr",), "Switch": ("OutDataTypeStr",), "MultiportSwitch": ("OutDataTypeStr",),
+                 "Constant": ("OutDataTypeStr",),
+                 "Lookup1D": ("OutDataTypeStr",), "Lookup2D": ("OutDataTypeStr",),
+                 # explicit output types validated by recordings
+                 "Saturation": ("OutDataTypeStr",), "Abs": ("OutDataTypeStr",)}
+
+
+def __getattr__(name):
+    # The optimiser and the registry check need the record classes. Most
+    # simulator calls never construct a block with a compiled record.
+    if name == "VARBLOCKS":
+        value = globals()["VARBLOCKS"] = _variable_blocks()
+        return value
+    raise AttributeError(name)
+
 
 INNER = ("ParamDataTypeStr", "AccumDataTypeStr", "CoefDataTypeStr", "ProductDataTypeStr")  # weight 1 each
 
@@ -950,7 +958,8 @@ def check():
                                and not _UNUSED_DIM2.match(k) and not re.match(r"BreakpointsForDimension2", k))
                 if extra and t != "Lookup1D":
                     bad.append("%s %s -> %s carries parameters the engine does not know: %s" % (table, src, t, extra))
-    for et, keys in VARBLOCKS.items():
+    import fxrecords as _R
+    for et, keys in _variable_blocks().items():
         for k in keys:
             if k not in engine_params(et):
                 bad.append("VARBLOCKS %s.%s is not an engine parameter of %s" % (et, k, et))

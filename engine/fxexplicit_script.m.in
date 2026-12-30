@@ -1,0 +1,166 @@
+
+function checkIIR(tag,payload)
+try
+    runIIR(tag,payload);
+    fprintf('%s PASS\n',tag);
+catch err
+    fprintf('%s FAIL %s %s\n',tag,err.identifier,regexprep(err.message,'[\r\n]+',' '));
+end
+end
+
+function runIIR(tag,payload)
+    m=tag;
+    d=jsondecode(payload);
+    T=str2double(d.step);
+    ticks=(0:d.n-1)'*T;
+    assert(~bdIsLoaded(m),'fxsim:Loaded','Model already loaded');
+    new_system(m);
+    guard=onCleanup(@() close_system(m,0)); %#ok<NASGU>
+    load_system('simulink');
+    hw='Intel->x86-64 (Windows64)';
+    set_param(m,'SimulationMode','normal','SolverType','Fixed-step','Solver','FixedStepDiscrete', ...
+        'SolverMode','SingleTasking','FixedStep',d.step,'StartTime','0', ...
+        'StopTime',sprintf('%.17g',ticks(end)),'ProdHWDeviceType',hw, ...
+        'ParameterOverflowMsg','error','ParameterPrecisionLossMsg','none', ...
+        'ZeroCrossControl','DisableAll','BlockReduction','off','LoadExternalInput','off', ...
+        'LoadInitialState','off','LimitDataPoints','off','Decimation','1', ...
+        'SaveTime','on','TimeSaveName','tout','SaveOutput','on','OutputSaveName','yout', ...
+        'SaveFormat','Dataset','SaveState','off','SaveFinalState','off','SignalLogging','off', ...
+        'ReturnWorkspaceOutputs','on');
+    keys=fieldnames(d.blocks);
+    taps=cell(0,1);
+    for j=1:numel(keys)
+        name=keys{j};
+        b=d.blocks.(name);
+        if strcmp(b.kind,'FromWorkspace')
+            src=d.signals.(name);
+            g=double(src.grid(:));
+            codes=reshape(double(src.codes(:)),d.n,d.width);
+            data=fi(codes*2^(-g(3)),g(1),g(2),g(3));
+            assert(isequal(double(storedInteger(data)),codes),'fxsim:Codes','Input conversion');
+            % Half-step changes precede their hits. Hold the last row through the final tick.
+            times=[0;((1:d.n-1)'-0.5)*T];
+            assignin(get_param(m,'ModelWorkspace'),b.p.VariableName,timeseries(data,times));
+        end
+        placeIIR(tag,m,name,b.kind,b.p);
+        if strcmp(b.kind,'Outport')
+            rootName=name;
+        else
+            taps{end+1,1}=name; %#ok<AGROW>
+        end
+    end
+    wires=d.lines;
+    for j=1:numel(wires)
+        if iscell(wires), link=wires{j}; else, link=wires(j); end
+        add_line(m,sprintf('%s/%d',link.src,link.sport),sprintf('%s/%d',link.dst,link.dport));
+    end
+    for j=1:numel(taps)
+        key=taps{j};
+        p=struct('VariableName',['log_' key],'SaveFormat','Timeseries','FixptAsFi','on', ...
+            'MaxDataPoints','inf','Decimation','1','SampleTime','-1');
+        placeIIR(tag,m,['tap_' key],'ToWorkspace',p);
+        add_line(m,[key '/1'],['tap_' key '/1']);
+    end
+    try
+        fprintf('fxsim dialog %s solver %s %s %s\n',tag,get_param(m,'Solver'), ...
+            get_param(m,'FixedStep'),get_param(m,'ProdHWDeviceType'));
+    catch diag
+        fprintf('fxsim dialog %s solver %s\n',tag,diag.identifier);
+    end
+    simout=sim(m);
+    for j=1:numel(taps)
+        key=taps{j};
+        compareIIR(key,simout.get(['log_' key]),d.signals.(key),ticks,d.width);
+    end
+    ds=simout.get('yout');
+    assert(numElements(ds)==1,'fxsim:Root','Need one root output');
+    root=ds.get(1);
+    compareIIR(rootName,root.Values,d.signals.(rootName),ticks,d.width);
+end
+
+function compareIIR(name,ts,expected,ticks,width)
+    t=double(ts.Time(:)); v=ts.Data; n=numel(ticks);
+    assert(numel(t)==n && isreal(v) && numel(v)==n*width,'fxsim:Shape','Bad shape on %s',name);
+    % Positive clock codes are monotone. Compare to the two immediate neighbors.
+    actual=typecast(t,'uint64'); target=typecast(ticks,'uint64');
+    assert(all(actual-target<=1 & target-actual<=1),'fxsim:Time','Clock mismatch on %s',name);
+    if ts.IsTimeFirst, v=reshape(v,n,width); else, v=reshape(v,width,n).'; end
+    if isinteger(v), v=fi(v); end
+    assert(isfi(v) && isfixed(v),'fxsim:Type','Nonfixed %s',name);
+    g=expected.grid; nt=numerictype(v);
+    assert(issigned(v)==g(1) && nt.WordLength==g(2) && nt.Slope==2^(-g(3)) && nt.Bias==0, ...
+        'fxsim:Type','Wrong grid on %s',name);
+    % The observed ports contain at most 32-bit integers.
+    k=find(double(storedInteger(v(:)))~=double(expected.codes(:)),1);
+    if ~isempty(k)
+        error('fxsim:Word','%s lane %d tick %d',name,1+floor((k-1)/n),mod(k-1,n));
+    end
+end
+
+function placeIIR(tag,m,name,kind,want)
+switch kind
+    case 'DiscreteFilter', lib='simulink/Discrete/Discrete Filter';
+    case 'DiscreteTransferFcn', lib='simulink/Discrete/Discrete Transfer Fcn';
+    case 'FromWorkspace', lib='simulink/Sources/From Workspace';
+    case 'ToWorkspace', lib='simulink/Sinks/To Workspace';
+    case 'Outport', lib='simulink/Ports & Subsystems/Out1';
+    case 'Gain', lib='simulink/Math Operations/Gain';
+    case 'Saturation', lib='simulink/Discontinuities/Saturation';
+    case 'Sum', lib='simulink/Math Operations/Sum';
+    case 'DataTypeConversion', lib='simulink/Signal Attributes/Data Type Conversion';
+    otherwise, error('fxsim:Block','Unexpected kind %s',kind);
+end
+h=add_block(lib,[m '/' name]);
+% Snapshot writable library values on the instance before changing selectors.
+dialog=get_param(h,'DialogParameters');
+if isstruct(dialog), fields=fieldnames(dialog); else, fields=cell(0,1); end
+defaults=struct();
+for k=1:numel(fields)
+    field=fields{k};
+    try
+        defaults.(field)=get_param(h,field);
+    catch diag
+        fprintf('fxsim dialog %s %s default %s %s\n',tag,name,field,diag.identifier);
+    end
+end
+asked=fieldnames(want);
+if strcmp(kind,'ToWorkspace') && ~isfield(get_param(h,'ObjectParameters'),'SampleTime')
+    asked=asked(~strcmp(asked,'SampleTime'));
+end
+rest=setdiff(fieldnames(defaults),asked,'stable');
+args=cell(1,0);
+for k=1:numel(rest)
+    field=rest{k};
+    args(end+1:end+2)={field,defaults.(field)}; %#ok<AGROW>
+end
+for k=1:numel(asked)
+    field=asked{k};
+    args(end+1:end+2)={field,want.(field)}; %#ok<AGROW>
+end
+try
+    if ~isempty(args), set_param(h,args{:}); end
+catch
+    % Read-only or derived metadata can reject a bulk defaults write.
+    for k=1:numel(rest)
+        field=rest{k};
+        try
+            set_param(h,field,defaults.(field));
+        catch diag
+            fprintf('fxsim dialog %s %s readonly %s %s\n',tag,name,field,diag.identifier);
+        end
+    end
+    % Keep dependent fields grouped, including interpolation and end behavior.
+    if ~isempty(asked), set_param(h,args{2*numel(rest)+1:end}); end
+end
+% Diagnostics never interrupt a design.
+try
+    audit=struct();
+    for k=1:numel(asked)
+        field=asked{k};
+        audit.(field)=get_param(h,field);
+    end
+    fprintf('fxsim dialog %s %s dialog %s\n',tag,name,jsonencode(audit));
+catch diag
+    fprintf('fxsim dialog %s %s audit %s\n',tag,name,diag.identifier);
+end
+end

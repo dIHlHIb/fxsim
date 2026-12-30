@@ -12,6 +12,7 @@ Native observations behind the rules: the recordings (scripts with their outputs
 import math
 import platform
 import re
+from fxpattern import Late
 import struct
 from fractions import Fraction
 
@@ -53,13 +54,13 @@ DEFAULTS = {
 TS = {"RepeatingSequenceStair": "tsamp", "RepeatingSequenceInterpolated": "tsamp", "Ramp": None, "Clock": None,
       "SignalGenerator": None, "RepeatingSequence": None, "ChirpSignal": None, "BandLimitedWhiteNoise": "Ts"}
 # the source blocks this engine takes; the others are refused by name
-OPEN = ("Step", "Sin", "DiscretePulseGenerator", "Ramp")
+OPEN = ("Step", "Sin", "DiscretePulseGenerator", "Ramp", "RepeatingSequenceStair", "RepeatingSequenceInterpolated")
 # names the library, its mask types and its dialog also go by
 TYPE_ALIASES = {"SineWave": "Sin", "Sine": "Sin", "PulseGenerator": "DiscretePulseGenerator"}
 PARAM_ALIASES = {"Step": {"Before": "InitialValue", "After": "FinalValue"}, "Ramp": {"X0": "InitialOutput"}}
 MAX_SAMPLES = 20_000_000
-_NUMBER = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
-_FIXED = re.compile(r"\s*(fixdt\s*\(|u?int(8|16|32|64)\s*$|boolean\s*$|u?fix\d+)")
+_NUMBER = Late(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
+_FIXED = Late(r"\s*(fixdt\s*\(|u?int(8|16|32|64)\s*$|boolean\s*$|u?fix\d+)")
 
 
 def kind(b):
@@ -91,8 +92,8 @@ def answer(handle, req):
                 raise G.GraphError("BAD_INPUT", "inputs.%s" % n, "no Inport or source block has this name")
     run = _Run(handle, req)
     res = run.answer()
-    if run.normal and not (platform.system() == "Darwin" and platform.machine() == "arm64"):
-        # the Random Number samples go through the host's log, observed on macOS arm64 only; elsewhere the answer is given
+    if run.normal:
+        # the Random Number samples go through the host's log, observed on macOS arm64 only; the answer is given
         # when a logarithm one unit in the last place up or down leaves every output as it is
         for nudge in (-1, 1):
             if _Run(handle, req, nudge).answer().get("outputs") != res.get("outputs"):
@@ -221,7 +222,7 @@ def vector(text, where):
     return [x for r in v for x in r]
 
 
-_RANGE = re.compile(r"([+-]?\d+):(?:([+-]?\d+):)?([+-]?\d+)")
+_RANGE = Late(r"([+-]?\d+):(?:([+-]?\d+):)?([+-]?\d+)")
 
 
 def _ranges(t):
@@ -496,7 +497,12 @@ class _Run:
 
     def pulse_grid(self, n):
         _, ((P, p), (D, d), (S, s)) = self.pulse_values(n)
-        return common_step([(P, p), (P * D / 100, p * d / 100), (S, s)])
+        step = common_step([(P, p), (P * D / 100, p * d / 100), (S, s)])
+        if step.value != float(step.exact):   # (0.3 / 3 is one double below 0.1: Simulink runs 24 steps of it, here came 3 with a clock of 1 s: 25 of 25 such designs, 28 December 2026)
+            raise G.GraphError(NO, "design.blocks.%s.PulseWidth" % n, "a time-based pulse of Period %s and PulseWidth %s has the step %s, which is not the double nearest to its exact value, and "
+                               "its sample times are not followed here: take another PulseWidth, such as 25 or 50, or PulseType Sample based with Period and PulseWidth in samples"
+                               % (self.sources[n][1]["Period"], self.sources[n][1]["PulseWidth"], repr(step.value)))
+        return step
 
     # ---- horizon
     def stop_time(self):
@@ -737,9 +743,8 @@ class _Run:
         lo, hi = (-(1 << wl - 1), (1 << wl - 1) - 1) if s else (0, (1 << wl) - 1)
         q = []
         for v in vals:   # up to one step above the range the value saturates, further out Simulink stops
-            G._param_overflow(Fraction(v), ty, w + "OutValues", "the value", mode=self.hw.get("ParameterOverflowMsg",
-                                                                                               G.PARAM_OVERFLOW_DEFAULT),
-                              native_id="SimulinkFixedPoint:util:fxpParameterOverflow")
+            G._param_overflow(Fraction(v), ty, w + "OutValues", "the value",
+                              mode=self.hw.get("ParameterOverflowMsg", G.PARAM_OVERFLOW_DEFAULT))
             q.append(min(max(math.floor(Fraction(v) * Fraction(2) ** fl + Fraction(1, 2)), lo), hi))
         if any(Fraction(x) / Fraction(2) ** fl != Fraction(v) for x, v in zip(q, vals)):
             self.info.setdefault("parameter_quantization", {})[w + "OutValues"] = {

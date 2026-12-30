@@ -1,0 +1,14 @@
+{"design": {"blocks": {
+  "en": {"type": "Inport", "SampleTime": "0.001"}, "one": {"type": "Constant", "Value": "1", "OutDataTypeStr": "uint8"},
+  "zero": {"type": "Constant", "Value": "0", "OutDataTypeStr": "uint8"},
+  "inc": {"type": "Sum", "Inputs": "++", "AccumDataTypeStr": "uint8", "OutDataTypeStr": "uint8"},
+  "last": {"type": "CompareToConstant", "relop": "==", "const": "9"}, "next": {"type": "Switch", "Criteria": "u2 ~= 0", "OutDataTypeStr": "uint8"},
+  "step": {"type": "Switch", "Criteria": "u2 ~= 0", "OutDataTypeStr": "uint8"}, "D": {"type": "UnitDelay", "InitialCondition": "0"},
+  "carry": {"type": "LogicalOperator", "Operator": "AND"}, "count": {"type": "Outport"}, "tc": {"type": "Outport"}},
+ "lines": [
+  {"src": "D", "dst": "inc"}, {"src": "one", "dst": "inc", "dport": 2}, {"src": "D", "dst": "last"}, {"src": "zero", "dst": "next"},
+  {"src": "last", "dst": "next", "dport": 2}, {"src": "inc", "dst": "next", "dport": 3}, {"src": "next", "dst": "step"},
+  {"src": "en", "dst": "step", "dport": 2}, {"src": "D", "dst": "step", "dport": 3}, {"src": "step", "dst": "D"}, {"src": "D", "dst": "count"},
+  {"src": "last", "dst": "carry"}, {"src": "en", "dst": "carry", "dport": 2}, {"src": "carry", "dst": "tc"}]},
+ "inputs": {
+  "en": {"type": "boolean", "ints": [1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1]}}}

@@ -1,0 +1,382 @@
+
+function fxstate_check(tag,decimal,step,stop,n,width,inputs,blocks,wires,port,expected)
+m = tag;
+stage = 'setup';
+try
+new_system(m);
+guard = onCleanup(@() close_system(m,0));
+T = str2double(decimal);
+ticks = (0:n-1)'*T;
+cfg = {'SimulationMode','normal','SolverType','Fixed-step','Solver','FixedStepDiscrete', ...
+    'FixedStep',step,'StartTime','0','StopTime',stop, ...
+    'EnableMultiTasking','off','ZeroCrossControl','UseLocalSettings', ...
+    'ReturnWorkspaceOutputs','on','SignalInfNanChecking','none','ParameterOverflowMsg','error', ...
+    'ParameterPrecisionLossMsg','none','SaveTime','off','SaveOutput','off', ...
+    'SaveState','off','SaveFinalState','off','SignalLogging','off','LoadExternalInput','off', ...
+    'LoadInitialState','off','BlockReduction','off','ProdHWDeviceType','Intel->x86-64 (Windows64)'};
+set_param(m,cfg{:});
+read6(tag,m,cfg,{'FixedStep','Solver','SolverType','ProdHWDeviceType','StartTime','StopTime'});
+names = cell(1,numel(inputs)+1);
+widths = zeros(size(names));
+for q = 1:numel(inputs)
+    in = inputs{q};
+    names{q} = in{1};
+    widths(q) = numel(in{3});
+    source6(tag,m,in,step,ticks,T);
+    tap6(tag,m,in{1},in{1});
+end
+for q = 1:numel(blocks)
+    b = blocks{q};
+    path = [m '/' b{1}];
+    if ~isempty(b{2})
+        copy6(b{2},path);
+    end
+    if strcmp(b{1},'b') && numel(blocks)>1
+        % Change only the fresh instance. Preserve its library control and data ports.
+        if strcmp(get_param(path,'LinkStatus'),'resolved')
+            set_param(path,'LinkStatus','inactive');
+        end
+        ph = get_param([path '/In1'],'PortHandles');
+        line = get_param(ph.Outport(1),'Line');
+        if line ~= -1, delete_line(line); end
+    elseif strcmp(b{1},'b/Reset') && getSimulinkBlockHandle(path)==-1
+        path = [m '/b/ResetPort'];
+    end
+    write6(tag,path,b{3});
+end
+for q = 1:numel(wires)
+    w = wires{q};
+    parent = m;
+    if ~isempty(w{1}), parent = [m '/' w{1}]; end
+    if any(strcmp(w{4},{'Enable','Reset'}))
+        ph = get_param([parent '/' w{3}],'PortHandles');
+        sh = get_param([parent '/' w{2}],'PortHandles');
+        if isfield(ph,w{4}) && ~isempty(ph.(w{4}))
+            dest = ph.(w{4});
+        elseif strcmp(w{4},'Reset') && ~isempty(ph.Trigger)
+            dest = ph.Trigger;
+        else
+            error('FXTime:Port','No %s port',w{4});
+        end
+        add_line(parent,sh.Outport(1),dest(1));
+    else
+        add_line(parent,[w{2} '/1'],[w{3} '/' w{4}]);
+    end
+end
+names{end} = 'y';
+widths(end) = width;
+tap6(tag,m,'b','y');
+stage = 'simulation';
+r = sim(m);
+stage = 'readout';
+for q = 1:numel(names)
+    k = names{q};
+    ts = r.get(['log_' k]);
+    if q == numel(names)
+        target = expected;
+        label = port;
+    else
+        target = inputs{q}(2:3);
+        label = k;
+    end
+    v = ts.Data;
+    w = widths(q);
+    assert(isreal(v) && numel(v)==n*w && numel(ts.Time)==n, ...
+        'fxsim:Samples','Wrong size or count at %s',k);
+    if ts.IsTimeFirst
+        v = reshape(v,n,w);
+    else
+        v = reshape(v,w,n).';
+    end
+    stamp = double(ts.Time(:));
+    assert(all(isfinite(stamp) & abs(stamp-ticks)<=eps(ticks)), ...
+        'fxsim:Time','Wrong sample clock on %s',label);
+    assert(numel(target{2})==w,'fxsim:Width','Expected %d lanes at %s',w,label);
+    for lane = 1:w
+        z = v(:,lane);
+        ty = class(z);
+        if isa(z,'single') || isa(z,'double')
+            words = num2hex(z);
+        elseif islogical(z)
+            ty = 'boolean';
+            words = dec2hex(uint8(z),2);
+        elseif isa(z,'int8')
+            words = dec2hex(typecast(z,'uint8'),2);
+        else
+            error('fxsim:Class','Unexpected %s at %s',ty,k);
+        end
+        assert(strcmp(ty,target{1}),'fxsim:Type','%s expected %s got %s',label,target{1},ty);
+        check = target{2}{lane};
+        assert(numel(check)==numel(words),'fxsim:Expected','Wrong expected word count');
+        want = reshape(check,size(words,2),[]).';
+        got = lower(words);
+        first = find(any(want~=got,2),1);
+        if ~isempty(first)
+            error('fxsim:Word','%s lane %d tick %d expected %s got %s', ...
+                label,lane,first-1,want(first,:),got(first,:));
+        end
+    end
+end
+fprintf('%s PASS\n',m);
+catch problem
+    ident = problem.identifier;
+    msg = problem.message;
+    if ~isempty(problem.cause)
+        ident = [ident ' ' problem.cause{1}.identifier];
+        msg = [msg ' // ' problem.cause{1}.message];
+    end
+    if isempty(strtrim(ident)), ident = 'fxsim:Unidentified'; end
+    msg = regexprep(regexprep(msg,'<[^>]*>',''),'[|\s]+',' ');
+    fprintf('%s FAIL %s %s %s\n',m,stage,ident,msg(1:min(end,650)));
+end
+end
+
+function copy6(lib,path)
+try
+    add_block(lib,path);
+catch first
+    % Some releases put a line break in the displayed library name.
+    alt = regexprep(lib,' (?=[^ /]+$)',char(10));
+    try
+        add_block(alt,path);
+    catch
+        rethrow(first);
+    end
+end
+end
+
+function note6(tag,path,key,critical,msg)
+msg = regexprep(msg,'[|\s]+',' ');
+fprintf('CFG8|%s|%d|%s|%s|%s\n',tag,critical,path,key,msg(1:min(end,260)));
+end
+
+function read6(tag,path,args,must)
+% Read-back diagnostics never block a simulation.
+for i = 1:2:numel(args)
+    key = args{i};
+    try
+        got = get_param(path,key);
+        want = args{i+1};
+        if ischar(got) && any(strcmp(key,{'FixedStep','StartTime','StopTime','SampleTime'}))
+            if strcmp(key,'SampleTime') || strcmp(key,'FixedStep')
+                parts = regexp(want,'^1/([0-9]+)$','tokens','once');
+                if ~isempty(parts) && str2double(got)==1/str2double(parts{1}), continue; end
+            end
+            if str2double(want)==str2double(got), continue; end
+        end
+        if ~(isequal(got,want) || (isempty(got) && isempty(want)) || ...
+             (ischar(got) && strcmpi(got,want)))
+            if ~ischar(got), got = class(got); end
+            note6(tag,path,key,any(strcmp(key,must)),['wanted ' want ' got ' got]);
+        end
+    catch problem
+        note6(tag,path,key,any(strcmp(key,must)),problem.message);
+    end
+end
+end
+
+function write6(tag,path,args)
+must = {'IntegratorMethod','gainval','ExternalReset','InitialConditionSource','InitialConditionSetting', ...
+    'InitialCondition','LimitOutput','UpperSaturationLimit','LowerSaturationLimit','SampleTime', ...
+    'RisingSlewLimit','FallingSlewLimit','SampleTimeMode','OutputWhenDisabled','StatesWhenEnabling', ...
+    'ResetTriggerType','InitialOutput','Interpolate','OutputAfterFinalValue','OutDataTypeStr','Value', ...
+    'PortDimensions','Controller','Form','TimeDomain','P','Criteria','Threshold','Inputs','VariableName'};
+isPID = strcmp(args{1},'Controller');
+if isPID
+    must = [must {'ControllerParametersSource','TrackingMode'}];
+    ctl = args{2};
+    if contains(ctl,'I')
+        must = [must {'I','InitialConditionForIntegrator','UseKiTs'}];
+    else
+        must(strcmp(must,'IntegratorMethod')) = [];
+    end
+    if contains(ctl,'D')
+        must = [must {'D','UseFilter'}];
+        if strcmp(args{find(strcmp(args,'UseFilter'),1)+1},'on')
+            must = [must {'N','FilterMethod','InitialConditionForFilter'}];
+        end
+    end
+end
+if startsWith(path,[bdroot(path) '/b/']) && ~endsWith(path,'/state')
+    must(strcmp(must,'SampleTime')) = [];
+end
+% Values constrained by one another must be set together.
+joint = {'IntegratorMethod','gainval','InitialConditionSource','InitialConditionSetting', ...
+    'InitialCondition','LimitOutput','LowerSaturationLimit','UpperSaturationLimit', ...
+    'ExternalReset','RisingSlewLimit','FallingSlewLimit','SampleTimeMode', ...
+    'OutputWhenDisabled','InitialOutput','Interpolate','OutputAfterFinalValue'};
+if isPID
+    joint = {'Controller','Form','TimeDomain','SampleTime','IntegratorMethod','FilterMethod', ...
+        'P','I','D','N','UseFilter','InitialConditionForIntegrator','InitialConditionForFilter', ...
+        'LimitOutput','ExternalReset'};
+end
+if strcmp(args{1},'Port')
+    joint = {'OutputWhenDisabled','InitialOutput'};
+end
+mask = ismember(args(1:2:end),joint);
+group = reshape([mask;mask],1,[]);
+written = args(group);
+if ~isempty(written), set_param(path,written{:}); end
+for j = 1:2:numel(args)
+    if group(j), continue; end
+    key = args{j};
+    try
+        set_param(path,key,args{j+1});
+    catch problem
+        available = false;
+        try
+            actual = get_param(path,key);
+            available = true;
+            if isequal(actual,args{j+1}), continue; end
+        catch
+        end
+        if available || any(strcmp(key,must))
+            intrinsic = ~available && any(strcmp(key,{'UseKiTs','ControllerParametersSource','TrackingMode'}));
+            note6(tag,path,key,any(strcmp(key,must)) && ~intrinsic,problem.message);
+        end
+        continue
+    end
+    written = [written args(j:j+1)];
+end
+% Write remaining writable library defaults back unchanged. Skip derived read-only fields.
+try
+    dp = get_param(path,'DialogParameters');
+    rest = {};
+    if isstruct(dp)
+        names = fieldnames(dp);
+        for j = 1:numel(names)
+            key = names{j};
+            if any(strcmp(key,args(1:2:end))) || endsWith(key,'Variant'), continue; end
+            % Intrinsic or inapplicable port fields identified by the previous read-back.
+            if any(strcmp(key,{'BusVirtuality','DataMode','TemplateBlock','MemberBlocks', ...
+                  'MessageQueueUseDefaultAttributes','MessageQueueCapacity','MessageQueueType', ...
+                  'MessageQueueOverwriting'})), continue; end
+            desc = dp.(key);
+            if isfield(desc,'Attributes') && any(strcmp(desc.Attributes,'read-only')), continue; end
+            val = get_param(path,key);
+            if ischar(val), rest = [rest {key,val}]; end
+        end
+    end
+    if ~isempty(rest)
+        try
+            set_param(path,rest{:});
+        catch
+            for j = 1:2:numel(rest)
+                try
+                    set_param(path,rest{j:j+1});
+                catch problem
+                    note6(tag,path,rest{j},false,problem.message);
+                end
+            end
+        end
+    end
+catch problem
+    note6(tag,path,'DialogParameters',false,problem.message);
+end
+read6(tag,path,written,must);
+end
+
+function tap6(tag,m,src,key)
+path = [m '/save_' key];
+copy6('simulink/Sinks/To Workspace',path);
+write6(tag,path,{'VariableName',['log_' key],'SaveFormat','Timeseries', ...
+    'MaxDataPoints','inf','Decimation','1','SampleTime','-1','FixptAsFi','off'});
+add_line(m,[src '/1'],['save_' key '/1']);
+end
+
+function series6(tag,m,key,step,ticks,T,v)
+% Move every transition a quarter tick early. The last tick holds the last sample.
+knots = ticks;
+knots(2:end) = ticks(2:end)-T/4;
+assignin(get_param(m,'ModelWorkspace'),['in_' key],timeseries(v,knots));
+path = [m '/' key];
+copy6('simulink/Sources/From Workspace',path);
+set_param(path,'Interpolate','off','OutputAfterFinalValue','Holding final value');
+write6(tag,path,{'VariableName',['in_' key],'OutDataTypeStr','Inherit: auto', ...
+    'SampleTime',step,'Interpolate','off','OutputAfterFinalValue','Holding final value','ZeroCross','off'});
+end
+
+function source6(tag,m,in,step,ticks,T)
+key = in{1};
+ty = in{2};
+w = numel(in{3});
+cols = cell(1,w);
+for lane = 1:w
+    bits = in{3}{lane};
+    width = numel(bits)/numel(ticks);
+    h = reshape(bits,width,[]).';
+    switch ty
+        case 'double'
+            v = hex2num(h);
+        case 'single'
+            v = typecast(uint32(hex2dec(h)),'single');
+        case 'int8'
+            v = typecast(uint8(hex2dec(h)),'int8');
+        case 'boolean'
+            v = logical(hex2dec(h));
+        otherwise
+            error('FXTime:Source','Bad source class');
+    end
+    cols{lane} = v(:);
+end
+matrix = [cols{:}];
+if all(isfinite(matrix(:)))
+    series6(tag,m,key,step,ticks,T,matrix);
+elseif w==1
+    inject6(tag,m,key,ty,step,ticks,T,matrix);
+else
+    path = [m '/' key];
+    copy6('simulink/Signal Routing/Mux',path);
+    write6(tag,path,{'Inputs',num2str(w),'DisplayOption','bar'});
+    for lane = 1:w
+        name = sprintf('%s_lane%d',key,lane);
+        inject6(tag,m,name,ty,step,ticks,T,cols{lane});
+        add_line(m,[name '/1'],sprintf('%s/%d',key,lane));
+    end
+end
+end
+
+function inject6(tag,m,key,ty,step,ticks,T,v)
+% Avoid nonfinite time series. Inject both quiet-NaN signs using unsigned words.
+if strcmp(ty,'single')
+    s = typecast(v,'uint32');
+    negative = bitget(s(:),32)~=0;
+    neg = 'typecast(uint32(4290772992),''single'')';
+    pos = 'typecast(uint32(2143289344),''single'')';
+else
+    s = typecast(v,'uint64');
+    negative = bitget(s(:),64)~=0;
+    neg = 'typecast(bitshift(uint64(4294443008),32),''double'')';
+    pos = 'typecast(bitshift(uint64(2146959360),32),''double'')';
+end
+masks = {isnan(v)&negative,isnan(v)&~negative,v==Inf,v==-Inf};
+literals = {neg,pos,[ty '(Inf)'],[ty '(-Inf)']};
+used = find(cellfun(@any,masks));
+if isempty(used)
+    series6(tag,m,key,step,ticks,T,v);
+    return
+end
+v(~isfinite(v)) = 0;
+prev = [key '_data'];
+series6(tag,m,prev,step,ticks,T,v);
+for j = 1:numel(used)
+    i = used(j);
+    flag = sprintf('%s_flag%d',key,i);
+    val = sprintf('%s_value%d',key,i);
+    dst = sprintf('%s_mux%d',key,i);
+    if j==numel(used), dst=key; end
+    series6(tag,m,flag,step,ticks,T,double(masks{i}));
+    copy6('simulink/Sources/Constant',[m '/' val]);
+    write6(tag,[m '/' val],{'Value',literals{i},'VectorParams1D','on','SampleTime','inf', ...
+        'OutDataTypeStr',ty,'OutMin','[]','OutMax','[]','LockScale','off'});
+    copy6('simulink/Signal Routing/Switch',[m '/' dst]);
+    write6(tag,[m '/' dst],{'Criteria','u2 >= Threshold','Threshold','0.5', ...
+        'ZeroCross','off','SampleTime','-1','InputSameDT','on','AllowDiffInputSizes','off', ...
+        'OutMin','[]','OutMax','[]','OutDataTypeStr',ty,'LockScale','off', ...
+        'RndMeth','Floor','SaturateOnIntegerOverflow','off'});
+    add_line(m,[val '/1'],[dst '/1']);
+    add_line(m,[flag '/1'],[dst '/2']);
+    add_line(m,[prev '/1'],[dst '/3']);
+    prev = dst;
+end
+end

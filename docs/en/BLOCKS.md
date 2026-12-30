@@ -1,8 +1,6 @@
 # Block reference (generated)
 
-**This release answers designs with one sample rate, whose signals are real scalars or plain vectors (no complex values, no rows, columns or matrices) with integer, binary-point, Boolean, `double` or `single` types (no slope and bias), and without conditions:** no rate changers, no enabled, triggered, resettable or action parts, no block with an enable, reset, trigger or external-initial-value port, no MATLAB Function block, and no scripts. A design with any of these is refused, with the block and the parameter named.
-
-A form described on this page can still be refused: a design is answered only when each option and each class of value at its blocks, and at a block with several inputs the classes of the first two input types, stand in at least three recordings. The exact word lengths, and the combination of options, may never have been recorded together. Not in this count, but checked by rules of their own: sample times, port numbers, Terminator blocks and written type strings. What only changes the look of a block (position, colour, font) is not counted either. The message names the block and, where one is the cause, the parameter.
+**This version answers designs whose signals are real scalars or plain vectors, with integer, binary-point, Boolean, `double` or `single` types; with one sample rate, or several in the shapes that were compared; and enabled, triggered or resettable parts in a few shapes.** No matrices, no complex signals, no MATLAB Function block, no scripts. See [what is new](NEW.md) and [what is refused](REFUSED.md); the reply to your own request is what holds.
 
 For the block types in this registry (`"type"` in design JSON):
 
@@ -18,7 +16,7 @@ For the block types in this registry (`"type"` in design JSON):
 - A blank default means the parameter has no single library value in the registry (typically an output
   type whose rule depends on the inputs); the result's `compiled_types` shows the type that was used.
 
-A sample time is written on the Inports only (`SampleTime`, the same on all); every other block runs at that rate. The counters are sources with a sample time of their own (`tsamp`, at the HDL Counter `CountSampTime`): leave it out or write 1. A design without an Inport needs `nsteps` in the request. Some block types and specialised configurations are handled during lowering; see [graph shapes](GRAPH.md). Types: `fixdt(s,w,f)`, `int8` .. `uint32`,
+With one rate the sample time is written on the Inports (`SampleTime`, the same on all); every other block runs at it. Several rates come from blocks that change the rate, or from Inports with different sample times. The counters are sources with a sample time of their own (`tsamp`, at the HDL Counter `CountSampTime`): leave it out, or write the design's one sample time. A design without an Inport needs `nsteps` in the request. Some block types and specialised configurations are handled during lowering; see [graph shapes](GRAPH.md). Types: `fixdt(s,w,f)`, `int8` .. `uint32`,
 `boolean`, and the `Inherit: ...` strings a parameter offers in Simulink.
 
 **Also answered, not in the tables below:** `DiscreteFilter`, `DiscreteTransferFcn`, `BiquadFilter`, `Mux` (`Inputs`), `Demux` (`Outputs`),
@@ -26,6 +24,10 @@ A sample time is written on the Inports only (`SampleTime`, the same on all); ev
 `UNKNOWN_BLOCK_TYPE` message does not name them.
 
 **Sample times are in seconds**, as in Simulink, not in ticks: 1 ms is `0.001`.
+
+## What is open
+
+Which settings are answered and which are refused: [REFUSED.md](REFUSED.md), block by block.
 
 ## Abs
 
@@ -35,7 +37,7 @@ Simulink library: `simulink/Math Operations/Abs`.
 |---|---|---|
 | `OutDataTypeStr` |  |  |
 | `RndMeth` |  |  |
-| `SaturateOnIntegerOverflow` | `off` |  |
+| `SaturateOnIntegerOverflow` | `off` | left out in a model file: `on` |
 
 ## Bias
 
@@ -44,7 +46,7 @@ Simulink library: `simulink/Math Operations/Bias`.
 | parameter | default | note |
 |---|---|---|
 | `Bias` | `0.0` |  |
-| `SaturateOnIntegerOverflow` | `off` |  |
+| `SaturateOnIntegerOverflow` | `off` | left out in a model file: `on` |
 
 ## BitClear
 
@@ -135,7 +137,7 @@ Simulink library: `simulink/Commonly Used Blocks/Vector Concatenate`.
 | parameter | default | note |
 |---|---|---|
 | `ConcatenateDimension` | `1` |  |
-| `Mode` | `Vector` |  |
+| `Mode` | `Vector` | `Vector` only |
 | `NumInputs` | `2` | 2 .. 4 |
 
 ## Constant
@@ -155,7 +157,7 @@ Simulink library: `simulink/Sources/Counter Free-Running`.
 | parameter | default | note |
 |---|---|---|
 | `NumBits` | `16` |  |
-| `tsamp` |  |  |
+| `tsamp` |  | the one sample time of the design, also a fraction |
 
 ## CounterLimited
 
@@ -163,7 +165,7 @@ Simulink library: `simulink/Sources/Counter Limited`.
 
 | parameter | default | note |
 |---|---|---|
-| `tsamp` |  |  |
+| `tsamp` |  | the one sample time of the design, also a fraction |
 | `uplimit` | `7` |  |
 
 ## DataTypeConversion
@@ -174,8 +176,8 @@ Simulink library: `simulink/Signal Attributes/Data Type Conversion`.
 |---|---|---|
 | `ConvertRealWorld` | `Real World Value (RWV)` |  |
 | `OutDataTypeStr` | `Inherit: Inherit via back propagation` |  |
-| `RndMeth` | `Floor` |  |
-| `SaturateOnIntegerOverflow` | `off` |  |
+| `RndMeth` | `Floor` | left out in a model file: `Zero` |
+| `SaturateOnIntegerOverflow` | `off` | left out in a model file: `on` |
 
 ## DataTypeDuplicate
 
@@ -219,12 +221,12 @@ Simulink library: `simulink/Discrete/Delay`.
 |---|---|---|
 | `DelayLength` | `2` |  |
 | `DelayLengthSource` |  | values: `Dialog` / `Input port` (see [GRAPH.md](GRAPH.md)) |
-| `ExternalReset` |  | values: `None` |
+| `ExternalReset` |  | values: `None` / `Rising` / `Falling` / `Either` / `Level` / `Level hold`, outside most feedback loops, up to 32 bits, one such port at a block |
 | `InitialCondition` | `0` |  |
-| `InitialConditionSource` |  | values: `Dialog` |
+| `InitialConditionSource` |  | values: `Dialog` / `Input port` |
 | `InputProcessing` |  | values: `Elements as channels (sample based)` |
 | `PreventDirectFeedthrough` |  | values: `off` / `on` (see [GRAPH.md](GRAPH.md)) |
-| `ShowEnablePort` |  | values: `off` |
+| `ShowEnablePort` |  | values: `off` / `on`, outside most feedback loops, up to 32 bits, one such port at a block |
 
 ## DetectChange
 
@@ -320,7 +322,7 @@ Simulink library: `simulink/Discrete/Discrete FIR Filter`.
 | `CoefSource` |  | values: `Dialog parameters` / `Input port` (one scalar coefficient, `fixdt(1,16,14)` data, host only) |
 | `Coefficients` | `[0.5 0.5]` |  |
 | `ExternalReset` |  | values: `None` |
-| `FilterStructure` | `Direct form` | `Direct form` only |
+| `FilterStructure` | `Direct form` | values: `Direct form` / `Direct form transposed`; `Lattice MA` in one narrow form |
 | `InitialStates` | `0` |  |
 | `InputProcessing` |  | values: `Elements as channels (sample based)` |
 | `OutDataTypeStr` | `Inherit: Same as input` |  |
@@ -337,21 +339,21 @@ Simulink library: `simulink/Discrete/Discrete-Time Integrator`.
 
 | parameter | default | note |
 |---|---|---|
-| `ExternalReset` | `none` | values: `none` |
+| `ExternalReset` | `none` | values: `none` / `rising` / `falling` / `either` / `level` / `sampled level`, outside most feedback loops, up to 32 bits, one such port at a block |
 | `IgnoreLimit` |  | values: `off` |
 | `InitialCondition` | `0` |  |
-| `InitialConditionSetting` |  | values: `Auto` |
-| `InitialConditionSource` | `internal` | values: `internal` |
-| `IntegratorMethod` | `Integration: Forward Euler` | values: `Integration: Forward Euler` / `Integration: Backward Euler` / `Integration: Trapezoidal` |
+| `InitialConditionSetting` |  | values: `Auto`; `Output` in a few forms |
+| `InitialConditionSource` | `internal` | values: `internal` / `external` (a signal of the output's type) |
+| `IntegratorMethod` | `Integration: Forward Euler` | values: `Integration: ` or `Accumulation: ` with `Forward Euler` / `Backward Euler` / `Trapezoidal` |
 | `LimitOutput` | `off` |  |
 | `LowerSaturationLimit` | `-inf` |  |
-| `OutDataTypeStr` | `Inherit: Inherit via internal rule` |  |
+| `OutDataTypeStr` | `Inherit: Inherit via internal rule` | with this default a fixed-point vector is mostly refused where `gainval` times the sample time is no power of two, in every method: write the type |
 | `RndMeth` | `Floor` |  |
 | `SaturateOnIntegerOverflow` | `off` |  |
 | `ShowSaturationPort` |  | values: `off` |
 | `ShowStatePort` |  | values: `off` |
 | `UpperSaturationLimit` | `inf` |  |
-| `gainval` | `1.0` |  |
+| `gainval` | `1.0` | with a written output type: times the sample time from 1/10000 to 256; in a feedback loop a power of two, other gains in a few forms |
 
 ## ExtractBits
 
@@ -360,7 +362,7 @@ Simulink library: `simulink/Logic and Bit Operations/Extract Bits`.
 | parameter | default | note |
 |---|---|---|
 | `bitIdxRange` | `[0 7]` |  |
-| `bitsToExtract` | `Upper half` |  |
+| `bitsToExtract` | `Upper half` | values: `Upper half` / `Lower half` / `Range starting with most significant bit` / `Range ending with least significant bit` / `Range of bits` |
 | `numBits` | `8` |  |
 | `outScalingMode` | `Preserve fixed-point scaling` |  |
 
@@ -371,7 +373,7 @@ Simulink library: `simulink/Math Operations/Gain`.
 | parameter | default | note |
 |---|---|---|
 | `Gain` | `1` |  |
-| `Multiplication` |  | values: `Element-wise(K.*u)` / `Matrix(K*u)` |
+| `Multiplication` |  | values: `Element-wise(K.*u)` / `Matrix(K*u)` with a matrix of up to 4 x 4; `Matrix(u*K)` for a scalar gain on a scalar |
 | `OutDataTypeStr` | `Inherit: Inherit via internal rule` |  |
 | `ParamDataTypeStr` | `Inherit: Inherit via internal rule` |  |
 | `RndMeth` | `Floor` |  |
@@ -384,17 +386,17 @@ Simulink library: `hdlsllib/Sources/HDL Counter`.
 | parameter | default | note |
 |---|---|---|
 | `CountDataType` | `Unsigned` |  |
-| `CountDirPort` | `off` |  |
-| `CountEnbPort` | `off` |  |
+| `CountDirPort` | `off` | values: `off` / `on`; one such port at a block, or none |
+| `CountEnbPort` | `off` | values: `off` / `on`; one such port at a block, or none |
 | `CountFracLen` | `0` |  |
 | `CountFrom` | `0` |  |
 | `CountFromType` | `Initial value` |  |
 | `CountHitOutputPort` | `off` |  |
 | `CountInit` | `0` |  |
-| `CountLoadPort` | `off` |  |
+| `CountLoadPort` | `off` | values: `off` / `on`; one such port at a block, or none |
 | `CountMax` | `25` |  |
-| `CountResetPort` | `off` |  |
-| `CountSampTime` | `1` |  |
+| `CountResetPort` | `off` | values: `off` / `on`; one such port at a block, or none |
+| `CountSampTime` | `1` | 1, 2 or 4 |
 | `CountStep` | `1` |  |
 | `CountType` | `Count limited` |  |
 | `CountWordLen` | `8` |  |
@@ -443,29 +445,29 @@ Simulink library: `simulink/Lookup Tables/1-D Lookup Table`.
 | `ApplyFullPrecisionForLinearInterpolation` |  | values: `off` |
 | `BreakpointsForDimension1` |  |  |
 | `BreakpointsForDimension1DataTypeStr` | `Inherit: Same as corresponding input` |  |
-| `BreakpointsForDimension1FirstPoint` | `1` | leave it out |
+| `BreakpointsForDimension1FirstPoint` | `1` | with `Even spacing` |
 | `BreakpointsForDimension1Source` |  | values: `Dialog` |
-| `BreakpointsForDimension1Spacing` | `1` | leave it out |
+| `BreakpointsForDimension1Spacing` | `1` | with `Even spacing` |
 | `BreakpointsForDimension2Source` |  |  |
 | `BreakpointsForDimension3Source` |  |  |
-| `BreakpointsSpecification` | `Explicit values` | `Explicit values` only |
+| `BreakpointsSpecification` | `Explicit values` | values: `Explicit values` / `Even spacing` |
 | `DataSpecification` |  | values: `Table and breakpoints` |
 | `DiagnosticForOutOfRangeInput` |  | values: `None` |
 | `ExtrapMethod` | `Linear` | write `Clip`; the default is refused |
 | `FractionDataTypeStr` | `Inherit: Inherit via internal rule` | leave it out |
 | `InputSameDT` |  | values: `on` |
 | `IntermediateResultsDataTypeStr` | `Inherit: Same as output` |  |
-| `InternalRulePriority` | `Speed` | `Speed` only |
+| `InternalRulePriority` | `Speed` | values: `Speed` / `Precision` (up to 32 bits, a 2-D table up to 24); a model file that leaves it out means `Precision` |
 | `InterpMethod` | `Linear point-slope` | values: `Linear point-slope` / `Flat` / `Nearest` |
 | `LookupTableObject` |  | values: `` |
 | `NumberOfTableDimensions` |  | values: `1` |
 | `OutDataTypeStr` | `Inherit: Same as first input` |  |
 | `RemoveProtectionInput` |  | values: `off` |
-| `RndMeth` | `Simplest` |  |
+| `RndMeth` | `Simplest` | left out in a model file: `Floor` |
 | `SaturateOnIntegerOverflow` | `off` |  |
 | `SupportTunableSize` |  | values: `off` |
 | `SupportTunableTableSize` |  | values: `off` |
-| `Table` |  | required |
+| `Table` |  | required; up to 1,024 entries |
 | `TableDataTypeStr` | `Inherit: Same as output` |  |
 | `TableSource` |  | values: `Dialog` |
 | `UseLastTableValue` |  | values: `off` / `on` |
@@ -494,20 +496,20 @@ Simulink library: `simulink/Lookup Tables/2-D Lookup Table`.
 | `DataSpecification` |  | values: `Table and breakpoints` |
 | `DiagnosticForOutOfRangeInput` |  | values: `None` |
 | `ExtrapMethod` | `Linear` | write `Clip`; the default is refused |
-| `FractionDataTypeStr` | `Inherit: Inherit via internal rule` | leave it out |
+| `FractionDataTypeStr` | `Inherit: Inherit via internal rule` | leave it out, or `fixdt(0,16,15)`; for more than 16 entries on x86-64 write the latter |
 | `InputSameDT` |  | values: `off` |
 | `IntermediateResultsDataTypeStr` | `Inherit: Same as output` |  |
-| `InternalRulePriority` | `Speed` | `Speed` only |
+| `InternalRulePriority` | `Speed` | values: `Speed` / `Precision` (up to 32 bits, a 2-D table up to 24); a model file that leaves it out means `Precision` |
 | `InterpMethod` | `Linear point-slope` | values: `Linear point-slope` / `Flat` / `Nearest` |
 | `LookupTableObject` |  | values: `` |
 | `NumberOfTableDimensions` |  | values: `2` |
 | `OutDataTypeStr` | `Inherit: Same as first input` |  |
 | `RemoveProtectionInput` |  | values: `off` |
-| `RndMeth` | `Simplest` |  |
+| `RndMeth` | `Simplest` | left out in a model file: `Floor` |
 | `SaturateOnIntegerOverflow` | `off` |  |
 | `SupportTunableSize` |  | values: `off` |
 | `SupportTunableTableSize` |  | values: `off` |
-| `Table` |  | required |
+| `Table` |  | required; up to 1,024 entries, above 16 on words of up to 24 bits, on wider ones in part |
 | `TableDataTypeStr` | `Inherit: Same as output` |  |
 | `TableSource` |  | values: `Dialog` |
 | `UseLastTableValue` | `off` | values: `off` / `on` |
@@ -527,8 +529,8 @@ Simulink library: `simulink/Math Operations/Math Function`.
 
 | parameter | default | note |
 |---|---|---|
-| `Operator` | `exp` | values: `square` / `magnitude^2` / `reciprocal`; the default is refused |
-| `OutDataTypeStr` | `Inherit: Same as first input` |  |
+| `Operator` | `exp` | values: `square` / `magnitude^2` / `reciprocal`; on a scalar also `conj`, `transpose` and, for `fixdt(1,16,8)`, `hermitian`; the default is refused |
+| `OutDataTypeStr` | `Inherit: Same as first input` | with `Inherit: Inherit via internal rule` a recursive filter directly behind `square`, `magnitude^2` or `reciprocal` is refused: write the type |
 | `RndMeth` | `Floor` |  |
 | `SaturateOnIntegerOverflow` | `on` |  |
 
@@ -561,7 +563,7 @@ Simulink library: `simulink/Signal Routing/Multiport Switch`.
 | `Inputs` | `3` |  |
 | `OutDataTypeStr` | `Inherit: Inherit via internal rule` |  |
 | `RndMeth` | `Floor` |  |
-| `SaturateOnIntegerOverflow` | `off` |  |
+| `SaturateOnIntegerOverflow` | `off` | left out in a model file: `on` |
 
 ## Outport
 
@@ -581,7 +583,7 @@ Simulink library: `simulink/Math Operations/Product`.
 | `CollapseMode` |  | values: `All dimensions` |
 | `InputSameDT` |  | values: `off` / `on` |
 | `Inputs` | `2` |  |
-| `Multiplication` |  | values: `Element-wise(.*)` |
+| `Multiplication` |  | values: `Element-wise(.*)`; `Matrix(*)` for two scalars |
 | `OutDataTypeStr` | `Inherit: Inherit via internal rule` |  |
 | `RndMeth` | `Floor` |  |
 | `SaturateOnIntegerOverflow` | `off` |  |
@@ -597,7 +599,7 @@ Simulink library: `simulink/Discontinuities/Rate Limiter`.
 | `RisingSlewLimit` | `1` |  |
 | `SampleTimeMode` | `inherited` |  |
 
-Simulink `simulink/Discontinuities/Rate Limiter`. Answered for one fixed-point or integer scalar input of 4 to 48 bits with fraction length -2 .. word length - 1, `SampleTimeMode` `inherited`, in a single-rate design at sample period 1 or 2 (also inside feedback loops); output type = input type. With T the period, R = `RisingSlewLimit` x T is rounded to nearest (ties up) into the input type (Simulink's Weighted Rise Limit: its overflow is `fxpParameterOverflow`, refused as `PORT_TYPE_INVALID`), F = `FallingSlewLimit` x T is not held in the input type (-1 runs with an unsigned input), the initial condition is rounded into the input type. Each step: d = u - y_prev (y_prev = initial condition at the first step); y = y_prev + R if d > R, y_prev + F if d < F, else u (never overflows). Refused: a negative rising or positive falling limit, a falling limit whose magnitude x T exceeds the input type's maximum by more than one LSB or has a fraction of an LSB of one half or more (below one half it rounds to the whole LSBs, recorded at -0.25 LSB), at period 2 any limit x T that is not a whole number of LSBs within the type, periods other than 1 and 2, multirate designs, other types, vectors. Evidence: Simulink R2026b recordings of 50 + 16 designs (incl. 9 Unit Delay loops and 7 at period 2).
+Simulink `simulink/Discontinuities/Rate Limiter`. Answered for one fixed-point or integer scalar input of 4 to 48 bits with fraction length -2 .. word length - 1, `SampleTimeMode` `inherited`, in a single-rate design at sample period 1 or 2, at others in the forms of [NEW.md](NEW.md) (also inside feedback loops); output type = input type. With T the period, R = `RisingSlewLimit` x T is rounded to nearest (ties up) into the input type (Simulink's Weighted Rise Limit: its overflow is `fxpParameterOverflow`, refused as `PORT_TYPE_INVALID`), F = `FallingSlewLimit` x T is not held in the input type (-1 runs with an unsigned input), the initial condition is rounded into the input type. Each step: d = u - y_prev (y_prev = initial condition at the first step); y = y_prev + R if d > R, y_prev + F if d < F, else u (never overflows). Refused: a negative rising or positive falling limit, a falling limit whose magnitude x T exceeds the input type's maximum by more than one LSB or has a fraction of an LSB of one half or more (below one half it rounds to the whole LSBs, recorded at -0.25 LSB), at period 2 any limit x T that is not a whole number of LSBs within the type, multirate designs, other types, vectors. Evidence: Simulink R2026b recordings of 50 + 16 designs (incl. 9 Unit Delay loops and 7 at period 2).
 
 ## RelationalOperator
 
@@ -606,7 +608,7 @@ Simulink library: `simulink/Logic and Bit Operations/Relational Operator`.
 | parameter | default | note |
 |---|---|---|
 | `InputSameDT` |  | leave it out |
-| `Operator` | `<=` |  |
+| `Operator` | `<=` | left out in a model file: `>=` |
 | `OutDataTypeStr` |  |  |
 | `RndMeth` |  |  |
 
@@ -640,8 +642,8 @@ Simulink library: `simulink/Logic and Bit Operations/Shift Arithmetic`.
 |---|---|---|
 | `BinPtShiftNumber` | `0` |  |
 | `BitShiftDirection` | `Bidirectional` |  |
-| `BitShiftNumber` | `8` |  |
-| `BitShiftNumberSource` |  | values: `Dialog` |
+| `BitShiftNumber` | `8` | with `Bidirectional` a positive number shifts right, a negative one left: 2 divides by 4, -2 multiplies by 4; with `Left` or `Right` it counts the places. Left out in a model file: `0` |
+| `BitShiftNumberSource` |  | values: `Dialog` / `Input port` |
 
 ## SignalSpecification
 
@@ -686,7 +688,7 @@ Simulink library: `simulink/Math Operations/Add` or `simulink/Math Operations/Su
 | `CollapseMode` |  | values: `All dimensions` |
 | `InputSameDT` |  | values: `off` |
 | `Inputs` | `++` |  |
-| `OutDataTypeStr` | `Inherit: Inherit via internal rule` |  |
+| `OutDataTypeStr` | `Inherit: Inherit via internal rule` | in a loop of vectors: see [Feedback loops](GRAPH.md#feedback-loops) |
 | `RndMeth` | `Floor` |  |
 | `SaturateOnIntegerOverflow` | `off` |  |
 
@@ -697,11 +699,11 @@ Simulink library: `simulink/Signal Routing/Switch`.
 | parameter | default | note |
 |---|---|---|
 | `AllowDiffInputSizes` |  | values: `off` |
-| `Criteria` | `u2 > Threshold` |  |
+| `Criteria` | `u2 > Threshold` | left out in a model file: `u2 >= Threshold` |
 | `InputSameDT` |  | values: `off` / `on` |
 | `OutDataTypeStr` | `Inherit: Inherit via internal rule` |  |
 | `RndMeth` | `Floor` |  |
-| `SaturateOnIntegerOverflow` | `off` |  |
+| `SaturateOnIntegerOverflow` | `off` | left out in a model file: `on` |
 | `Threshold` | `0` |  |
 
 ## UnaryMinus
@@ -730,3 +732,41 @@ Simulink library: `sl_discontinuities/Wrap To Zero`.
 | `Threshold` | `255` |  |
 
 Simulink `simulink/Discontinuities/Wrap To Zero` (a masked subsystem). Answered for one fixed-point or integer scalar input of 4 to 48 bits with fraction length -2 .. word length - 1; output type = input type. `Threshold` (library default 255) is rounded to nearest (ties up) into the input type, with the same overflow rule as Dead Zone. Output: 0 where u > Threshold, else u. Refused: other types, vectors. Evidence: Simulink R2026b recordings of 50 + 12 designs (thresholds inside the type, at its maximum, on half LSBs).
+
+## Blocks without a table of their own
+
+Answered in this version, in the forms that were compared ([what is refused](REFUSED.md)). Each line: the block's settings with Simulink's own library value. A setting left out has this value.
+
+**BiquadFilter:** `BiQuadCoeffs` `[1 0.3 0.4 1 0.1 0.2]`, `CoeffSource` `Specify via dialog`, `FilterObject` `BQF`, `FilterSource` `Dialog parameters`, `IC` `0`, `ICden` `0`, `ICnum` `0`, `IIRFiltStruct` `Direct form II transposed`, `InputProcessing` `Columns as channels (frame based)`, `ScaleValueMode` `Specify via input port (g)`, `ScaleValues` `1`, `a0Flag` `Warning`, `accumFracLength` `30`, `accumMode` `Same as product output`, `accumWordLength` `32`, `allowOverrides` `on`, `denAccumFracLength` `30`, `denProdOutputFracLength` `30`, `firstCoeffFracLength` `15`, `firstCoeffMode` `Same word length as input`, `firstCoeffWordLength` `16`, `memoryFracLength` `15`, `memoryMode` `Same as accumulator`, `memoryWordLength` `16`, `multiplicandFracLength` `30`, `multiplicandMode` `Same as output`, `multiplicandWordLength` `32`, `optimizeScaleValues` `on`, `outputFracLength` `15`, `outputMode` `Same as accumulator`, `outputWordLength` `16`, `overflowMode` `off`, `prodOutputFracLength` `30`, `prodOutputMode` `Same as input`, `prodOutputWordLength` `32`, `roundingMode` `Floor`, `scaleValueFracLength` `14`, `secondCoeffFracLength` `15`, `secondCoeffMode` `Same as numerator`, `secondCoeffWordLength` `16`, `secondMemoryFracLength` `15`, `stageInputFracLength` `15`, `stageInputMode` `Same as input`, `stageInputWordLength` `16`, `stageOutputFracLength` `15`, `stageOutputMode` `Same as section input`, `stageOutputWordLength` `16`.
+
+**BitReduce:** `mode` `AND`.
+
+**Demux:** `DisplayOption` `bar`, `Outputs` `2`.
+
+**DiscreteFilter:** `DenAccumDataTypeStr` `Inherit: Inherit via internal rule`, `DenCoefDataTypeStr` `Inherit: Inherit via internal rule`, `DenProductDataTypeStr` `Inherit: Inherit via internal rule`, `Denominator` `[1 0.5]`, `DenominatorSource` `Dialog`, `ExternalReset` `None`, `FilterStructure` `Direct form II`, `InitialDenominatorStates` `0`, `InitialStates` `0`, `InitialStatesSource` `Dialog`, `InputProcessing` `Elements as channels (sample based)`, `MultiplicandDataTypeStr` `Inherit: Same as input`, `NumAccumDataTypeStr` `Inherit: Inherit via internal rule`, `NumCoefDataTypeStr` `Inherit: Inherit via internal rule`, `NumProductDataTypeStr` `Inherit: Inherit via internal rule`, `Numerator` `[1]`, `NumeratorSource` `Dialog`, `OutDataTypeStr` `Inherit: Inherit via internal rule`, `RTWStateStorageTypeQualifier` (empty), `RndMeth` `Floor`, `SampleTime` `-1`, `SaturateOnIntegerOverflow` `off`, `StateDataTypeStr` `Inherit: Same as input`, `StateSignalObject` `[]`, `StateStorageClass` `Auto`, `a0EqualsOne` `off`.
+
+**DiscretePIDController:** `AntiWindupMode` `none`, `Controller` `PID`, `ControllerParametersSource` `internal`, `D` `0`, `DifferentiatorICPrevScaledInput` `0`, `ExternalReset` `none`, `FilterMethod` `Forward Euler`, `Form` `Parallel`, `I` `1`, `IgnoreLimit` `off`, `InitialConditionForFilter` `0`, `InitialConditionForIntegrator` `0`, `InitialConditionSource` `internal`, `IntegratorMethod` `Forward Euler`, `Kb` `1`, `Kt` `1`, `LimitIntegrator` `off`, `LimitOutput` `off`, `LinearizeAsGain` `off`, `LowerIntegratorSaturationLimit` `-inf`, `LowerSaturationLimit` `-inf`, `N` `100`, `P` `1`, `RndMeth` `Floor`, `SampleTime` `-1`, `SatLimitsSource` `internal`, `SaturateOnIntegerOverflow` `off`, `TimeDomain` `Discrete-time`, `TrackingMode` `off`, `TunerSelectOption` `Transfer Function Based (PID Tuner App)`, `UpperIntegratorSaturationLimit` `inf`, `UpperSaturationLimit` `inf`, `UseExternalDerivativeSource` `off`, `UseExternalTs` `off`, `UseFilter` `on`, `UseKiTs` `off`.
+
+**DiscreteTransferFcn:** `DenAccumDataTypeStr` `Inherit: Inherit via internal rule`, `DenCoefDataTypeStr` `Inherit: Inherit via internal rule`, `DenProductDataTypeStr` `Inherit: Inherit via internal rule`, `Denominator` `[1 0.5]`, `DenominatorSource` `Dialog`, `ExternalReset` `None`, `FilterStructure` `Direct form II`, `InitialDenominatorStates` `0`, `InitialStates` `0`, `InitialStatesSource` `Dialog`, `InputProcessing` `Elements as channels (sample based)`, `MultiplicandDataTypeStr` `Inherit: Same as input`, `NumAccumDataTypeStr` `Inherit: Inherit via internal rule`, `NumCoefDataTypeStr` `Inherit: Inherit via internal rule`, `NumProductDataTypeStr` `Inherit: Inherit via internal rule`, `Numerator` `[1]`, `NumeratorSource` `Dialog`, `OutDataTypeStr` `Inherit: Inherit via internal rule`, `RTWStateStorageTypeQualifier` (empty), `RndMeth` `Floor`, `SampleTime` `-1`, `SaturateOnIntegerOverflow` `off`, `StateDataTypeStr` `Inherit: Same as input`, `StateSignalObject` `[]`, `StateStorageClass` `Auto`, `a0EqualsOne` `off`.
+
+**Downsample:** `AllowArbitraryFixedInput` `on`, `DownsamplingFactor` `2`, `FactorSource` `Dialog parameter`, `InitialConditions` `0`, `InputProcessing` `Columns as channels (frame based)`, `RateOptions` `Enforce single-rate processing`, `SampleOffset` `0`.
+
+**EnablePort:** `Interpolate` `on`, `OutDataTypeStr` `double`, `PortDimensions` `1`, `PropagateVarSize` `Only when enabling`, `SampleTime` `-1`, `ShowOutputPort` `off`, `StatesWhenEnabling` `held`.
+
+**Goto:** `GotoTag` `A`, `IconDisplay` `Tag`, `TagVisibility` `local`.
+
+**Mux:** `DisplayOption` `bar`, `Inputs` `2`.
+
+**PulseGenerator:** `Amplitude` `1`, `Period` `10`, `PhaseDelay` `0`, `PulseType` `Time based`, `PulseWidth` `5`, `SampleTime` `1`, `TimeSource` `Use simulation time`, `VectorParams1D` `on`.
+
+**RateTransition:** `Deterministic` `on`, `InitialCondition` `0`, `Integrity` `on`, `OutPortSampleTime` `-1`, `OutPortSampleTimeMultiple` `1`, `OutPortSampleTimeOpt` `Specify`.
+
+**Repeat:** `FactorSource` `Dialog parameter`, `InputProcessing` `Columns as channels (frame based)`, `N` `5`, `Nmax` `16`, `RateOptions` `Enforce single-rate processing`, `ic` `0`, `mode` `Unused parameter value`.
+
+**Selector:** `IndexMode` `One-based`, `IndexOptions` `Index vector (dialog)`, `Indices` `[1 3]`, `InputPortWidth` `3`, `NumberOfDimensions` `1`, `OutputSizes` `1`, `RuntimeRangeChecks` `on`, `SampleTime` `-1`.
+
+**TappedDelay:** `DelayOrder` `Oldest`, `NumDelays` `4`, `includeCurrent` `off`, `samptime` `-1`, `vinit` `0.0`.
+
+**TriggerPort:** `AsynchronousFunction` `off`, `FunctionName` (empty), `FunctionPrototype` (empty), `FunctionVisibility` `global`, `GeneratePreprocessorConditionals` `off`, `InitialTriggerSignalState` `compatibility (no trigger on first evaluation)`, `Interpolate` `on`, `IsSimulinkFunction` `off`, `OutDataTypeStr` `Inherit: auto`, `OutputDataType` `auto`, `PortDimensions` `1`, `PropagateVarSize` `During execution`, `SampleTime` `1`, `SampleTimeType` `triggered`, `ScheduleAsAperiodic` `on`, `ScopeName` (empty), `ShowOutputPort` `off`, `StatesWhenEnabling` `held`, `TriggerSignalSampleTime` `-1`, `TriggerTime` `on message available`, `TriggerType` `rising`, `Variant` `off`, `VariantControl` `(inherit)`.
+
+**Upsample:** `FactorSource` `Dialog parameter`, `InitialConditions` `0`, `InputProcessing` `Columns as channels (frame based)`, `MaxUpsamplingFactor` `16`, `RateOptions` `Enforce single-rate processing`, `SampleOffset` `0`, `UpsamplingFactor` `3`, `mode` `Unused parameter value`.

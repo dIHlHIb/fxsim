@@ -13,7 +13,8 @@ SINK = "a Terminator is taken as a sink: it has no effect on types or values and
 ONCE = "only a Constant drives this output: Simulink logs it once, at t = 0; the value is repeated here at every step"
 MAYBE = "only Constants drive this output: Simulink may log it once, at t = 0; not verified for this path"
 # blocks without a state: behind them the signal keeps the Constant's sample time (recorded in Simulink)
-KEEPS = ("Gain", "DataTypeConversion", "ExtractBits", "BitSlice", "Sum", "Product", "Lookup1D", "Switch", "RelationalOperator", "Saturation")
+KEEPS = ("Gain", "DataTypeConversion", "ExtractBits", "BitSlice", "Sum", "Product", "Lookup1D", "Switch", "RelationalOperator", "Saturation",
+         "Bias", "CompareToConstant", "CompareToZero", "IncrementRealWorld", "IncrementStoredInteger")   # (the last five: a test, 29 December 2026)
 # blocks that run at the model's steps whatever drives them (recorded in Simulink)
 STEPS = ("UnitDelay", "Delay", "DiscreteIntegrator", "DiscreteFir", "DiscreteFilter", "MATLABFunction", "ZeroOrderHold", "EnabledOutport",
          "Downsample", "Upsample")
@@ -200,8 +201,12 @@ def _number(text):
 
 def without_stop_time(req, refusal):
     """The request without stop_time when the engine refused it as single-rate and it is the last instant of the inputs; else None"""
-    if (refusal.code, refusal.where) != ("BAD_PARAM", "stop_time") or "only for multirate" not in refusal.message or "nsteps" in req:
+    if (refusal.code, refusal.where) != ("BAD_PARAM", "stop_time") or "only for multirate" not in refusal.message:
         return None
+    if "nsteps" in req:   # (both given: engine/run_length.py holds them against each other, and names both where they differ)
+        import run_length
+        both = run_length.forms(req)[1]
+        return both if "stop_time" not in both else None
     ports = [b for b in req["design"]["blocks"].values() if isinstance(b, dict) and b.get("type") == "Inport"]
     hw = req.get("hw") if isinstance(req.get("hw"), dict) else {}
     own = {str(b["SampleTime"]).strip() for b in ports if str(b.get("SampleTime", "-1")).strip() not in ("-1", "")}
@@ -212,6 +217,8 @@ def without_stop_time(req, refusal):
     if not ports or step is None or step <= 0 or stop is None or len(counts) != 1 or not min(counts):
         return None
     count = counts.pop()
+    if stop < (count - 1) * step and (stop / step).denominator == 1:
+        return dict({k: v for k, v in req.items() if k != "stop_time"}, nsteps=int(stop / step) + 1)
     if stop != (count - 1) * step:
         _refuse("BAD_PARAM", "stop_time", "this design has one rate: its inputs hold %d samples at period %s, up to t = %s, and stop_time is "
                 "%s; give nsteps for fewer steps, or inputs of the right length (stop_time of another length is only for multirate designs)"
@@ -236,7 +243,71 @@ def _whole_numbers(text):
 # what keeps an output going at every step behind Constants (recorded in Simulink): blocks with a state; and the sources with samples of their own
 STATES = ("UnitDelay", "Delay", "DiscreteIntegrator", "DiscreteFir", "DiscreteFilter", "DiscreteTransferFcn", "BiquadFilter", "RateLimiter", "DetectChange",
           "DetectIncrease", "DetectDecrease", "DetectRisePositive", "DetectRiseNonnegative", "DetectFallNegative", "DetectFallNonpositive")
-SAMPLED = ("Inport", "CounterLimited", "CounterFreeRunning", "HDLCounter")
+SAMPLED = ("Inport", "CounterLimited", "CounterFreeRunning", "HDLCounter", "Step", "Sin", "Sine", "SineWave", "DiscretePulseGenerator", "PulseGenerator", "Ramp",
+           "RepeatingSequenceStair", "RepeatingSequenceInterpolated")
+
+
+# What a design may hold in which a sample time written on the way of an output of Constants is answered: a list of what is let in. Blocks that run at the one period whatever they do
+LET_IN = frozenset(("Inport", "Outport", "Constant", "Gain", "Sum", "Product", "DataTypeConversion", "UnitDelay", "Delay", "DiscreteIntegrator", "DiscreteFir", "DiscreteFilter",
+                    "DiscreteTransferFcn", "Saturation", "Switch", "RelationalOperator", "LogicalOperator", "CompareToConstant", "CompareToZero", "Abs", "MinMax", "Bias", "Signum",
+                    "UnaryMinus", "DeadZone", "Lookup1D", "Lookup2D", "Mux", "Demux", "Selector"))
+OUTER = {"ShowEnablePort": "off", "ExternalReset": "none", "InitialConditionSource": ("internal", "dialog"), "InitialStatesSource": "dialog", "DelayLengthSource": "dialog"}
+
+
+OPEN = [False]   # (the door of let_in: a request is read with it shut, as ever, and once more with it open only when it was refused. What was answered before goes its old way)
+
+
+def opens(req):
+    """whether a refused request is one that let_in could let in"""
+    shut, OPEN[0] = OPEN[0], True
+    try:
+        return bool(let_in(without_tags(req)[0]["design"], req.get("hw"))[1])
+    except Exception:   # (no design that can be read: it stays refused by its own words)
+        return False
+    finally:
+        OPEN[0] = shut
+
+
+def let_in(design, hw=None):
+    """(the period, {Outport: the Constants before it}) of the outputs that Constants alone drive and that Simulink logs at every step, because the period is written on their way; (None, {})
+    where nothing is of the kind. Recorded (a test, 127 designs): every Inport writes the period, nothing writes another, and the time stands at every Constant that leads
+    to the output, whatever wiring is between; or at the Outport, the one Gain or the one Data Type Conversion between a single Constant and the output"""
+    import run_length
+    blocks = design.get("blocks") if isinstance(design, dict) else None
+    if not OPEN[0] or not isinstance(blocks, dict) or not all(isinstance(b, dict) and b.get("type") in LET_IN for b in blocks.values()):
+        return None, {}
+    into = {}
+    for x in _lines(design):
+        into.setdefault(x.get("dst"), []).append(x.get("src"))
+    times = run_length.written(design)
+    period = set().union(*times.values())
+    step = (hw or {}).get("FixedStep")
+    ins = [n for n, b in blocks.items() if b["type"] == "Inport"]
+    if len(period) != 1 or not period.isdisjoint((None, 0)) or not ins or not all(n in times for n in ins) or step is not None and _number(step) not in period:
+        return None, {}
+    if any(str(b.get(k, "")).strip().lower() not in (v if isinstance(v, tuple) else (v,)) for b in blocks.values() for k, v in OUTER.items() if k in b) or any(
+            n not in into for n, b in blocks.items() if b["type"] not in ("Inport", "Constant")) or any(
+            "SampleTime" in b and n not in times and str(b["SampleTime"]).strip().lower() != "inf" for n, b in blocks.items() if b["type"] == "Constant"):
+        return None, {}
+    found = {}
+    for n, b in blocks.items():
+        if b["type"] != "Outport":
+            continue
+        way, todo = {n}, [n]
+        while todo:
+            for k in into.get(todo.pop(), ()):
+                if k not in way:
+                    way.add(k)
+                    todo.append(k)
+        kinds = [blocks[k]["type"] for k in way if k != n]
+        by, here = [k for k in way if blocks[k]["type"] == "Constant"], [k for k in way if k in times]
+        if not by or not here or not set(kinds) <= {"Constant", "Gain", "DataTypeConversion", "Sum", "Mux", "Demux", "Selector"} or any("SampleTime" in blocks[k] and k not in times
+                and blocks[k]["type"] != "Constant" for k in way):
+            continue
+        if all(k in times for k in by) and all(blocks[k]["type"] in ("Constant", "Outport") for k in here) or len(by) == 1 and len(here) == 1 and (
+                here[0] == n or blocks[here[0]]["type"] in ("Gain", "DataTypeConversion")) and sorted(kinds) in (["Constant"], ["Constant", "Gain"], ["Constant", "DataTypeConversion"]):
+            found[n] = sorted(by)
+    return next(iter(period)), found
 
 
 def constant_outputs(design, types):
@@ -248,7 +319,7 @@ def constant_outputs(design, types):
     fed = {}
     for x in _lines(design):
         fed.setdefault(x.get("dst"), []).append(x.get("src"))
-    found = set()
+    found, every = set(), let_in(design)[1]
     for n, b in blocks.items():
         if isinstance(b, dict) and b.get("type") == "Outport":
             seen, todo = set(), list(fed.get(n, ()))
@@ -257,7 +328,7 @@ def constant_outputs(design, types):
                 if k not in seen and isinstance(blocks.get(k), dict):
                     seen.add(k)
                     todo += fed.get(k, ())
-            if not any(blocks[k].get("type") in STATES + SAMPLED for k in seen):
+            if not any(blocks[k].get("type") in STATES + SAMPLED for k in seen) and n not in every:
                 found.add(n)
     try:
         found |= set(logged_once(design, types))
@@ -267,19 +338,34 @@ def constant_outputs(design, types):
     return sorted(found)
 
 
-def written_times(design, types):
-    """refuses a sample time written on the way of an output that hangs, or has an element that hangs, on Constants alone: whether Simulink logs such an
+def written_times(design, types, hw=None):
+    """refuses a sample time written on the way of an output that hangs, or has an element that hangs, on Constants alone, but in the designs of let_in: whether Simulink logs such an
     output once or at every step turns on it"""
     blocks = design.get("blocks") if isinstance(design, dict) else None
     if not isinstance(blocks, dict) or not any(isinstance(b, dict) and "SampleTime" in b for b in blocks.values()):
         return
     still = logged_once(design, types, True)
+    every = let_in(design, hw)[1]
+    if every and all(n in every or not _way_timed(blocks, design, n) for n in still if blocks[n]["type"] == "Outport"):
+        return
     for n in sorted(still):
         b = blocks[n]
         text = str(b.get("SampleTime", ""))
         if "SampleTime" in b and not (b["type"] == "Constant" and text.strip().lower() == "inf"):
             _refuse("UNSUPPORTED", "design.blocks.%s.SampleTime" % n, "SampleTime %r on the way of an output that only Constants drive: Simulink logs such an output "
-                    "once or at every step by it, which is not decided here: leave SampleTime out" % text[:40])
+                    "once or at every step by it. Answered is the one period of the design, written at every Inport and at every Constant that leads to the output" % text[:40])
+
+
+def _way_timed(blocks, design, port):
+    """whether a sample time is written on the way to an Outport"""
+    seen, todo = {port}, [port]
+    while todo:
+        n = todo.pop()
+        for x in _lines(design):
+            if x.get("dst") == n and x.get("src") not in seen:
+                seen.add(x.get("src"))
+                todo.append(x.get("src"))
+    return any("SampleTime" in blocks.get(n, {}) and str(blocks[n]["SampleTime"]).strip().lower() != "inf" for n in seen)
 
 
 def logged_once(design, types=None, ways=False):
@@ -288,8 +374,8 @@ def logged_once(design, types=None, ways=False):
     types: the compiled types of the answer, which tell how many elements a signal has. ways: sample times that are written are passed over, and the
     blocks are given, the Outport among them, that lead to an output of which some element is such"""
     blocks = design.get("blocks") if isinstance(design, dict) else None
-    if not isinstance(blocks, dict):
-        return {}
+    if not isinstance(blocks, dict) or {str(b.get("type")) for b in blocks.values() if isinstance(b, dict)}.isdisjoint(("Constant", "Ground", "BusCreator", "BusSelector", "BusAssignment")):
+        return {}   # (without a Constant every element is sampled; a bus is followed all the same: some are not decided)
     into, width = {}, {}
     for x in _lines(design):
         into.setdefault(x.get("dst"), {})[str(x.get("dport", 1))] = (x.get("src"), str(x.get("sport", 1)))
@@ -363,9 +449,9 @@ def logged_once(design, types=None, ways=False):
         return t in ("Constant", "Ground") or t in KEEPS + WIRING and all(plain(x) for x in into.get(n, {}).values())
     def some(r):
         return any(some(x) if isinstance(x, list) else not x for x in r)
-    out = {}
+    out, every = {}, let_in(design)[1] if ways is not True else ()
     for n, b in sorted(blocks.items()):
-        if isinstance(b, dict) and b.get("type") == "Outport" and "1" in into.get(n, {}):
+        if isinstance(b, dict) and b.get("type") == "Outport" and "1" in into.get(n, {}) and n not in every:
             r = of(into[n]["1"], frozenset())
             if ways:
                 todo = [into[n]["1"]] if some(r) else []
@@ -421,6 +507,16 @@ def offset_needs_stop(req):
                         "is offset + (samples - 1) * period; give the stop time" % (n, b["SampleTime"]))
 
 
+SCALAR = ("Relay", "RateLimiter", "DiscreteTransferFcn")
+
+
+def scalar_block(design):
+    """Find a possible scalar extension after the usual path refused."""
+    blocks = design.get("blocks") if isinstance(design, dict) else None
+    if isinstance(blocks, dict):
+        return next((n for n, b in blocks.items() if isinstance(b, dict) and b.get("type") in SCALAR), None)
+
+
 def model_settings(req):
     """(the request with its design free of `ignored_settings`, which fxslx writes beside the blocks; those settings)"""
     import parameter_door
@@ -434,6 +530,180 @@ def model_settings(req):
     return dict(req, design={k: v for k, v in design.items() if k != "ignored_settings"}), left
 
 
+SKIPPED = {"fxgraph": ("name", "out"), "fxexport": ("blockers", "cost", "detail", "diagnostics", "outputs", "times")}   # what only the other of the two commands uses
+
+
+def one_name(req):
+    """The request with every other name of a block (FIR, DiscreteFIRFilter) as the one name of it, for the export: what fxgraph answers under either name is written
+    alike. Where the shorthand asks for more than its name, a signed input say, the request stays, and the rule that answers it writes the script"""
+    import request_aliases
+    from fxgraph_lib import GraphError
+    blocks = (req.get("design") or {}).get("blocks") if isinstance(req.get("design"), dict) else None
+    for n in blocks if isinstance(blocks, dict) else ():
+        notes = []
+        try:
+            form = request_aliases.candidate(req, GraphError("UNSUPPORTED", "design.blocks.%s" % n, ""), notes)
+        except (GraphError, KeyError, TypeError, ValueError):
+            return req
+        if form is not None:
+            return req if any("required_input_sign" in x for x in notes) else form
+    return req
+
+
+def forms(req, tool, not_used):
+    """The request as the engine reads it: without the fields that only the other command uses (their names go into not_used, sorted, for the reply), and
+    with an input's type written by its name, int8 or fixdt(1,16,8), as s, wl and fl. One request serves fxgraph and fxexport"""
+    if not isinstance(req, dict):
+        return req
+    req = own_table_names(req)
+    import fxreader
+    import parameter_door
+    if not parameter_door.trusted():
+        req = fxreader.read(req, canonical=tool == "fxexport")   # (every setting and port number of the design, before any path is asked)
+        if tool == "fxexport":
+            req = one_name(req)
+    from fxgraph_lib import GraphError
+    if tool == "fxgraph":
+        for k, say in (("name", "model name: a letter then letters, digits or _ (at most 50)"), ("out", "output directory required (a new directory inside the project, e.g. runs/export/<name>)")):
+            if k in req and (not isinstance(req[k], str) or not req[k]):
+                raise GraphError("BAD_PARAM" if k == "name" else "MISSING_FIELD", k, say)
+    not_used += sorted(k for k in SKIPPED[tool] if k in req)
+    if not_used:
+        req = {k: v for k, v in req.items() if k not in not_used}
+    import pid_names
+    req = pid_names.request(req)   # (one name and one type field for the controller, before any rule looks at it)
+    if not isinstance(req.get("inputs"), dict):
+        return req
+    new = {}
+    for n, v in req["inputs"].items():
+        t = v.get("type") if isinstance(v, dict) and "kind" not in v else None
+        if not isinstance(t, str) or t in ("double", "single", "boolean"):
+            new[n] = v
+            continue
+        m = re.fullmatch(r"(u?)int(8|16|32|64)", t)
+        m = (int(not m[1]), int(m[2]), 0) if m else re.fullmatch(r"\s*fixdt\(\s*([01])\s*,\s*(\d{1,4})\s*,\s*(-?\d{1,4})\s*\)\s*", t, re.A)
+        if not m:
+            raise GraphError("BAD_INPUT", "inputs.%s.type" % n, "type %r of an input is not read here: write int8 to int64, uint8 to uint64, fixdt(s,w,f) with three "
+                             'integers, boolean, double or single, or {"s": 1, "wl": 16, "fl": 8}' % t[:60])
+        both = [k for k in ("s", "wl", "fl") if k in v]
+        if both:
+            raise GraphError("BAD_INPUT", "inputs.%s.%s" % (n, both[0]), "the type of this input is written twice, as %s and as s, wl, fl: write it once" % t)
+        if "vals" in v or "hex" in v:
+            k = "vals" if "vals" in v else "hex"
+            raise GraphError("BAD_INPUT", "inputs.%s.%s" % (n, k), "%s are for double and single; an input of type %s takes its stored integers as ints" % (k, t))
+        s, wl, fl = m if isinstance(m, tuple) else map(int, m.groups())
+        new[n] = dict({"s": s, "wl": wl, "fl": fl}, **{k: x for k, x in v.items() if k != "type"})
+    return dict(req, inputs=new)
+
+
+def _goes_on(q, run):
+    """whether a request with the types written gets past its loops: asked as a user would ask it; a refusal for another reason is the next step"""
+    import meeting
+    try:
+        q.pop("stop_time", None)
+        q, _ = model_settings(q)
+        meeting.check(q, run(q))
+    except Exception as e:
+        return not str(getattr(e, "message", "inherited")).startswith(("inherited", "this loop"))
+    return True
+
+
+def _ports_in_the_way(q, run):
+    """the Outports whose written type is another than the one that reaches them once the loop has its type: a port does not convert, so the
+    refusal of the loop names them"""
+    import meeting
+    q, ports = dict(q), []
+    q.pop("stop_time", None)
+    for _ in range(8):
+        try:
+            r, _more = model_settings(dict(q))
+            meeting.check(r, run(r))
+            return ports
+        except Exception as e:
+            m = re.fullmatch(r"design\.blocks\.(.+?)(?:\[\d+\])?\.OutDataTypeStr", str(getattr(e, "where", "")))
+            if not m or m[1] in ports or not str(getattr(e, "message", "")).startswith("the port declares") or m[1] not in q["design"]["blocks"]:
+                return ports
+            ports.append(m[1])
+            b = dict(q["design"]["blocks"])
+            b[m[1]] = {k: v for k, v in b[m[1]].items() if k != "OutDataTypeStr"}
+            q["design"] = dict(q["design"], blocks=b)
+    return ports
+
+
+_told = {}
+
+
+def loop_type(req, e, run):
+    """_loop_type, worked out once: on the way of one refusal several rules ask for the same loop of the same request"""
+    if getattr(e, "loop_at", None) is None:
+        return e
+    import json
+    try:
+        key = json.dumps([req.get(k) for k in ("design", "hw", "inputs")] + [e.code, e.where, e.loop_at, str(e.message)])
+    except (TypeError, ValueError, AttributeError):
+        return _loop_type(req, e, run)
+    if key not in _told:
+        if len(_told) > 16:
+            _told.clear()
+        _told[key] = _loop_type(req, e, run)
+    new = _told[key]
+    if new.message == e.message:   # (nothing better was found: the refusal itself, not the one of an earlier call)
+        return e
+    return new
+
+
+def _loop_type(req, e, run):
+    """The refusal e of a loop without a written type, with a type to write: the one this engine works out there. run: the engine's own answer to a
+    request. It is asked for the first two samples only, and nothing of that answer goes out but the types. Where the loop's own blocks give one type
+    and a block behind the loop another, both are told; where there is none, e stays as it is"""
+    import parameter_door
+    if getattr(e, "loop_at", None) is None or parameter_door.trusted():
+        return e
+    try:
+        two = {n: {k: v[:2] if isinstance(v, list) else v for k, v in x.items()} for n, x in req["inputs"].items()}
+        count = min((len(v) for x in two.values() for v in x.values() if isinstance(v, list)), default=2)
+        try:
+            with parameter_door.own_design():
+                ways = [run(dict({k: req[k] for k in ("design", "hw") if k in req}, inputs=two, nsteps=count))["compiled_types"]]
+        except type(e) as below:
+            ways = getattr(below, "loop_types", None)
+            if not ways:
+                return e
+        lines, told, starts, ways = req["design"].get("lines"), [], ways, []
+        for types in starts:
+            blocks, found, at, way = dict(req["design"]["blocks"]), [], e.loop_at, []
+            while at is not None and len(found) < 8:   # (one for each circle that has none yet)
+                t = types.get(at)
+                if not isinstance(t, str) or not parameter_door._TYPE.fullmatch(t) or t in ("double", "single", "boolean"):
+                    found = []
+                    break
+                found.append("%s at %s" % (t, at))
+                way.append(parameter_door.at_block(at, "OutDataTypeStr", value=t))
+                blocks[at], at = dict(blocks[at], OutDataTypeStr=t), None
+                try:
+                    parameter_door._check_loops(blocks, lines, "design")
+                except type(e) as more:
+                    at = getattr(more, "loop_at", None)
+            ports = _ports_in_the_way(dict(req, design=dict(req["design"], blocks=blocks), inputs=two, nsteps=count), run) if found else []
+            if ports:   # (text only: the ports whose own type the written one would meet)
+                found = [" and ".join(found) + ", and leave OutDataTypeStr of %s out" % " and ".join("Outport " + n for n in ports)]
+                way += [parameter_door.at_block(n, "OutDataTypeStr", leave_out=True) for n in ports]
+                blocks.update({n: {k: v for k, v in blocks[n].items() if k != "OutDataTypeStr"} for n in ports})
+            if found and " and ".join(found) not in told and _goes_on(dict(req, design=dict(req["design"], blocks=blocks), inputs=two, nsteps=count), run):
+                told.append(" and ".join(found))
+                ways.append(way)
+        if not told:
+            return e
+        head = "this loop has no written type, and Simulink may take its type from any block around it: write OutDataTypeStr, "
+        new = type(e)(e.code, e.where, head + ("for example %s (the type this engine works out there; Simulink's own choice may be another, a written "
+                      "type is the same in both)" % told[0] if len(told) == 1 else "either %s, or %s (the first is what the loop's own blocks give, the second "
+                      "what a block behind the loop asks for; which of them Simulink takes is not known, a written type is the same in both)" % tuple(told)))
+        new.loop_at = e.loop_at
+        return parameter_door.offer(new, *ways)
+    except Exception:   # (whatever stops this run, the refusal is the answer)
+        return e
+
+
 def settings_warning(left):
     return [{"code": "MODEL_SETTINGS_IGNORED", "message": "the saved model sets %s; fxsim does not read %s, and Simulink may give other values, record "
              "other samples or stop" % (", ".join("%s = %s" % kv for kv in sorted(left.items())), "it" if len(left) == 1 else "them")}] if left else []
@@ -445,13 +715,84 @@ def tell(res, left):
     return res
 
 
+HANDED_ON = ("Mux", "Demux", "Selector", "SignalSpecification", "Reshape", "Concatenate", "BusCreator", "BusSelector", "From", "Goto")   # wires: every sample goes on as it is
+CONVERTS = HANDED_ON + ("DataTypeConversion",)
+
+
+def small_samples(req):
+    """A sample of a double or single input that is not zero, on its way into a written fixed-point type of negative fraction length, under the smallest normal number of its type once
+    it is scaled by 2^fraction: the refusal, given before any rule reads it, or None. What Simulink rounds there is not recorded. (What the blocks work out themselves is looked at where it is converted: fxfloat.falls.)"""
+    inputs, design = req.get("inputs"), req.get("design")
+    floats = {} if not isinstance(inputs, dict) or not isinstance(design, dict) else {
+        k: v for k, v in inputs.items() if isinstance(v, dict) and v.get("type") in ("double", "single")}
+    if not floats:
+        return
+    import entrance
+    import fxcore
+    blocks, onward = design["blocks"], {}
+    for x in design["lines"]:
+        onward.setdefault(x["src"], []).append(x["dst"])
+    for k, v in floats.items():
+        small = entrance.NORMAL[v["type"]][0]
+        steps = req.get("nsteps")
+        row = (entrance._samples(v) or [])[:steps if type(steps) is int and steps > 0 else None]   # (a sample that is not reached is not looked at)
+        sample = min((x for x in row if x), key=abs, default=None)
+        low = small * 2.0 ** 256 if sample is None else abs(sample)
+        if not low < small * 2.0 ** 256:   # (no fraction length of a type goes below -256 here: those are refused)
+            continue
+        todo, seen = [k.split("[")[0]], set()
+        while todo:
+            n = todo.pop()
+            for m in onward.get(n, ()):
+                b = blocks.get(m) or {}
+                if m in seen or b.get("type") not in CONVERTS:
+                    continue
+                seen.add(m)
+                t = fxcore._named_type("".join(str(b.get("OutDataTypeStr", "")).split()))
+                stored = "Stored Integer" in str(b.get("ConvertRealWorld", ""))   # (then the fraction length has no part in it)
+                if isinstance(t, tuple) and len(t) >= 3 and t[2] < 0 and not stored and low * 2.0 ** t[2] < small:
+                    return ("UNSUPPORTED", "inputs." + k, "a sample, %r, goes into %s at %s: it, scaled by 2^%d, lies below the smallest normal number of %s, and what Simulink "
+                            "rounds there is not recorded: write 0, or a value of at least %r in size" % (sample, b["OutDataTypeStr"], m, t[2], v["type"], small * 2.0 ** -t[2]))
+                if b["type"] in HANDED_ON:
+                    todo.append(m)
+
+
+def _looked_at(req):
+    try:
+        found = small_samples(req)
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        return   # (no request of the ordinary form: its reader says so)
+    if found:
+        _refuse(*found)
+
+
+def own_table_names(req):
+    """a table written by the name of its .slx block type, in one or two dimensions, is the block Lookup1D or Lookup2D: one name, one rule (a test)"""
+    design = req.get("design") if isinstance(req, dict) else None
+    blocks = design.get("blocks") if isinstance(design, dict) else None
+    if not isinstance(blocks, dict) or not any(isinstance(b, dict) and b.get("type") == "Lookup_n-D" for b in blocks.values()):
+        return req
+    new = {}
+    for n, b in blocks.items():
+        if isinstance(b, dict) and b.get("type") == "Lookup_n-D" and str(b.get("NumberOfTableDimensions", "")).strip() in ("1", "2"):
+            b = dict(b, type="Lookup%sD" % str(b["NumberOfTableDimensions"]).strip())
+            del b["NumberOfTableDimensions"]
+            if str(b.get("InputSameDT", "off")).strip() == "off":
+                b.pop("InputSameDT", None)
+        new[n] = b
+    return dict(req, design=dict(design, blocks=new))
+
+
 def answer(req, handle, refusal_type, direct):
     """handle(req) for the command line; direct: not started by the fxsim library, which settles its StopTime itself by the engine's own
     refusal"""
     plain_digits(req)
+    _looked_at(req)
     if not direct:
         return handle(req)
     q, tags = without_tags(req)
+    if tags:
+        _looked_at(q)
     whole = q
     q, dead = without_ended(q)
     q, ends = without_terminators(q)
@@ -491,6 +832,7 @@ def answer(req, handle, refusal_type, direct):
 def export(request, run, direct, refusal_type):
     """(files, summary) of an export: Terminators left out of the model, which the manifest and the reply say; stop_time as above"""
     import json
+    _looked_at(request)
     if not direct:
         return run(request)
     if without_tags(request)[1]:

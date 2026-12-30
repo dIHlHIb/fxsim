@@ -1,0 +1,88 @@
+function fxloop(m,encoded)
+try
+    fxlooprun(m,jsondecode(encoded));
+    fprintf('%s PASS\n',m);
+catch ex
+    fprintf('%s FAIL %s %s\n',m,ex.identifier,regexprep(ex.message,'[\r\n]+',' '));
+end
+end
+
+function fxlooprun(m,d)
+assert(~bdIsLoaded(m),'fxsim:Loaded','Model already loaded');
+new_system(m);
+cleanup=onCleanup(@() close_system(m,0)); %#ok<NASGU>
+set_param(m,'SolverType','Fixed-step','Solver','FixedStepDiscrete', ...
+    'FixedStep',d.step,'SolverMode','SingleTasking','StartTime','0','StopTime',d.stop, ...
+    'ProdHWDeviceType','Intel->x86-64 (Windows64)','ParameterOverflowMsg','error', ...
+    'ZeroCrossControl','DisableAll','SaveTime','on','TimeSaveName','tout','SaveOutput','on', ...
+    'OutputSaveName','yout','SaveFormat','Dataset','SaveState','off','SignalLogging','off', ...
+    'LimitDataPoints','off','Decimation','1','ReturnWorkspaceOutputs','on');
+n=d.n; T=str2double(d.step); x=d.input;
+rows=reshape(x.words,x.w,[]).';
+nt=numerictype(x.s,x.w,x.f); data=fi(zeros(n,1),nt); z=fi(0,nt);
+for j=1:n
+    z.bin=rows(j,:); data(j)=z;
+    assert(strcmp(bin(data(j)),rows(j,:)),'fxsim:Input','Stored input changed');
+end
+times=[0;((1:n-1)'-0.5)*T];
+ds=Simulink.SimulationData.Dataset;
+ds=ds.addElement(timeseries(data,times),d.x);
+src=struct('Port','1','SampleTime',d.step,'PortDimensions','1','SignalType','real', ...
+    'Interpolate','off','OutDataTypeStr',sprintf('fixdt(%d,%d,%d)',x.s,x.w,x.f), ...
+    'OutMin','[]','OutMax','[]','LockScale','off');
+out=struct('Port','1','SampleTime','-1','PortDimensions','-1', ...
+    'OutDataTypeStr','Inherit: auto','OutMin','[]','OutMax','[]','LockScale','off');
+fxloopblock(m,d.x,'simulink/Ports & Subsystems/In1',src);
+fxloopblock(m,d.a,'simulink/Math Operations/Sum',d.sum);
+fxloopblock(m,d.i,'simulink/Discrete/Discrete-Time Integrator',d.integrator);
+fxloopblock(m,d.y,'simulink/Ports & Subsystems/Out1',out);
+add_line(m,[d.x '/1'],[d.a '/1']);
+add_line(m,[d.i '/1'],[d.a '/2']);
+add_line(m,[d.a '/1'],[d.i '/1']);
+add_line(m,[d.i '/1'],[d.y '/1']);
+job=Simulink.SimulationInput(m);
+job=job.setExternalInput(ds);
+so=sim(job); logs=so.get('yout');
+assert(numElements(logs)==1,'fxsim:Count','Wrong Outport count');
+el=logs.get(1);
+assert(strcmp(el.BlockPath.getBlock(1),[m '/' d.y]),'fxsim:Port','Wrong Outport');
+ts=el.Values; tt=double(ts.Time(:)); v=ts.Data; e=d.expected;
+assert(numel(tt)==n && numel(v)==n && isreal(v),'fxsim:Count','Sample count differs');
+u=typecast(tt,'uint64'); wantTime=typecast((0:n-1)'*T,'uint64');
+assert(all(isfinite(tt)) && all(tt>=0) && all(max(u,wantTime)-min(u,wantTime)<=uint64(1)), ...
+    'fxsim:Time','Sample times differ');
+if isinteger(v), v=fi(v); end
+assert(isfi(v) && isfixed(v),'fxsim:Type','Expected fixed point');
+nt=numerictype(v);
+assert(issigned(v)==e.s && nt.WordLength==e.w && nt.Bias==0 && ...
+    strcmpi(num2hex(double(nt.Slope)),e.slope),'fxsim:Type','Signedness, width, slope or bias differs');
+assert(numel(e.words)==n*e.w,'fxsim:Length','Expected word count differs');
+rows=reshape(e.words,e.w,[]).';
+for j=1:n
+    b=bin(v(j));
+    if ~strcmp(b,rows(j,:))
+        error('fxsim:Word','%s tick %d expected %s got %s',d.y,j-1,rows(j,:),b);
+    end
+end
+end
+
+function fxloopblock(m,name,lib,fields)
+h=add_block(lib,[m '/' name]);
+names=fieldnames(fields); dp=get_param(h,'DialogParameters'); extra={};
+if isstruct(dp)
+    extra=setdiff(fieldnames(dp),[names;{'StateSignalObject'}],'stable');
+end
+args={};
+for j=1:numel(extra)
+    args(end+1:end+2)={extra{j},get_param(h,extra{j})}; %#ok<AGROW>
+end
+for j=1:numel(names)
+    args(end+1:end+2)={names{j},fields.(names{j})}; %#ok<AGROW>
+end
+try
+    set_param(h,args{:});
+catch
+    % Untouched derived fields on the new library instance can be read-only.
+    set_param(h,args{2*numel(extra)+1:end});
+end
+end

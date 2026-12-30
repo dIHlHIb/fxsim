@@ -50,6 +50,7 @@ NAMES = {
     'DataTypeConversion': "ConvertRealWorld LockScale OutDataTypeStr OutMax OutMin RndMeth SampleTime SaturateOnIntegerOverflow",
     'DataTypeDuplicate': "NumInputPorts OutMax OutMin",
     'DeadZone': "LinearizeAsGain LowerValue SampleTime SaturateOnIntegerOverflow UpperValue ZeroCross",
+    'DeadZoneDynamic': "",
     'DecrementRealWorld': "OutMax OutMin ",
     'DecrementStoredInteger': "OutMax OutMin ",
     'Delay': "CodeGenStateStorageTypeQualifier DelayLength DelayLengthSource DelayLengthUpperLimit "
@@ -407,6 +408,7 @@ NAMES = {
         "OutPortSampleTimeOpt",
     'RealImagToComplex': "ConstantPart Input OutMax OutMin SampleTime",
     'RelationalOperator': "InputSameDT Operator OutDataTypeStr RndMeth SampleTime ZeroCross",
+    'Relay': "OffOutputValue OffSwitchValue OnOutputValue OnSwitchValue OutDataTypeStr ZeroCross",
     'Repeat': "FactorSource InputProcessing N Nmax OutMax OutMin RateOptions SampleTime ic mode",
     'RepeatingSequence': "AttributesFormatString BackgroundColor ContentPreviewEnabled Description DropShadow FontName "
         "FontSize ForegroundColor Name NameLocation Orientation Position ShowName Tag rep_seq_t rep_seq_y",
@@ -421,6 +423,7 @@ NAMES = {
     'Rounding': "Operator SampleTime",
     'Saturation': "LinearizeAsGain LockScale LowerLimit OutDataTypeStr OutMax OutMin OutputSaturationStatus RndMeth "
         "SampleTime UpperLimit ZeroCross",
+    'SaturationDynamic': "OutDataTypeStr",
     'Selector': "IndexMode IndexOptionArray IndexOptions IndexParamArray Indices InputPortWidth NumberOfDimensions "
         "OutputSizeArray OutputSizes RuntimeRangeChecks SampleTime",
     'ShiftArithmetic': "BinPtShiftNumber BitShiftDirection BitShiftNumber BitShiftNumberSource CheckOORBitShift "

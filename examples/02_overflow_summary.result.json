@@ -20,6 +20,31 @@
   },
   "hw_default": true,
   "full_result": "runs/graph_results/cb1863813945153751be96248e3fa6416302e3cd989ec63fe046eb38c81ea519.json",
-  "input_sha256": "cb1863813945153751be96248e3fa6416302e3cd989ec63fe046eb38c81ea519"
+  "input_sha256": "cb1863813945153751be96248e3fa6416302e3cd989ec63fe046eb38c81ea519",
+  "defaults_used": {
+   "S": {
+    "AccumDataTypeStr": "Inherit: Inherit via internal rule",
+    "RndMeth": "Floor",
+    "SaturateOnIntegerOverflow": "off"
+   },
+   "A": {
+    "RndMeth": "Floor",
+    "SaturateOnIntegerOverflow": "off"
+   }
+  },
+  "diagnostics": {
+   "blocks_wrapped": [
+    "S"
+   ],
+   "blocks_saturated": [],
+   "total_wraps": 6,
+   "total_saturations": 0,
+   "blocks_divided_by_zero": [],
+   "first_event": [
+    6,
+    "S",
+    "wrap"
+   ]
+  }
  }
 }

@@ -27,6 +27,14 @@ def container(w):
     return 8 if w <= 8 else 16 if w <= 16 else 32 if w <= 32 else 64
 
 
+def raised_floor(bits, work, gain):
+    """Least fraction bits of a 1-D host table, Speed, inherited fraction, signed work, unsigned input and breakpoints of at most
+    16 bits. bits: the input's word; work: the intermediate word; gain: Fi - Ft. The fraction has Wt + gain bits, at least this:
+    what the input's container leaves of 32 bits, and no more than what the intermediate's container leaves, moved by gain.
+    All 175 recorded designs of this shape in tests/ agree; the cells they fill: a test"""
+    return min(32 - container(bits), 32 - container(work) + gain)
+
+
 def cast(n, frac, t, rm, sat):
     """n * 2^-frac into the type t: the stored integer."""
     k = frac - t[2]

@@ -16,7 +16,6 @@ import hashlib
 import io
 import math
 import re
-import zipfile
 import xml.etree.ElementTree as ET
 
 import fxgraph_lib as G
@@ -35,7 +34,8 @@ _CPLXNUM = re.compile(r"^\s*([-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?\s*[-+]\s*(\
 # a pure imaginary literal (2i, -i, 0.5i) as well -- the engine takes it, the export writes it
 # inside the brackets only spaces / tabs separate elements -- a newline starts a new row in MATLAB, so
 # a value with one is not a vector literal (fxnum reads it as a matrix and the block refuses it)
-_VECNUM = re.compile(r"^\s*\[[ \t]*%s([ \t]*[,;]?[ \t]*%s)*[ \t]*\]\s*$" % (_NUM1, _NUM1))   # rows separated by ";"
+# (between two numbers stands a separator: without one '300' could be read as 3 0 0, and the ways to read a list grew with every digit of it)
+_VECNUM = re.compile(r"^\s*\[[ \t]*%s((?:[ \t]*[,;][ \t]*|[ \t]+)%s)*[ \t]*\]\s*$" % (_NUM1, _NUM1))   # rows separated by ";"
 _EP = re.compile(r"^(\d+(?::\d+)*)#(in|out):(\d+)$")
 # an enabled subsystem's enable port, or an action subsystem's action port (#ifaction,
 # read as the enable of the enabled subsystem the action subsystem is lowered to)
@@ -377,6 +377,7 @@ class Model:
     """Parsed .slx: systems by key, the root system key, block defaults, and the raw zip members."""
 
     def __init__(self, data):
+        import zipfile
         try:
             self.zf = zipfile.ZipFile(io.BytesIO(data))
         except zipfile.BadZipFile:
@@ -402,6 +403,7 @@ class Model:
                 continue
             for bpd in t.iter("BlockParameterDefaults"):
                 for b in bpd.findall("Block"):
+                    _unreadable(b, "slx:BlockParameterDefaults/%s" % b.get("BlockType"))
                     self.defaults.setdefault(b.get("BlockType"), {}).update(_params(b))
         root = self._tree("simulink/systems/system_root.xml")
         if root is not None:
@@ -656,6 +658,16 @@ _SUBSYS_READ = ("SystemSampleTime", "Commented", "Variant", "VariantControl", "D
 _CONDITIONAL = ("EnablePort", "TriggerPort", "ActionPort", "ResetPort", "ForIterator", "WhileIterator", "ForEach",
                 "StateEnablePort")
 _DTO_OK = ("UseLocalSettings", "Off")
+# a setting of a subsystem that is read where the block writes it, and the values of it that change nothing: the model's default must be one of them
+_SUBSYS_USUAL = {"TreatAsAtomicUnit": ("off",), "SystemSampleTime": ("-1",), "SampleTime": ("-1",), "Commented": ("off",), "Variant": ("off",), "VariantControl": ("",),
+                 "DataTypeOverride": _DTO_OK, "MinAlgLoopOccurrences": ("off",)}
+
+
+def _subsystem_defaults(defaults, own, where):
+    for k, usual in _SUBSYS_USUAL.items():
+        v = str(defaults.get(k, "")).strip()
+        if k not in own and v and not any(_is_usual(v, x) for x in usual):
+            raise _from_defaults("SubSystem", k, v, where, usual[0])
 
 
 def scope_path(scope):
@@ -740,6 +752,78 @@ def _mat_scalars(raw):
         return out
     except (ValueError, IndexError, struct.error, UnicodeDecodeError):
         return None
+
+
+def _initialization(block, defaults):
+    """whether the block has a mask with initialization code: under Mask, or as a property of the block, as text or kept in another part of the file; or as what
+    the model gives every such block (defaults), where it does not write the property itself"""
+    places = block.findall("Mask/Initialization") + [p for at, name in (("P", "MaskInitialization"), ("InstanceData/P", "MaskInitialization"), ("Mask/P", "Initialization"))
+                                                     for p in block.findall(at) if p.get("Name") == name]
+    return any("".join(x.itertext()).strip() or x.get("Ref") for x in places) or bool(str(defaults.get("MaskInitialization") or "").strip()) and "MaskInitialization" not in _params(block)
+
+
+_SAYS_SOMETHING = ("Commented", "SourceBlock", "SourceType", "Port")   # in COSMETIC, but read
+
+
+def _unreadable(block, where):
+    """A property without a name, one that is given twice with two values, or one that holds an element in place of its text, says nothing: refused before the
+    properties become a table of names. (None of the 194 model files under tests/ has one.)"""
+    said = {}   # (Ref: the value is kept in another part of the file, and no text here is no empty value)
+    for x in block.findall("P") + block.findall("InstanceData/P"):
+        name, text = x.get("Name"), "".join(x.itertext()) + (" (Ref %s)" % x.get("Ref") if x.get("Ref") else "")
+        if not (name or "").strip():
+            raise SlxError("BAD_SLX", where, "a property of this block has no name (its value: %r): give every property one name and one value" % text[:60])
+        if name in COSMETIC and name not in _SAYS_SOMETHING:
+            continue
+        if said.setdefault(name, text) != text:
+            raise SlxError("BAD_SLX", where + "." + name, "%s is given twice, as %r and as %r: give it once" % (name, said[name][:60], text[:60]))
+        if len(x):
+            raise SlxError("BAD_SLX", where + "." + name, "the value of %s is not a text but another element, which is not read: write the value as text" % name)
+
+
+def _runs_initialization(where):
+    return SlxError("UNSUPPORTED", where + ".MaskInitialization", "a mask with initialization code: it can set any parameter under it, and this reader does not run it")
+
+
+# what a port inside a subsystem says of a bus, of messages or of a function call: the port is wired through here, and with it such a setting would go
+_PORT_STRUCTURE = ("UseBusObject", "BusOutputAsStruct", "OutputFunctionCall", "DataMode")
+# looked at beside this, each with a refusal or a check of its own
+_PORT_CHECKED = ("SampleTime", "OutDataTypeStr", "SignalType", "PortDimensions", "VarSizeSig", "LatchByDelayingOutsideSignal", "LatchInputForFeedbackSignals")
+
+
+def _is_usual(v, usual):
+    """whether a value is the usual one, in any way that Simulink's words and the inherited sample time are written"""
+    import run_length
+    v, usual = str(v).strip(), str(usual)
+    return v.lower() == usual.lower() or usual == "-1" and run_length.inherits(v or "0")
+
+
+def _from_defaults(kind, k, v, where, usual):
+    return SlxError("UNSUPPORTED", where + "." + k, "%s %s is what this model gives every %s that does not write it (BlockParameterDefaults); here the block is taken out when the design "
+                    "is flattened, and such a value is not looked at: write %s at the block itself (%r is Simulink's own), or put the model's default back" % (k, v, kind, k, usual))
+
+
+def _port_settings(kind, own, where, beside=(), defaults=None):
+    """The settings of a port inside a subsystem, before the port itself is taken out: refused where they change what the signal is, else the names of those
+    that differ from Simulink's library and are not read. defaults: the model's own for such a port. The checks beside this one read what the port writes."""
+    import library_defaults
+    known, left = library_defaults.table()[kind], []
+    for k, v in sorted(G.resolve_enums(kind, {k: v for k, v in (defaults or {}).items() if k not in own}, where).items()):
+        if k in _PORT_CHECKED and k in known or G.DESIGN_RANGE_RE.match(k):
+            if str(v).strip() and not _is_usual(v, known.get(k, "[]")):
+                raise _from_defaults(kind, k, v, where, known.get(k, "[]"))
+    own = dict(defaults or {}, **own)
+    for k, v in sorted(G.resolve_enums(kind, own, where).items()):
+        if k in _PORT_CHECKED and k in known or k in COSMETIC or k in beside or G.DESIGN_RANGE_RE.match(k):
+            continue
+        usual = known.get(k, G.META_VALUES_BY_TYPE.get(kind, {}).get(k, (None,))[0])
+        if usual is not None and (library_defaults.same(v, usual) or not str(v).strip()):
+            continue
+        if k in _PORT_STRUCTURE:
+            raise SlxError("UNSUPPORTED", where + "." + k, "%s %s at a port inside a subsystem: the port is wired through by this reader, and the setting would be lost: leave it "
+                           "at the library's value, %s" % (k, v, usual))
+        left.append(k)
+    return left
 
 
 def _mask_vars(block):
@@ -1090,7 +1174,7 @@ def _read_model(m, scope, refs=None):
         if not scope and root.find("Block[@BlockType='SubSystem']") is None and \
                 _solver(m, raw_step=True, field="SolverMode")[1] in ("SingleTasking", "Auto") and \
                 _own_clock_blocks(root):
-            # native recordings ex_* designs saved by save_system (flat, blueprint hash in the ZIP comment):
+            # native recordings a recording ex_* designs saved by save_system (flat, blueprint hash in the ZIP comment):
             # a Gain / Sum / Unit Delay / Constant at its own [P o] is read with the exact clocks, whose check
             # (_verify_export_clocks / _own_block_clock) admits only the recorded shape
             return _read_system(m, scope, refs, exact=True)
@@ -1106,7 +1190,7 @@ def _read_model(m, scope, refs=None):
                                                     "CIC Decimation", "CIC Interpolation")
                    for b in root.findall("Block")):
             raise
-        # Auto / MultiTasking: native recordings ri_* / tc_* designs saved by save_system in their own mode
+        # Auto / MultiTasking: native recordings a recording ri_* / tc_* designs saved by save_system in their own mode
         # (the exact read carries the mode to the replay)
         if _solver(m, raw_step=True, field="SolverMode")[1] not in ("SingleTasking", "Auto", "MultiTasking"):
             raise
@@ -1114,7 +1198,7 @@ def _read_model(m, scope, refs=None):
 
 
 def _tasking_mode(m):
-    """The tasking mode of a saved model. R2026b writes EnableMultiTasking "on" for Auto and nothing at all for SingleTasking (recorded: 80
+    """The tasking mode of a saved model. R2026b writes EnableMultiTasking "on" for Auto and nothing at all for SingleTasking (golden: 80
     models saved with SolverMode Auto hold it, some 6,700 set to SingleTasking hold neither name); packages of fxsim and older files
     write SolverMode itself. None: no configuration to read it from."""
     mode = _solver(m, raw_step=True, field="SolverMode")[1]
@@ -1611,7 +1695,10 @@ def _read_system(m, scope, refs, *, exact):
         "scope" read looked at nothing outside the subsystem): the scope's SubSystem block, the subsystems around
         it, and (cone) the blocks its inputs are computed from, whose sample time the scope's Inports inherit."""
         b = sys.blocks[sid]
+        _unreadable(b, sys.where(sid))
         bt, own, where_ = sys.btype(sid), _params(b), sys.where(sid)
+        if bt == "SubSystem":
+            _subsystem_defaults(m.defaults.get(bt, {}), own, where_)
         if str(own.get("Commented", "off")).strip() != "off":
             raise SlxError("UNSUPPORTED", where_ + ".Commented", "commented-out block (Commented = %r) %s the scope"
                            % (own.get("Commented"), "driving" if cone else "around"))
@@ -1623,6 +1710,10 @@ def _read_system(m, scope, refs, *, exact):
         st = own.get("SampleTime", own.get("SystemSampleTime"))
         if st is None and "SampleTime" not in m.defaults.get(bt, {}):
             st = _OMITTED_CHECK.get(bt)
+        if _initialization(b, m.defaults.get(bt, {})):
+            if not cone:   # (it can set any parameter under it, and the scope lies under it)
+                raise _runs_initialization(where_)
+            ignored["/".join(sys.path + [b.get("Name")])] = ["MaskInitialization"]   # (only its sample time is looked at here)
         for st_ in (st, own.get("tsamp")):
             mm = _ST.match(st_ or "")
             if st_ is None or (cone and mm and mm.group(1) not in ("inf", "Inf") and float(mm.group(1)) == 0
@@ -1727,7 +1818,12 @@ def _read_system(m, scope, refs, *, exact):
                              if port == 1 and sys.btype(dst) == "DownSample"}
         for sid, b in sys.blocks.items():
             bt = sys.btype(sid)
+            _unreadable(b, sys.where(sid))
             own = _params(b)
+            if bt == "SubSystem":
+                _subsystem_defaults(sys.model.defaults.get(bt, {}), own, sys.where(sid))
+            if _initialization(b, sys.model.defaults.get(bt, {})):
+                raise _runs_initialization(sys.where(sid))
             if "/" in (b.get("Name") or ""):
                 # design names are paths joined by '/', a '/' inside a name collides with them
                 raise SlxError("UNSUPPORTED", sys.where(sid), "block name contains '/': rename the block (design "
@@ -1769,7 +1865,7 @@ def _read_system(m, scope, refs, *, exact):
                 if raw is not None and match and match[1] not in ("inf", "Inf") and float(match[1]) > 0:
                     explicit_clocks[(sys, sid)] = raw
             if exact and bt == "Constant" and (sys, sid) not in sampled_constants:
-                # native recordings cs_2_out_st / cs_21_out_au: a Constant at its own finite [P o] off the
+                # native recordings a recording cs_2_out_st / cs_21_out_au: a Constant at its own finite [P o] off the
                 # model step (only those -- an on-step one keeps the existing check); its shape is checked in
                 # _verify_export_clocks (_own_block_clock)
                 raw = b.findtext("P[@Name='SampleTime']")
@@ -1941,6 +2037,10 @@ def _read_system(m, scope, refs, *, exact):
                                        "signal, which this engine does not model; leave it '[]'"
                                        % (k_, v_, "referenced model's" if getattr(sys, "mref", None) else "subsystem",
                                           bt))
+            if bt in ("Inport", "Outport") and sys.parent is not None and not (bt == "Outport" and sys.enabled):   # (that one stays a block of the design)
+                left_ = _port_settings(bt, _params(b), sys.where(sid), _FOREACH_PORT[bt] if _foreach_of(sys) else (), sys.model.defaults.get(bt, {}))
+                if left_:
+                    ignored[name_of(sys, sid)] = left_
             if bt == "Inport" and getattr(sys, "mref", None) and sys.parent is not None:
                 # root Inport of a referenced model: a declared type, checked against the driving signal
                 dt = _params(b).get("OutDataTypeStr", "Inherit: auto").strip()
@@ -1979,6 +2079,11 @@ def _read_system(m, scope, refs, *, exact):
                 elements[name] = (sys.part, b)
                 continue
             if bt in ("Inport", "Outport") and sys.parent is not None and not (bt == "Outport" and sys.enabled):
+                own_ = _params(b)
+                for k_, kept_ in (("PortDimensions", ("-1", "")), ("VarSizeSig", ("Inherit", "No", ""))):
+                    if str(own_.get(k_, "")).strip() not in kept_:   # (Simulink holds it against the driving signal; the port itself is wired through here)
+                        raise SlxError("UNSUPPORTED", sys.where(sid) + "." + k_, "%s %s at a port inside a subsystem is not looked at by this reader: leave it at the library's "
+                                       "value" % (k_, own_[k_]))
                 continue  # virtual port of a flattened subsystem
             if bt == "Terminator":
                 continue   # a sink for an unused signal: no effect
@@ -2472,7 +2577,7 @@ def _read_system(m, scope, refs, *, exact):
         info["solver"]["fixed_step"] = _solver(m, raw_step=True)[1]
         # Exact-clock exports always carry an explicit tasking mode in their active solver.
         _, mode = _solver(m, raw_step=True, field="SolverMode")
-        # MultiTasking: native recordings tc_us2_ds21_mt / us_*_mt designs saved in their own mode
+        # MultiTasking: native recordings a recording tc_us2_ds21_mt / us_*_mt designs saved in their own mode
         if mode not in ("Auto", "SingleTasking", "MultiTasking"):
             raise SlxError("UNSUPPORTED_PARAM", "model.SolverMode", "Cannot resolve the saved tasking mode.")
         if mode == "MultiTasking":
@@ -2509,6 +2614,8 @@ def _literal_vector(v, where):
         return v
     import fxnum
     lit = fxnum._literal_arith(v)   # '[1 2 3]*2+1' (literal arithmetic, MATLAB precedence)
+    if lit is None and re.fullmatch(r"\s*\[[^\[\]]*\]\s*", v):
+        lit = fxnum._elementwise_arith(v.strip()[1:-1])   # ('[-300/16384 100/16384]': each element worked out as MATLAB does)
     if lit is not None and (_VECNUM.match(lit) or _NUM.match(lit)):
         return lit
     raise SlxError("UNSUPPORTED_PARAM", where, "parameter %r is an expression; only numeric literals and literal "
@@ -2597,9 +2704,9 @@ def _adapt_block(bt, et, nb, p, where, counter_clock=None):
         # offset, a fraction, an expression) is refused
         if counter_clock is not None:
             ts_ = counter_clock
-        elif ts_ not in ("1", "-1") and not re.match(r"^[1-9][0-9]*$", ts_):
-            raise SlxError("UNSUPPORTED_PARAM", where + ".tsamp", "counter sample time %r (the model step or a whole "
-                           "period only)" % ts_)
+        elif ts_ not in ("1", "-1") and not re.match(r"^(?:[1-9][0-9]*|(?=[0-9.]*[1-9])(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?|[1-9][0-9]*/[1-9][0-9]*)$", ts_):
+            # (a plain positive number: a counter at its own tsamp runs at it. Native: counter_tsamp_native)
+            raise SlxError("UNSUPPORTED_PARAM", where + ".tsamp", "counter sample time %r (a plain positive number only)" % ts_)
         if ts_ != "-1":
             # an explicit period is the design's (a multirate design needs it: the engine refuses a
             # counter left inherited there); it was dropped, so an exported Counter -> Downsample failed its read-back
@@ -2629,7 +2736,7 @@ def _adapt_block(bt, et, nb, p, where, counter_clock=None):
             "Downsample": (("RateOptions", None), ("InputProcessing", "Elements as channels (sample based)"))}
     if et == "Downsample" and p.get("InputProcessing") == "Columns as channels (frame based)" and \
             p.get("RateOptions") == "Allow multirate processing":
-        # native recordings ds_frame_* designs: frame based with multirate processing on a scalar signal
+        # native recordings a recording ds_frame_* designs: frame based with multirate processing on a scalar signal
         # gives the sample-based answer (the engine's rule, fxgraph_lib); carried so the design reads back as saved
         nb["InputProcessing"] = p["InputProcessing"]
     for k, v in need.get(et, ()):
@@ -2832,6 +2939,7 @@ def write_types(data, assignments, scope=None, report=None):
                 report.setdefault(name, {})[k] = {"old": old, "new": v}
         touched.add(part)
     out = io.BytesIO()
+    import zipfile
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.comment = m.zf.comment   # keep the archive comment (an exact-clock export says so there)
         for info_z in m.zf.infolist():

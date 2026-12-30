@@ -6,22 +6,21 @@
   signal that enters it or controls it, runs at one rate;
 - a block with a state and a control input, a MATLAB Function and a block of the HDL library take all their inputs at one rate.
 
-The rate changers (Upsample, Downsample, Rate Transition, the multirate filters) have their own checks in fxmultirate.py. The recordings behind each
-shape stand in docs/en/GRAPH.md."""
+The rate changers (Upsample, Downsample, Rate Transition, the multirate filters) have their own checks in fxmultirate.py."""
 from fractions import Fraction
 
 SEEN = None   # a list: nothing is refused, the shapes are appended (the program that writes the list below)
 SCOPES = ("EnablePort", "TriggerPort", "ResetPort", "ActionPort", "StateControl")
-# shape: how many designs of which recording equal native at every sample and time, with inputs that change between the hits; under 5: not on the list
+# shape: how many recorded designs equal native at every sample and time, with inputs that change between the hits; under 5: not on the list
 RECORDED = {
-    ('meet', 'Sum', 'slower', 'inner'): '53 hunt2_delay_rate',
-    ('meet', 'Sum', 'slower', 'root'): '6 clock_receipts_v011',
-    ('own', 'Delay', 'faster', 'root'): '24 hunt2_delay_rate',
-    ('own', 'Delay', 'slower', 'root'): '8 hunt2_delay_rate',
-    ('own', 'Gain', 'faster', 'inner'): '10 hunt2_delay_rate',
-    ('own', 'Gain', 'slower', 'inner'): '6 hunt2_delay_rate',
-    ('own', 'UnitDelay', 'slower', 'root'): '39 RATE_OWN_1, 1 multirate_receipts_native',
-    ('own', 'ZeroOrderHold', 'slower', 'root'): '47 RATE_OWN_1',
+    ('meet', 'Sum', 'slower', 'inner'): 53,
+    ('meet', 'Sum', 'slower', 'root'): 6,
+    ('own', 'Delay', 'faster', 'root'): 24,
+    ('own', 'Delay', 'slower', 'root'): 8,
+    ('own', 'Gain', 'faster', 'inner'): 10,
+    ('own', 'Gain', 'slower', 'inner'): 6,
+    ('own', 'UnitDelay', 'slower', 'root'): 40,
+    ('own', 'ZeroOrderHold', 'slower', 'root'): 47,
 }
 
 

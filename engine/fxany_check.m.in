@@ -1,0 +1,112 @@
+
+function fxany(m,step,n,hw,mode,stop,blocks,wires,inputs,outputs)
+% Build the model block by block with the settings the request states, run it, compare every word of the root Outports.
+% Every output must hold n samples at 0, step, 2*step and so on. The one exception stands in the call by name: an output marked 'once' is driven by
+% constants alone, and Simulink logs it once, at t = 0. The inputs go with the one simulation (Simulink.SimulationInput): nothing is put into any workspace of the user and nothing is cleared there.
+% Overflow messages are off: this compares values, not warnings.
+stage='setup';
+try
+    load_system('simulink');
+    assert(~bdIsLoaded(m),'fxsim:Name','A model named %s is open: close it or export under another name',m);
+    new_system(m);
+    guard=onCleanup(@() shut(m));
+    T=str2double(step); time=(0:n-1)'*T; if isempty(stop), stop=sprintf('%.17g',time(end)); end
+    set_param(m,'SolverType','Fixed-step','Solver','FixedStepDiscrete','FixedStep',step, ...
+        'SolverMode',mode,'StartTime','0','StopTime',stop, ...
+        'SimulationMode','normal','ReturnWorkspaceOutputs','on','SignalInfNanChecking','none', ...
+        'IntegerOverflowMsg','none','IntegerSaturationMsg','none','ParameterOverflowMsg','error', ...
+        'ParameterPrecisionLossMsg','none','BlockReduction','off','ProdHWDeviceType',hw, ...
+        'SaveOutput','on','OutputSaveName','yout','SaveFormat','Dataset','SaveTime','off', ...
+        'LimitDataPoints','off','Decimation','1','SaveState','off','SaveFinalState','off', ...
+        'SignalLogging','off','LoadExternalInput','off','LoadInitialState','off');
+    for j=1:numel(blocks)
+        b=blocks{j}; p=[m '/' b{1}];
+        add_block(sprintf(b{2}),p,b{3}{:});
+    end
+    for j=1:numel(wires)
+        w=wires{j};
+        add_line(m,sprintf('%s/%d',w{1},w{2}),sprintf('%s/%d',w{3},w{4}));
+    end
+    if ~isempty(inputs)
+        ds=Simulink.SimulationData.Dataset;
+        for j=1:numel(inputs)
+            u=inputs{j};
+            assert(str2double(get_param([m '/' u{1}],'Port'))==j,'fxsim:Port','input order');
+            ds=ds.addElement(timeseries(reshape(feed(u),n,u{7}),time),u{1});
+        end
+    end
+    stage='simulation';
+    in=Simulink.SimulationInput(m);
+    if ~isempty(inputs), in=in.setExternalInput(ds); end
+    r=sim(in);
+    if ~isempty(r.ErrorMessage), error('fxsim:Simulation','%s',r.ErrorMessage); end
+    y=r.get('yout');
+    stage='words';
+    assert(numElements(y)==numel(outputs),'fxsim:Count','Wrong root Outport count');
+    for j=1:numel(outputs)
+        o=outputs{j}; e=y.get(j);
+        assert(strcmp(e.BlockPath.getBlock(1),[m '/' o{1}]),'fxsim:Port','Unexpected Outport order');
+        d=e.Values.Data; t=double(e.Values.Time(:)); k=numel(t);
+        z=size(d); w=o{5};   % a row for each sample, or a page for each sample; one sample may stand as a row or as a column
+        assert(isequal(z,[k w]) || isequal(z,[w 1 k]) || isequal(z,[1 w k]) || k==1 && isequal(z,[w 1]),'fxsim:Shape','%s logged as %s, expected %d samples of %d elements',o{2},mat2str(z),k,w);
+        if ndims(d)==3, d=permute(d,[3 1 2]); end
+        [kind,words]=read(reshape(d,k,w)); words=reshape(words,k,w);
+        if strcmp(o{6},'once') && k==1 && t==0
+            fprintf('%s: %s is driven by constants alone: one sample, at t = 0, stands for all %d\n',m,o{2},n); words=repmat(words,n,1);
+        else
+            assert(k==n && size(words,1)==n,'fxsim:Clock','%s has %d samples, expected %d',o{2},k,n);
+            assert(t(1)==0 && all(isfinite(t)) && all(diff(t)>0) && all(abs(t-time)<=8*eps(max(abs(time),T))),'fxsim:Clock','Unexpected sample times on %s',o{2});
+        end
+        assert(strcmp(kind,o{3}),'fxsim:Type','%s logged as %s, expected %s',o{2},kind,o{3});
+        want=strsplit(o{4},' '); words=reshape(words,1,[]);
+        assert(numel(want)==n*o{5},'fxsim:Expected','Invalid expected count on %s',o{2});
+        i=find(~strcmp(want,words),1);
+        assert(isempty(i),'fxsim:Word','%s',word(o{2},want,words,i));
+    end
+    fprintf('%s PASS words, types and times of the root outputs; warnings and settings are not compared\n',m);
+catch ex
+    msg=[ex.identifier ' ' ex.message];
+    for i=1:numel(ex.cause), msg=[msg ' // ' ex.cause{i}.identifier ' ' ex.cause{i}.message]; end %#ok<AGROW>
+    msg=regexprep(regexprep(msg,'<[^>]*>',''),'\s+',' ');
+    fprintf('%s FAIL %s %s\n',m,stage,msg(1:min(end,600)));
+end
+end
+
+function s=word(name,want,words,i)
+if isempty(i), s=''; else, s=sprintf('%s sample %d expected %s got %s',name,i-1,want{i},words{i}); end
+end
+
+function shut(m)
+try, close_system(m,0); catch, end
+end
+
+function v=feed(u)
+w=strsplit(u{6},' ')';
+switch u{2}
+    case 'double',  v=hex2num(char(w));
+    case 'single',  v=typecast(uint32(hex2dec(char(w))),'single');
+    case 'boolean', v=logical(str2double(w));
+    otherwise
+        v=fi(zeros(numel(w),1),u{3},u{4},u{5});
+        if u{3}, v.int=sscanf(u{6},'%ld'); else, v.int=sscanf(u{6},'%lu'); end
+end
+v=v(:);
+end
+
+function [kind,words]=read(v)
+v=v(:);
+if isinteger(v), v=fi(v); end
+if isa(v,'double') || isa(v,'single')
+    kind=class(v); words=cellstr(lower(num2hex(v)))';
+elseif islogical(v)
+    kind='boolean'; words=arrayfun(@(q) sprintf('%d',q),v','UniformOutput',false);
+else
+    T=numerictype(v); kind=sprintf('fixdt(%d,%d,%d)',issigned(v),T.WordLength,T.FractionLength);
+    if T.Slope~=2^(-T.FractionLength) || T.Bias~=0, kind=sprintf('%s with slope %.17g and bias %.17g',kind,T.Slope,T.Bias); end
+    words=cell(1,numel(v));
+    for i=1:numel(v)
+        if issigned(v), t=strtrim(sdec(v(i))); else, t=strtrim(dec(v(i))); end
+        words{i}=regexprep(t,'^(-?)0+(?=[0-9])','$1');
+    end
+end
+end

@@ -5,13 +5,14 @@ type back from further on, or stop: it depends on every block on the way, on the
 arrangements that were recorded in Simulink and answered with the same words and types; any other arrangement is refused. No rule is guessed
 from them. Configurations only: kinds of block, numbers of inputs, ports, whether the other inputs have the same type."""
 import re
+from fxpattern import Late
 
 BACK = "Inherit: Inherit via back propagation"
 RULE = "Inherit: Inherit via internal rule"
 CONTROL = {"Switch": 1, "MultiportSwitch": 0}
 # blocks whose output type never comes from the block behind them
 ENDS = ("Outport", "DataTypeConversion", "RelationalOperator", "LogicalOperator", "CompareToConstant", "CompareToZero", "MATLABFunction")
-BLOCK = re.compile(r"([A-Za-z0-9*]+?)(\d+)\.(\d+)((?:<[^>]*>)?=?!?~?\^?)(d?)")
+BLOCK = Late(r"([A-Za-z0-9*]+?)(\d+)\.(\d+)((?:<[^>]*>)?=?!?~?\^?)(d?)")
 _proven = None
 
 

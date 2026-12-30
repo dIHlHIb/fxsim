@@ -1,0 +1,210 @@
+kind	recorded	one	names
+way	2	HF3/n002	BitwiseOperator AND of signed whole; a scalar Inport beside a vector; compare with zero for Outport; several Outports
+way	10	HF3/g035	BitwiseOperator AND of unsigned whole; CompareToZero of unsigned whole
+way	1	HF3/n003	BitwiseOperator AND of unsigned whole; a scalar Inport beside a vector; compare with zero for Outport; several Outports
+way	1	HF3/n008	BitwiseOperator NOT of signed whole; compare with zero for Outport; several Outports
+way	1	HF3/n007	BitwiseOperator NOT of signed with a fraction; compare with zero for Outport; several Outports
+way	1	HF3/n009	BitwiseOperator NOT of unsigned whole; compare with zero for Outport; several Outports
+way	1	HF3/a108	CompareToConstant of signed with a fraction; CompareToZero of signed with a fraction; LogicalOperator AND of boolean 2 inputs; LogicalOperator NOT of boolean; LogicalOperator OR of boolean 2 inputs; UnitDelay of boolean
+way	1	HF3/g089	CompareToZero of signed whole
+way	8	HF3/g138	CompareToZero of unsigned with a fraction
+way	2	HF3/n004	LogicalOperator AND of boolean 2 inputs with a scalar beside a vector; a scalar Inport beside a vector; compare with zero for LogicalOperator AND
+way	9	HF3/g051	LogicalOperator AND of boolean 2 inputs; LogicalOperator NOT of boolean; LogicalOperator OR of boolean 2 inputs; UnitDelay of boolean; compare with a constant for LogicalOperator OR; compare with zero for LogicalOperator NOT
+way	1	HF3/last/d015	LogicalOperator AND of boolean 2 inputs; compare with zero for LogicalOperator AND
+way	1	HF3/n011	LogicalOperator NAND of boolean 2 inputs; compare with a constant for LogicalOperator NAND; compare with zero for LogicalOperator NAND
+way	1	HF3/n012	LogicalOperator NOR of boolean 2 inputs; compare with a constant for LogicalOperator NOR; compare with zero for LogicalOperator NOR
+way	1	HF3/n005	LogicalOperator OR of boolean 2 inputs with a scalar beside a vector; a scalar Inport beside a vector; compare with zero for LogicalOperator OR
+way	1	HF3/last/d016	LogicalOperator OR of boolean 2 inputs; compare with zero for LogicalOperator OR
+way	1	HF3/n010	LogicalOperator XOR of boolean 2 inputs; compare with a constant for LogicalOperator XOR; compare with zero for LogicalOperator XOR
+way	2	HF3/last/d014	UnitDelay of boolean; compare with zero for UnitDelay
+way	1	HF3/n031	a control for each element of one value; behind an Inport; exact; last Switch with the constant first to double of fixed point; takes the first; takes the last
+way	2	HF3/n032	a control for each element of one value; behind an Inport; exact; last Switch with the constant last to double of fixed point; takes the first; takes the last
+way	3	HF3/a099	a control for each element; behind an Inport; exact; last Switch with the constant first to double of fixed point; takes the first; takes the last
+way	1	HF3/g048	a control for each element; behind an Inport; exact; last Switch with the constant last to double of fixed point; takes the first; takes the last
+way	1	HF3/g074	back to zero; event loop signed whole; first state whole; holds; increment; shows UnitDelay; threshold whole
+way	5	HF3/g094	back to zero; event loop signed whole; first state whole; holds; increment; shows WrapToZero; threshold whole
+way	3	HF3/a027	back to zero; event loop signed with a fraction; first state whole; holds; increment; shows WrapToZero; threshold whole
+way	1	HF3/last/d004	back to zero; event loop signed with a fraction; first state whole; holds; increment; shows WrapToZero; threshold with a fraction
+way	1	HF3/last/d012	back to zero; event loop signed with a fraction; first state with a fraction; holds; increment; shows UnitDelay; threshold whole
+way	1	HF3/last/d005	back to zero; event loop signed with a fraction; first state with a fraction; holds; increment; shows WrapToZero; threshold with a fraction
+way	2	HF3/g004	back to zero; event loop unsigned whole; first state whole; holds; increment; shows UnitDelay; threshold whole
+way	3	HF3/g005	back to zero; event loop unsigned whole; first state whole; holds; increment; shows WrapToZero; threshold whole
+way	1	HF3/last/d006	back to zero; event loop unsigned with a fraction; first state whole; holds; increment; shows UnitDelay; threshold with a fraction
+way	2	HF3/g063	back to zero; event loop unsigned with a fraction; first state whole; holds; increment; shows WrapToZero; threshold whole
+way	13	HF3/g084	behind a block; exact; last DataTypeConversion to double of fixed point
+way	8	HF3/g059	behind a block; exact; last DataTypeConversion to single of fixed point
+way	1	HF3/n016	behind a block; exact; last Product with the constant first to double of fixed point
+way	2	HF3/n017	behind a block; exact; last Product with the constant last to double of fixed point
+way	1	HF3/n013	behind a block; exact; last Switch with the constant first to double of fixed point; takes the first; takes the last
+way	1	HF3/n014	behind a block; exact; last Switch with the constant last to double of fixed point; one control; takes the first; takes the last
+way	2	HF3/g052	behind a block; last DataTypeConversion to single of fixed point; rounds
+way	6	HF3/a006	behind an Inport; exact; last DataTypeConversion to double of boolean
+way	39	FX84/run/29/d0860	behind an Inport; exact; last DataTypeConversion to double of fixed point
+way	7	HF3/g125	behind an Inport; exact; last DataTypeConversion to single of boolean
+way	30	FX84/run/16/d0466	behind an Inport; exact; last DataTypeConversion to single of fixed point
+way	45	FX66/run/41/d1217	behind an Inport; exact; last Product with the constant first to double of fixed point
+way	46	HF3/g077	behind an Inport; exact; last Product with the constant last to double of fixed point
+way	1	HF3/g093	behind an Inport; exact; last Switch with the constant first to double of fixed point; one control; takes the first; takes the last
+way	1	HF3/a095	behind an Inport; exact; last Switch with the constant last to double of fixed point; one control; takes the first; takes the last
+way	13	FX84/run/33/d0973	behind an Inport; last DataTypeConversion to double of fixed point; rounds
+way	5	FX84/run/18/d0536	behind an Inport; last DataTypeConversion to single of fixed point; rounds
+way	4	FX66/run2/45/d3325	behind an Inport; last Product with the constant first to double of fixed point; rounds
+way	4	FX66/run2/44/d3310	behind an Inport; last Product with the constant last to double of fixed point; rounds
+way	5	HF3/g068	counter Count limited enable; counts; holds; step 1; wraps at CountMax
+way	6	HF3/a038	counter Count limited reset+enable; counts; holds; reset beside enable; reset while not enabled; step 1; wraps at CountMax
+way	7	HF3/a031	counter Count limited reset; counts; reset beside enable; step 1; wraps at CountMax
+way	2	HF3/n028	counter Free running enable; counts free; holds; step 1; wraps free
+way	3	HF3/last/d017	counter Free running enable; counts free; holds; step above 1, other words; wraps free
+way	9	HF3/g126	counter Free running reset+enable; counts free; holds; reset beside enable; reset while not enabled; step 1
+way	7	FX87/run/15/d0433	counter Free running reset+enable; counts free; holds; reset beside enable; reset while not enabled; step above 1, 8 bits
+way	1	HF3/n027	counter Free running reset+enable; counts free; holds; reset beside enable; step 1; wraps free
+way	1	HF3/n024	counter Free running reset+enable; counts free; holds; reset beside enable; step above 1, other words; wraps free
+way	1	HF3/a055	counter Free running reset+enable; counts free; holds; reset while not enabled; step 1; wraps free
+way	3	HF3/a051	counter Free running reset; counts free; reset beside enable; step 1
+way	1	HF3/n022	counter Free running reset; counts free; reset beside enable; step above 1, other words; wraps free
+way	4	HF3/a045	counter Modulo enable; counts; holds; step 1; wraps at CountMax
+way	2	HF3/g028	counter Modulo reset+enable; counts; holds; reset beside enable; reset while not enabled; step 1; wraps at CountMax
+way	4	HF3/a041	counter Modulo reset; counts; reset beside enable; step 1; wraps at CountMax
+way	5	HF3/g068	counter at another period Unsigned Count limited enable; step 1; whole
+way	6	HF3/a038	counter at another period Unsigned Count limited reset+enable; step 1; whole
+way	7	HF3/a031	counter at another period Unsigned Count limited reset; step 1; whole
+way	4	HF3/n028	counter at another period Unsigned Free running enable; step 1; whole
+way	3	HF3/last/d017	counter at another period Unsigned Free running enable; step above 1; whole
+way	5	HF3/n027	counter at another period Unsigned Free running reset+enable; step 1; whole
+way	1	HF3/n024	counter at another period Unsigned Free running reset+enable; step above 1; whole
+way	4	HF3/a049	counter at another period Unsigned Free running reset; step 1; whole
+way	1	HF3/n022	counter at another period Unsigned Free running reset; step above 1; whole
+way	3	HF3/n020	counter at another period Unsigned Modulo direction; step 1; whole
+way	4	HF3/a045	counter at another period Unsigned Modulo enable; step 1; whole
+way	5	HF3/g028	counter at another period Unsigned Modulo reset+enable; step 1; whole
+way	4	HF3/a041	counter at another period Unsigned Modulo reset; step 1; whole
+way	4	FX62/run/34/d1006	enable below zero; enable with reset Either of fixed point; enabled; holds; holds before the first enable; reset below zero; reset beside enable; reset while not enabled
+way	1	FX70/run/10/d0289	enable below zero; enable with reset Falling of fixed point; enabled; holds; holds before the first enable; reset below zero; reset beside enable; reset while not enabled
+way	2	FX70/run/27/d0793	enable below zero; enable with reset Level hold of fixed point; enabled; holds; holds before the first enable; reset below zero; reset beside enable; reset while not enabled
+way	1	FX62/run/36/d1077	enable below zero; enable with reset Level of fixed point; enabled; holds; holds before the first enable; reset below zero; reset beside enable; reset while not enabled
+way	5	FX62/run/26/d0758	enable below zero; enable with reset None of fixed point; enabled; holds; holds before the first enable
+way	6	FX62/run/27/d0783	enable below zero; enable with reset Rising of fixed point; enabled; holds; holds before the first enable; reset below zero; reset beside enable; reset while not enabled
+way	1	HF3/a081	enable with reset Either of floating point; enabled; holds; reset below zero; reset beside enable; reset while not enabled
+way	1	HF3/a077	enable with reset Falling of floating point; enabled; holds; reset below zero; reset beside enable; reset while not enabled
+way	2	HF3/a086	enable with reset Level hold of floating point; enabled; holds; reset below zero; reset beside enable; reset while not enabled
+way	1	HF3/a083	enable with reset Level of floating point; enabled; holds; holds before the first enable; reset beside enable; reset while not enabled
+way	2	HF3/g043	enable with reset Level of floating point; enabled; holds; reset below zero; reset beside enable; reset while not enabled
+way	2	HF3/a071	enable with reset None of floating point; enabled; holds; holds before the first enable
+way	1	HF3/g027	enable with reset Rising of floating point; enabled; holds; holds before the first enable; reset below zero; reset beside enable; reset while not enabled
+way	2	HF3/g147	event loop signed whole; first state whole; holds; increment; increment wraps; shows UnitDelay; threshold whole
+way	2	HF3/a029	event loop signed whole; first state whole; holds; increment; increment wraps; shows WrapToZero; threshold whole
+way	2	HF3/last/d010	event loop signed with a fraction; first state whole; holds; increment; increment wraps; shows WrapToZero; threshold whole
+way	2	HF3/last/d007	event loop unsigned whole; first state whole; holds; increment; increment wraps; shows WrapToZero; threshold whole
+way	1	HF3/last/d009	event loop unsigned with a fraction; first state whole; holds; increment; increment wraps; shows WrapToZero; threshold whole
+way	9	HF3/a019	from fixed point; typed by its Outport
+way	10	HF3/last/d002	from fixed point; typed by its Outport through 1 Unit Delay
+way	9	HF3/a009	from floating point; typed by its Outport
+way	10	HF3/a012	from floating point; typed by its Outport through 1 Unit Delay
+way	3	HF3/a058	length 0; length above the limit; length from a port 0 counts as 1 of fixed point; length within
+way	7	HF3/g085	length 0; length above the limit; length from a port 0 counts as 1 of floating point; length within
+way	72	HF3/g143	length 0; length above the limit; length from a port 0 shows the input of fixed point; length within
+way	4	HF3/a068	length 0; length above the limit; length from a port 0 shows the input of floating point; length within
+way	6	HF3/g036	slope at another period
+axis	15	HF3/a083	Delay of double
+axis	7	FX62/run/26/d0766	Delay of signed above 32 bits whole
+axis	11	FX62/run/26/d0758	Delay of signed above 32 bits with a fraction
+axis	11	FX70/run/2/d0052	Delay of signed above 32 bits with a fraction above the word
+axis	5	FX70/run/40/d1174	Delay of signed above 32 bits with a fraction below 0
+axis	28	HF3/g143	Delay of signed whole
+axis	67	FX62/run/34/d1006	Delay of signed with a fraction
+axis	14	FX62/run/32/d0947	Delay of signed with a fraction above the word
+axis	27	FX70/run/27/d0793	Delay of signed with a fraction below 0
+axis	20	HF3/a081	Delay of single
+axis	3	FX62/run/36/d1066	Delay of unsigned above 32 bits whole
+axis	15	FX62/run/25/d0746	Delay of unsigned above 32 bits with a fraction
+axis	7	FX70/run/16/d0472	Delay of unsigned above 32 bits with a fraction above the word
+axis	7	FX62/run/35/d1027	Delay of unsigned above 32 bits with a fraction below 0
+axis	43	FX62/run/26/d0751	Delay of unsigned whole
+axis	51	FX62/run/27/d0783	Delay of unsigned with a fraction
+axis	21	FX62/run/29/d0861	Delay of unsigned with a fraction above the word
+axis	19	FX70/run/10/d0289	Delay of unsigned with a fraction below 0
+axis	309	FX62/run/27/d0783	Delay, scalar
+axis	62	HF3/a081	Delay, vector
+axis	22	HF3/g018	compare double
+axis	1	HF3/a108	compare fixed point <=
+axis	11	FX91/run2/1/d0001	compare fixed point ==
+axis	12	HF3/g035	compare fixed point >
+axis	4	HF3/a108	compare fixed point >=
+axis	1	HF3/a111	compare fixed point ~=
+axis	9	HF3/g051	compare floating point <
+axis	11	HF3/n011	compare floating point <=
+axis	4	HF3/g018	compare floating point ==
+axis	14	HF3/n011	compare floating point >
+axis	14	HF3/g051	compare floating point >=
+axis	3	HF3/n029	compare floating point ~=
+axis	21	HF3/n011	compare single
+axis	32	HF3/n011	compare to boolean
+axis	11	HF3/g018	compare to uint8
+axis	11	HF3/g018	compare, scalar
+axis	60	HF3/n011	compare, vector
+axis	18	HF3/a083	enable is boolean
+axis	39	FX62/run/27/d0783	enable is signed whole of 16 bits
+axis	31	FX70/run/27/d0793	enable is signed whole of 32 bits
+axis	42	FX62/run/34/d1006	enable is signed whole of 8 bits
+axis	30	FX62/run/26/d0751	enable is unsigned whole of 1 bits
+axis	40	FX62/run/32/d0947	enable is unsigned whole of 16 bits
+axis	34	FX62/run/29/d0861	enable is unsigned whole of 32 bits
+axis	49	HF3/a081	enable is unsigned whole of 8 bits
+axis	13	HF3/g125	last DataTypeConversion of boolean
+axis	4	FX84/run/4/d0120	last DataTypeConversion of signed above 32 bits with a fraction
+axis	2	FX84/run/34/d1006	last DataTypeConversion of signed above 32 bits with a fraction below 0
+axis	3	HF3/g131	last DataTypeConversion of signed whole
+axis	73	FX84/run/16/d0466	last DataTypeConversion of signed with a fraction
+axis	6	FX84/run/29/d0860	last DataTypeConversion of signed with a fraction below 0
+axis	6	FX84/run/33/d0973	last DataTypeConversion of unsigned above 32 bits with a fraction
+axis	1	FX84/run/15/d0431	last DataTypeConversion of unsigned above 32 bits with a fraction below 0
+axis	14	FX84/run/18/d0536	last DataTypeConversion of unsigned with a fraction
+axis	1	FX84/run/21/d0617	last DataTypeConversion of unsigned with a fraction below 0
+axis	42	HF3/g125	last DataTypeConversion, scalar
+axis	81	FX84/run/16/d0466	last DataTypeConversion, vector
+axis	2	FX66/run/44/d1317	last Product of signed above 32 bits whole
+axis	5	FX66/run2/45/d3325	last Product of signed above 32 bits with a fraction
+axis	5	FX66/run2/45/d3322	last Product of signed whole
+axis	36	HF3/n017	last Product of signed with a fraction
+axis	3	FX66/run2/47/d3403	last Product of signed with a fraction above the word
+axis	6	FX66/run/43/d1267	last Product of signed with a fraction below 0
+axis	6	FX66/run2/44/d3310	last Product of unsigned above 32 bits with a fraction
+axis	2	HF3/g077	last Product of unsigned whole
+axis	30	FX66/run/48/d1411	last Product of unsigned with a fraction
+axis	1	FX66/run/43/d1265	last Product of unsigned with a fraction above the word
+axis	6	FX66/run/41/d1217	last Product of unsigned with a fraction below 0
+axis	95	HF3/g077	last Product, scalar
+axis	7	HF3/n017	last Product, vector
+axis	3	HF3/n032	last Switch of signed whole
+axis	7	HF3/n013	last Switch of signed with a fraction
+axis	2	HF3/a099	last Switch of unsigned whole
+axis	7	HF3/a094	last Switch of unsigned with a fraction
+axis	9	HF3/n013	last Switch, scalar
+axis	10	HF3/a099	last Switch, vector
+axis	9	HF3/a083	reset is boolean
+axis	28	FX62/run/34/d1006	reset is signed whole of 16 bits
+axis	50	FX62/run/27/d0783	reset is signed whole of 32 bits
+axis	43	HF3/a081	reset is signed whole of 8 bits
+axis	23	FX62/run/26/d0751	reset is unsigned whole of 1 bits
+axis	28	FX62/run/25/d0746	reset is unsigned whole of 16 bits
+axis	26	FX62/run/29/d0861	reset is unsigned whole of 32 bits
+axis	42	FX62/run/32/d0947	reset is unsigned whole of 8 bits
+axis	3	HF3/g036	slope at another period, Floor
+axis	3	HF3/g130	slope at another period, Nearest
+axis	4	HF3/g130	slope at another period, of signed whole
+axis	2	HF3/g036	slope at another period, of unsigned whole
+axis	4	HF3/a012	typed by its Outport, Ceiling
+axis	2	HF3/g142	typed by its Outport, Convergent
+axis	24	HF3/a009	typed by its Outport, Floor
+axis	6	HF3/last/d002	typed by its Outport, Nearest
+axis	2	HF3/a019	typed by its Outport, Zero
+axis	10	HF3/a012	typed by its Outport, from double
+axis	1	HF3/g144	typed by its Outport, from signed whole
+axis	11	HF3/a019	typed by its Outport, from signed with a fraction
+axis	9	HF3/a009	typed by its Outport, from single
+axis	3	HF3/last/d002	typed by its Outport, from unsigned whole
+axis	4	HF3/a020	typed by its Outport, from unsigned with a fraction
+axis	6	HF3/a009	typed by its Outport, scalar
+axis	22	HF3/a009	typed by its Outport, to signed whole
+axis	16	HF3/a019	typed by its Outport, to signed with a fraction
+axis	32	HF3/a019	typed by its Outport, vector

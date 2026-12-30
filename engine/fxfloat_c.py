@@ -29,7 +29,8 @@ MORE_OPS += F.LOOKUPS   # on floating-point inputs
 MORE_OPS += ("DirectLookupND",)   # with a double table
 # hardware / solver settings that choose no value in a design the Python path has run on one rate
 SOLVER_HW = {"ProdHWDeviceType", "FixedStep", "SolverMode", "ProdEqTarget", "ParameterOverflowMsg"}
-MAC = sys.platform == "darwin" and platform.machine().lower() in ("arm64", "aarch64")
+# the words are those of Simulink on Windows, on whatever machine fxsim runs: the branches for a Mac are held shut by this one name (FX116, F09)
+MAC = False
 
 
 class _NoPlan(Exception):
@@ -630,10 +631,8 @@ def _run(design, ins, n, types, execute=True, dcsum=False, elem=False, period=No
                 if bt == "Product" and (ops_.count("/") > 1 or any(o == "/" and t not in F.FLOATS
                                                                      for o, t in zip(ops_, ts))):
                     raise _NoPlan()
-                if bt == "Product" and str(b.get("Multiplication", "Element-wise(.*)")).strip() != "Element-wise(.*)" \
-                        and not (str(b["Multiplication"]).strip() == "Matrix(*)" and ops_ == "**" and
-                                 to in F.FLOATS and all(t == to for t in ts)):
-                    raise _NoPlan()   # (a matrix product of two scalars of the output's class is a * b)
+                if bt == "Product" and str(b.get("Multiplication", "Element-wise(.*)")).strip() != "Element-wise(.*)":
+                    raise _NoPlan()   # (a matrix product of two scalars is a * b, but +0 where that is -0: the Python path)
                 if isinstance(acc, tuple):
                     # a fixed-point accumulator: every operand cast into it (rounding, saturation), each sum wrapped or
                     # saturated there; words of at most 50 bits add exactly in a double
@@ -664,7 +663,7 @@ def _run(design, ins, n, types, execute=True, dcsum=False, elem=False, period=No
                 # which operand an addition / multiplication takes first (only a NaN operand shows it):
                 # fxfloatsim._arith -- into a float type the new operand when the ports are not all of that type,
                 # into a fixed-point type when single and double ports are mixed
-                newfirst = int(not all(t == to for t in ts_o) and not (__import__("sys").platform == "darwin" and __import__("platform").machine().lower() in ("arm64", "aarch64"))) if to in F.FLOATS else \
+                newfirst = int(not all(t == to for t in ts_o) and not MAC) if to in F.FLOATS else \
                     int(F.SINGLE in ts_o and F.DOUBLE in ts_o)
                 xs = [to_work(s_, t, work) for s_, t in zip(ss_o, ts_o)]
                 mask = sum(1 << i for i, o in enumerate(ops_o) if o in "-/")
@@ -672,7 +671,7 @@ def _run(design, ins, n, types, execute=True, dcsum=False, elem=False, period=No
                 # arm64 Mac host only: a NaN on a '-' port flips its sign when inputs, accumulator and output are one
                 # float type (fxfloatsim._arith)
                 flipneg = int(bt == "Sum" and "+" in ops_o and to in F.FLOATS and work == to and
-                              all(t == to for t in ts_o) and (__import__("sys").platform == "darwin" and __import__("platform").machine().lower() in ("arm64", "aarch64")))
+                              all(t == to for t in ts_o) and MAC)
                 # two-input '*/' whose inputs are not all of the output type: 0 / 0 gives the negative default NaN on
                 # every host (fxfloatsim._arith, G2)
                 div0neg = int(bt == "Product" and ops_ == "*/" and first == 0 and to in F.FLOATS and
@@ -769,8 +768,8 @@ def _run(design, ins, n, types, execute=True, dcsum=False, elem=False, period=No
 
                 def typed(v):
                     return FF.to_single(v) if single else v
-                gain = F._const_value(pars.get("gainval", "1.0")) * float(period)
-                gain = typed(gain / 2 if meth == "TR" else gain)
+                _, gain = F._dti_weight(F._const_value(pars.get("gainval", "1.0")), period, meth, to,
+                                        "design.blocks." + x, str(pars.get("LimitOutput", "off")).strip())
                 hi_, lo_ = (typed(F._const_value(pars.get(k_, v_))) for k_, v_ in (
                     ("UpperSaturationLimit", "inf"), ("LowerSaturationLimit", "-inf")))
                 limited = str(pars.get("LimitOutput", "off")).strip() == "on"
@@ -814,6 +813,8 @@ def _run(design, ins, n, types, execute=True, dcsum=False, elem=False, period=No
     if not execute:
         return True
     exits = [s_ for o in outs for s_ in (vectors[o] if o in vectors else [slots[o]])]
+    if any(type(v) is int and int(float(v)) != v for o in ops for v in o):
+        raise _NoPlan()   # (an integer no double holds: the Python path)
     payload = bytearray(struct.pack("=6i", n, len(slots), len(ops), len(traces), len(exits), len(states)))
     for o in ops:
         payload.extend(struct.pack("=12d", *[float(v) for v in o]))

@@ -24,6 +24,7 @@ time a valid pattern other than the recorded one (always high; every NumCycles s
 gaps only where recordings show them, see GAPS)."""
 import math
 import re
+from fxpattern import Late
 from fractions import Fraction
 
 # structures where a set antisymmetric after
@@ -180,7 +181,7 @@ DEC_ALLOWED["roundingMode"] = DEC_ALLOWED["roundingMode"] + SPAN_PARAMS["roundin
 GAPS = {("decim", 2, 16, True): (0, 16), ("decim", 4, 16, True): (16, 5),        
         ("decim", 2, 8, True): (0, 13), ("decim", 2, 24, True): (0, 17),         # 
         ("decim", 4, 8, True): (8, 5), ("decim", 4, 24, True): (0, 15)}
-_NUM = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$")
+_NUM = Late(r"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$")
 
 
 def _refuse(where, msg, code="UNSUPPORTED"):

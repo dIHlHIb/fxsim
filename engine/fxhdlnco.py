@@ -17,6 +17,7 @@ Refused (not recorded): every other parameter value (dither -- deterministic but
 frame size, accumulator / quantiser / output types other than the recorded sets), Q > AccumulatorWL, increment-port
 types other than INC_PORTS (int8 / int16 / int32 / uint16, sign-extended, into 16 / 20 / 32-bit
 accumulators) and gaps in valid with an increment port other than int16 into 16 bits."""
+import exact_log2
 import math
 
 DEFAULTS = {"PhaseIncrementSource": "Property", "PhaseIncrement": "100", "Frequency": "510", "FreqResolution": "0.05",
@@ -569,7 +570,7 @@ def lutc_split(q, wl):
     # the fine word: ceil(WL / 4) + 1 bits (WL 8 -> 3, 24 -> 7 bits; floor(WL / 3)
     # agreed on every earlier recording, WL 12 / 16 / 18 / 20, and was wrong at WL 8 with q 8 and at WL 24), one bit
     # less where fine_drop says so
-    return ab, cb, fine_wl(wl) - fine_drop(n, cb) - 1 - (math.floor(math.log2(mx)) + 1)
+    return ab, cb, fine_wl(wl) - fine_drop(n, cb) - 1 - (exact_log2.floor(mx) + 1)
 
 
 def fine_drop(n, cb):

@@ -1,0 +1,19 @@
+{"design": {"blocks": {
+  "x": {"type": "Inport", "SampleTime": "0.001"}, "one": {"type": "Constant", "Value": "1", "OutDataTypeStr": "uint8"},
+  "zero": {"type": "Constant", "Value": "0", "OutDataTypeStr": "uint8"},
+  "inc": {"type": "Sum", "Inputs": "++", "AccumDataTypeStr": "uint8", "OutDataTypeStr": "uint8"},
+  "last": {"type": "CompareToConstant", "relop": "==", "const": "3"}, "next": {"type": "Switch", "Criteria": "u2 ~= 0", "OutDataTypeStr": "uint8"},
+  "n": {"type": "UnitDelay", "InitialCondition": "0"}, "valid": {"type": "CompareToConstant", "relop": "==", "const": "0"},
+  "hold": {"type": "Switch", "Criteria": "u2 ~= 0", "OutDataTypeStr": "fixdt(1,16,8)"}, "H": {"type": "UnitDelay", "InitialCondition": "0"},
+  "S": {"type": "Sum", "Inputs": "++", "AccumDataTypeStr": "fixdt(1,24,8)", "OutDataTypeStr": "fixdt(1,24,8)"},
+  "keep": {"type": "Switch", "Criteria": "u2 ~= 0", "OutDataTypeStr": "fixdt(1,24,8)"}, "D": {"type": "UnitDelay", "InitialCondition": "0"},
+  "y": {"type": "Outport"}, "total": {"type": "Outport"}, "v": {"type": "Outport"}},
+ "lines": [
+  {"src": "n", "dst": "inc"}, {"src": "one", "dst": "inc", "dport": 2}, {"src": "n", "dst": "last"}, {"src": "zero", "dst": "next"},
+  {"src": "last", "dst": "next", "dport": 2}, {"src": "inc", "dst": "next", "dport": 3}, {"src": "next", "dst": "n"}, {"src": "n", "dst": "valid"},
+  {"src": "x", "dst": "hold"}, {"src": "valid", "dst": "hold", "dport": 2}, {"src": "H", "dst": "hold", "dport": 3}, {"src": "hold", "dst": "H"},
+  {"src": "D", "dst": "S"}, {"src": "x", "dst": "S", "dport": 2}, {"src": "S", "dst": "keep"}, {"src": "valid", "dst": "keep", "dport": 2},
+  {"src": "D", "dst": "keep", "dport": 3}, {"src": "keep", "dst": "D"}, {"src": "hold", "dst": "y"}, {"src": "keep", "dst": "total"},
+  {"src": "valid", "dst": "v"}]},
+ "inputs": {
+  "x": {"s": 1, "wl": 16, "fl": 8, "ints": [256, 512, 768, 1024, 1280, 1536, 1792, 2048, 2304, 2560]}}}

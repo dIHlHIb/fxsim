@@ -1,0 +1,12 @@
+{"design": {"blocks": {
+  "x": {"type": "Inport", "SampleTime": "0.001"}, "up": {"type": "Inport", "SampleTime": "0.001"}, "lo": {"type": "Inport", "SampleTime": "0.001"},
+  "over": {"type": "RelationalOperator", "Operator": ">"}, "under": {"type": "RelationalOperator", "Operator": "<"},
+  "low": {"type": "Switch", "Criteria": "u2 ~= 0", "OutDataTypeStr": "fixdt(1,16,8)"},
+  "pick": {"type": "Switch", "Criteria": "u2 ~= 0", "OutDataTypeStr": "fixdt(1,16,8)"}, "y": {"type": "Outport"}},
+ "lines": [
+  {"src": "x", "dst": "over"}, {"src": "up", "dst": "over", "dport": 2}, {"src": "x", "dst": "under"}, {"src": "lo", "dst": "under", "dport": 2},
+  {"src": "lo", "dst": "low"}, {"src": "under", "dst": "low", "dport": 2}, {"src": "x", "dst": "low", "dport": 3},
+  {"src": "up", "dst": "pick"}, {"src": "over", "dst": "pick", "dport": 2}, {"src": "low", "dst": "pick", "dport": 3}, {"src": "pick", "dst": "y"}]},
+ "inputs": {
+  "x": {"s": 1, "wl": 16, "fl": 8, "ints": [0, 1000, -1000, 300, 0]}, "up": {"s": 1, "wl": 16, "fl": 8, "ints": [512, 512, 512, 256, 256]},
+  "lo": {"s": 1, "wl": 16, "fl": 8, "ints": [-512, -512, -512, -256, 400]}}}

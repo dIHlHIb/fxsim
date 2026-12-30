@@ -1,0 +1,210 @@
+function fxchannel(m,payload)
+try
+    fxbuildchannels(m,jsondecode(payload));
+    fprintf('%s PASS\n',m);
+catch ex
+    msg=[ex.identifier ' ' ex.message];
+    if ~isempty(ex.cause), msg=[msg ' ' ex.cause{1}.identifier]; end
+    fprintf('%s FAIL %s\n',m,regexprep(msg,'\s+',' '));
+end
+end
+
+function fxbuildchannels(m,d)
+load_system('simulink');
+assert(~bdIsLoaded(m),'fxsim:Loaded','Model already loaded');
+new_system(m);
+cleanup=onCleanup(@() close_system(m,0)); %#ok<NASGU>
+n=d.n; T=str2double(d.step); time=(0:n-1)'*T;
+hw='Intel->x86-64 (Windows64)';
+set_param(m,'SolverType','Fixed-step','Solver','FixedStepDiscrete','FixedStep',d.step, ...
+    'SolverMode','SingleTasking','StartTime','0','StopTime',d.stop, ...
+    'ReturnWorkspaceOutputs','on','SaveOutput','on','OutputSaveName','yout','SaveFormat','Dataset', ...
+    'SaveTime','on','TimeSaveName','tout','SaveState','off','SignalLogging','off', ...
+    'LimitDataPoints','off','Decimation','1','ParameterOverflowMsg','error', ...
+    'ProdHWDeviceType',hw,'ZeroCrossControl','DisableAll');
+try
+    if ~strcmp(get_param(m,'ProdHWDeviceType'),hw), fprintf('%s NOTE target\n',m); end
+catch ex
+    fprintf('%s NOTE target %s\n',m,ex.identifier);
+end
+for j=1:numel(d.blocks)
+    b=fxrecord(d.blocks,j);
+    if strcmp(b.kind,'FromWorkspace')
+        a=fxstream(b.signal,n); w=a.bits;
+        bits=reshape(a.words,w,[]).';
+        if a.logical
+            data=reshape(a.words=='1',n,a.width);
+        else
+            nt=numerictype(a.sg,w,a.frac);
+            data=fi(zeros(n,a.width),nt); z=fi(0,nt);
+            for i=1:n*a.width
+                z.bin=bits(i,:); data(i)=z;
+                assert(strcmp(bin(data(i)),bits(i,:)),'fxsim:Input','Input differs');
+            end
+        end
+        % Hold the last change at (n-1.5)*T through the last hit at (n-1)*T.
+        times=[0;((1:n-1)'-0.5)*T];
+        assignin(get_param(m,'ModelWorkspace'),b.fields.VariableName,timeseries(data,times));
+    end
+    lib=b.library;
+    if startsWith(lib,'hdlsllib/'),load_system('hdlsllib');end
+    dst=[m '/' b.name];
+    try
+        h=add_block(lib,dst);
+    catch problem
+        plain=strrep(lib,newline,' ');
+        if strcmp(plain,lib),rethrow(problem);end
+        h=add_block(plain,dst);
+    end
+    if isempty(b.fields), keys=cell(0,1); else, keys=fieldnames(b.fields); end
+    args={};
+    for i=1:numel(keys)
+        args(end+1:end+2)={keys{i},b.fields.(keys{i})}; %#ok<AGROW>
+    end
+    % Begin HDL Counter
+    if strcmp(b.kind,'HDLCounter')
+        % The mask can validate each pair even inside one set_param.
+        % Order the complete list, including pristine library defaults.
+        priority={'CountType','CountWordLen','CountDataType','CountFracLen', ...
+                  'CountFromType','CountMax','CountStep','CountInit','CountFrom'};
+        names=args(1:2:end);
+        [found,pos]=ismember(priority,names);
+        order=[pos(found) find(~ismember(names,priority))];
+        pairs=reshape(args,2,[]);
+        pairs=pairs(:,order);
+        args=reshape(pairs,1,[]);
+    end
+    % End HDL Counter
+    written=fx95write(m,dst,args);
+    fx95read(m,dst,written);
+end
+for j=1:numel(d.wires)
+    e=fxrecord(d.wires,j);
+    add_line(m,sprintf('%s/%d',e.src,e.sp),sprintf('%s/%d',e.dst,e.dp));
+end
+so=sim(m); ds=so.get('yout');
+fxclockcheck(so.get('tout'),n,time);
+assert(numElements(ds)==numel(d.outputs),'fxsim:Count','Wrong Outport count');
+for port=1:numel(d.outputs)
+    fxcheckport(m,ds.get(port),fxrecord(d.outputs,port),n,time);
+end
+end
+
+function fxcheckport(m,el,d,n,time)
+assert(strcmp(el.BlockPath.getBlock(1),[m '/' d.y]),'fxsim:Port','Wrong Outport');
+ts=el.Values; tt=ts.Time(:); v=ts.Data; a=fxstream(d.expected,n);
+fxclockcheck(tt,n,time);
+assert(numel(v)==n*a.width && isreal(v),'fxsim:Shape','Wrong output shape');
+if ts.IsTimeFirst, v=reshape(v,n,a.width); else, v=reshape(v,a.width,n).'; end
+if a.logical
+    assert(islogical(v),'fxsim:Type','Expected logical');
+else
+    if isinteger(v), v=fi(v); end
+    assert(isfi(v) && isfixed(v),'fxsim:Type','Expected fixed point');
+    nt=numerictype(v);
+    assert(issigned(v)==a.sg && nt.WordLength==a.bits && nt.Slope==2^(-a.frac) && nt.Bias==0, ...
+        'fxsim:Type','Grid differs');
+end
+want=reshape(a.words,a.bits,[]).';
+for j=1:a.width
+    for i=1:n
+        if a.logical, got=char('0'+double(v(i,j))); else, got=bin(v(i,j)); end
+        row=want((j-1)*n+i,:);
+        if ~strcmp(got,row)
+            error('fxsim:Word','%s lane %d tick %d expected %s got %s',d.y,j,i-1,row,got);
+        end
+    end
+end
+end
+
+function item=fxrecord(items,j)
+% Callers iterate over numel, so [] and {} never reach an index.
+if iscell(items), item=items{j}; else, item=items(j); end
+assert(isstruct(item) && isscalar(item),'fxsim:Record','Expected one JSON object');
+end
+
+function a=fxstream(raw,n)
+% Sources and the oracle are single records. Words are one packed bit string.
+if iscell(raw) && isscalar(raw), raw=raw{1}; end
+assert(isscalar(raw),'fxsim:Stream','Expected one stream');
+a=fxrecord(raw,1);
+bits=a.words;
+if iscell(bits) && isscalar(bits), bits=bits{1}; end
+assert(ischar(bits) && numel(bits)==n*a.width*a.bits && all(bits(:)=='0' | bits(:)=='1'), ...
+    'fxsim:Stream','Invalid packed bit string');
+a.words=reshape(bits,1,[]);
+end
+
+function fxclockcheck(tt,n,time)
+tt=tt(:);
+assert(numel(tt)==n && all(isfinite(tt)) && all(tt>=0),'fxsim:Time','Invalid times');
+% Nonnegative binary64 encodings are ordered even across powers of two.
+u=typecast(double(tt(:)),'uint64'); vtime=typecast(double(time(:)),'uint64');
+assert(all(max(u,vtime)-min(u,vtime)<=uint64(1)),'fxsim:Time','Sample times differ');
+end
+
+function args=fx95write(tag,p,args)
+% The known dialog, including coupled mask fields, is one atomic edit.
+% Account for version-specific missing and intrinsic fields explicitly.
+meta=get_param(p,'ObjectParameters');
+dialog=get_param(p,'DialogParameters');
+wanted=args;
+for j=numel(args)-1:-2:1
+    key=args{j};
+    if ~isfield(meta,key) && ~(isstruct(dialog) && isfield(dialog,key))
+        fprintf('%s NOTE FIELD|%s|%s|absent\n',tag,p,key);
+        args(j:j+1)=[];
+    elseif isfield(meta,key) && any(strcmp(meta.(key).Attributes,'read-only'))
+        args(j:j+1)=[];
+    end
+end
+if ~isempty(args), set_param(p,args{:}); end
+% Last, preserve any other release-specific dialog entries explicitly.
+% Never write a dependent value on its own or force a read-only entry.
+d=get_param(p,'DialogParameters');
+other={};
+if isstruct(d)
+    keys=fieldnames(d);
+    for k=1:numel(keys)
+        key=keys{k};
+        if strcmp(key,'StateSignalObject') || any(strcmp(key,wanted(1:2:end))), continue; end
+        try
+            value=get_param(p,key);
+            wanted(end+1:end+2)={key,value}; %#ok<AGROW>
+            if ~isfield(meta,key) || ~any(strcmp(meta.(key).Attributes,'read-only'))
+                other(end+1:end+2)={key,value}; %#ok<AGROW>
+            end
+        catch ex
+            fprintf('%s NOTE FIELD|%s|%s|%s\n',tag,p,key,ex.identifier);
+        end
+    end
+end
+if ~isempty(other)
+    try
+        set_param(p,other{:},args{:});
+    catch ex
+        fprintf('%s NOTE FIELD|%s|additional|%s|%s\n',tag,p,ex.identifier,fx95text(ex.message));
+        if ~isempty(args), set_param(p,args{:}); end
+    end
+end
+args=wanted;
+end
+
+function fx95read(tag,p,args)
+for k=1:2:numel(args)
+    try
+        actual=get_param(p,args{k});
+        if ~isequal(actual,args{k+1})
+            fprintf('%s NOTE DIFF|%s|%s|%s|%s\n',tag,p,args{k},fx95text(args{k+1}),fx95text(actual));
+        end
+    catch ex
+        fprintf('%s NOTE DIFF|%s|%s|read|%s\n',tag,p,args{k},ex.identifier);
+    end
+end
+end
+
+function s=fx95text(v)
+if ischar(v), s=v; else, s=class(v); end
+s=regexprep(s,'[|\s]+',' ');
+s=s(1:min(800,end));
+end

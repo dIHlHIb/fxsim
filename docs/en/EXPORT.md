@@ -1,34 +1,42 @@
 # fxexport: build a Simulink model and a one-command check
 
-**This release answers designs with one sample rate, whose signals are real scalars or plain vectors (no complex values, no rows, columns or matrices) with integer, binary-point, Boolean, `double` or `single` types (no slope and bias), and without conditions:** no rate changers, no enabled, triggered, resettable or action parts, no block with an enable, reset, trigger or external-initial-value port, no MATLAB Function block, and no scripts. A design with any of these is refused, with the block and the parameter named.
-
-A form described on this page can still be refused: a design is answered only when each option and each class of value at its blocks, and at a block with several inputs the classes of the first two input types, stand in at least three recordings. The exact word lengths, and the combination of options, may never have been recorded together. Not in this count, but checked by rules of their own: sample times, port numbers, Terminator blocks and written type strings. What only changes the look of a block (position, colour, font) is not counted either. The message names the block and, where one is the cause, the parameter.
+**This version answers designs whose signals are real scalars or plain vectors, with integer, binary-point, Boolean, `double` or `single` types; with one sample rate, or several in the shapes that were compared; and enabled, triggered or resettable parts in a few shapes.** No matrices, no complex signals, no MATLAB Function block, no scripts. See [what is new](NEW.md) and [what is refused](REFUSED.md); the reply to your own request is what holds.
 
 `python3 -I engine/fxexport < request.json` turns an fxsim design into a new Simulink model (`.slx`) together with
 the inputs, the outputs fxsim computed, and a self-contained MATLAB script that replays the inputs in Simulink and
-compares every output sample and every compiled data type bit for bit. Ground rules and errors: [README.md](README.md).
+compares the outputs, the types and the times. Ground rules and errors: [README.md](README.md).
+
+**An export has one of three forms. Look at the reply first:**
+
+| Reply | Files | Run it | What `PASS` compares |
+|---|---|---|---|
+| no `format`: **a package** | `NAME.slx`, `NAME_io.json`, `check_NAME.m`, `manifest.json` | `check_batch_command_here`, inside `out` | values, types and times of every output, the compiled types, settings and parameters; a warning of Simulink that the package does not list is no `PASS`; exactness: see below |
+| `"format": "script"`: **a script** | `main.m` only; it builds the model itself | `matlab -batch "run('main.m')"`, inside `out` | values, types and times of the outputs, in some scripts of signals inside too; not warnings; which settings it looks at differs. It prints `NAME PASS` or `NAME FAIL` with the reason |
+| `"format": "script"`, `"draft": true`: **a script for a Discrete PID Controller** on fixed-point signals, only with `"mode": "script"` in the request | `main.m` only | `check_command` | values, type and times of the one output |
+
+This page speaks of packages where it says nothing else.
+
+**What a package's check compares exactly, and what within a margin.** Exactly: every output value by its bit pattern, the number of samples, and of an output's type the sign, the word length, the fraction length and the bias. Within a margin: the slope of an output type that is no power of two, to 4 units in the last place of a `double`; and the sample times, to 8 such units, which must also be finite and rising.
 
 Use it as the last step of the workflow: design and simulate in fxsim, export, run the check script in MATLAB.
 
-**In short, for whoever hands the package over:** the check script simulates the exported model in Simulink on the
-packaged inputs and compares, bit for bit, every output sample and the compiled data type of every design block with
-what fxsim computed. `PASS` means all of them are equal, so Simulink R2026b computes exactly what fxsim computed
-for these inputs (for other inputs, re-export). You need no MATLAB to export; the person or job running the script
+**In short, for whoever hands a package over** (a script checks less, see above): the check script simulates the exported model in Simulink on the
+packaged inputs and compares them with what fxsim computed. `PASS` covers these samples only (for other inputs,
+re-export): the output words are equal, and the listed types, the exemptions and the warnings are as the package says. You need no MATLAB to export; the person or job running the script
 needs MATLAB, Simulink, Fixed-Point Designer and the toolboxes used by the model.
 
 ## Request
 
 ```json
-{"name": "iir1", "out": "runs/export/iir1",
- "design": {"blocks": {...}, "lines": [...]},
- "inputs": {"x": {"s": 1, "wl": 16, "fl": 14, "ints": [100, -2000, 16383]},
-            "en": {"type": "boolean", "ints": [1, 0, 1]}},
- "nsteps": 3, "hw": {}}
+{"name": "delay_demo", "out": "runs/export/delay_demo",
+ "design": {"blocks": {"x": {"type": "Inport", "SampleTime": "1"}, "b": {"type": "UnitDelay"}, "y": {"type": "Outport"}},
+            "lines": [{"src": "x", "dst": "b", "dport": 1}, {"src": "b", "dst": "y", "dport": 1}]},
+ "inputs": {"x": {"type": "fixdt(1,16,14)", "ints": [100, -2000, 16383]}}}
 ```
 
 | Field | Meaning |
 |---|---|
-| `name` | model name: 1 to 50 ASCII letters, digits or underscores, starting with a letter; choose a name that is no MATLAB function or keyword: a keyword (`end`) is refused; with the name of a function the model is written, but it does not run (`simulink`, `fixdt`, `timeseries`, `get_param`) or its check fails (`sum`, `sin`, `true`, `eps`, `jsondecode`) |
+| `name` | model name: 1 to 50 ASCII letters, digits or underscores, starting with a letter (for a PID draft at most 48, and so for the names of its blocks); choose a name that is no MATLAB function or keyword: a keyword (`end`) is refused; with the name of a function the model is written, but it does not run (`simulink`, `fixdt`, `timeseries`, `get_param`) or its check fails (`sum`, `sin`, `true`, `eps`, `jsondecode`) |
 | `out` | a **new** directory for the package, inside the tree. Relative paths resolve against the tree directory; an existing directory is refused (`OUT_EXISTS`) |
 | `design`, `inputs`, `hw` | exactly as for fxgraph ([GRAPH.md](GRAPH.md)); a boolean design input is `{"type": "boolean", "ints": [0, 1, ...]}` |
 | `nsteps` / `stop_time` | as for fxgraph ([GRAPH.md](GRAPH.md)) |
@@ -43,14 +51,28 @@ and the manifest and the reply name them under `terminators_left_out`.
 - **`hw.SolverMode`**: leave it out. The model is saved with `SingleTasking`; with one sample rate every mode gives the same.
 - **`hw.ProdEqTarget`**, `ProdIntDivRoundTo`, `ProdWordSize`, `ProdShiftRightIntArith`, `ProdBitPerChar`, `ProdBitPerShort`, `ProdBitPerInt`, `ProdBitPerLong`, `ProdBitPerLongLong`, `ProdLongLongMode`: refused, leave them out; in Simulink the device fixes them.
 
-Export validates its own request and stimulus. A simulation refusal propagated from fxgraph retains its code and an `engine:` message prefix.
+Export validates its own request and stimulus. A refusal of the simulation keeps its `code`, `where` and `message`.
+
+## An output driven by constants
+
+Simulink gives an output that only Constants drive the sample time Inf and logs it once, at t = 0; the reply warns in `port_warning`. A job that asks for a sample at every period is not met by it. With `SampleTime` = the period at every Inport and at every Constant that leads to it the output runs at the period; on fixed-point signals fxsim answers this only where nothing but Gain, Sum, Data Type Conversion, Mux, Demux or Selector stands between:
+
+```json
+{"name": "limit_demo", "out": "runs/export/limit_demo",
+ "design": {"blocks": {"x": {"type": "Inport", "SampleTime": "0.1"}, "g": {"type": "Gain", "Gain": "2", "ParamDataTypeStr": "fixdt(1,16,8)", "OutDataTypeStr": "int16"}, "y": {"type": "Outport"},
+                       "c": {"type": "Constant", "Value": "3", "OutDataTypeStr": "int16", "SampleTime": "0.1"}, "limit": {"type": "Outport"}},
+            "lines": [{"src": "x", "dst": "g"}, {"src": "g", "dst": "y"}, {"src": "c", "dst": "limit"}]},
+ "inputs": {"x": {"type": "int16", "ints": [1, 2, 3]}}}
+```
+
+**Before you hand in, hold `ports` in the reply of `fxexport` against the job, line by line:** number, name, type, width, sample time. A port's number is the order in which the Outports are declared in `blocks`, unless you write `Port`; the same holds for the Inports. `ports` has two lists, `inputs` and `outputs` (for a PID script it is a text that begins with `not told`: compare the ports by hand); the fields of a line: `number`, `name`, `type`, `width`, `sample_time`. `sample_time` is text; in a script 0.1 stands as `0.10000000000000001`, the same number. The list is read from the file just written. A script numbers all its blocks `b1`, `b2` and so on, the ports among them: there each line of `ports` has a field `block` too, such as `b2`, and `ports_note` says why. The script closes the model it built without saving it, so there is nothing to rename or to hand in as a model afterwards. If your job asks for a model file with your names, you need the `.slx`: it is written where the reply has no `format`, and it has the names of your design. A design without an Inport whose period is not 1 gets no `.slx`, but the check script at the written period.
 
 ## The package
 
 | File | Contents |
 |---|---|
 | `<name>.slx` | the model: your design inside a subsystem `DUT`, fed by named root Inports in declaration or explicit Port order |
-| `<name>_io.json` | the inputs (bit patterns, exact decimal integers), every expected output sample with its type, the compiled type of every design block, every block parameter written, the model settings to verify, the model's sha256 |
+| `<name>_io.json` | the inputs (bit patterns, exact decimal integers), every expected output sample with its type, the compiled types and the blocks exempt from that check, every block parameter written, the model settings to verify, the model's sha256 |
 | `check_<name>.m` | the self-contained check script (requires the native products used by the model) |
 | `manifest.json` | the file digests and the export's own information (below) |
 
@@ -73,7 +95,7 @@ The script prints one JSON line and returns the same record as `r`; the commands
 
 | `verdict` | Meaning |
 |---|---|
-| `PASS` | every output sample and every compiled type equal fxsim's, and any compile or simulation warnings passed the package’s warning checks |
+| `PASS` | on these samples every output word equals fxsim's, the listed types and the times agree within the margins above, and any compile or simulation warnings passed the package’s warning checks |
 | `FAIL` | the check failed. Read `reason` and `first_diff`. A sample mismatch includes the output, step, expected and actual values. A package or MATLAB error can occur before the first sample |
 | `INCOMPLETE` | no difference was found, but something, or everything, could not be compared (`reason` says what) |
 
@@ -125,12 +147,13 @@ them, that the C core computes is exported when its hardware setting, its root w
 | `check_command`, `check_batch_command_here`, `verdicts` | see "Running the check" |
 | `assumed_defaults` | per block, the parameters your design left out and the value used for each: the export writes exactly these values into the model, so Simulink computes with what fxsim computed. Exception: what is left out of a Discrete Filter or a Discrete Transfer Fcn is written too, but not listed here |
 | `dropped_parameters` | layout / presentation parameters of your design that are not written |
-| `request_sha256` (manifest) | sha256 of your request's `design`, without its Terminators and their lines, in fxexport's canonical JSON (keys sorted, no spaces). `design_sha256` is the design after the export wrote library defaults out and added observation blocks. The two can be equal although defaults were filled in: read `assumed_defaults` for that. Neither covers the order in which the blocks are written (the order of the outputs without a `Port` follows it), nor `hw`, nor the inputs: two different packages can carry the same value. To name a package, take the digest of its `manifest.json` |
+| `request_sha256` (manifest) | sha256 of your request's `design` as you sent it, Terminators and their lines included, in fxexport's canonical JSON (keys sorted, no spaces). `design_sha256` is the design after the export wrote library defaults out and added observation blocks. The two can be equal although defaults were filled in: read `assumed_defaults` for that. Neither covers the order in which the blocks are written (the order of the outputs without a `Port` follows it), nor `hw`, nor the inputs: two different packages can carry the same value. To name a package, take the digest of its `manifest.json` |
 | `library_deviations` (manifest) | parameters written on purpose with a value other than the library block's, each with the reason (today: a Lookup's `InputSameDT` 'off') |
 | `library_defaults_unchecked` (manifest) | defaults written for block types without a recorded library path: the check cannot compare them |
+| `ports`, `ports_note`, `port_warning` | the root ports as written, and a line for each output driven by constants alone: see [above](#an-output-driven-by-constants) |
 | `roundtrip` | the export's self-check (below) |
 | `outputs`, `blocks`, `multirate`, `hw_profile` | a summary of what was exported |
-| `outputs` (result and manifest) | one row per root output port, the same in the result and in `manifest.json`: `port`, `root_block`, `width` (signal elements, with each complex element counted once), `samples` (per element), and each output's compiled `type` (`s,wl,fl`, `boolean` or the supported `double` result) and clock: `period` and `offset` in model-time units, the values `<model>_io.json` gives for that port and the compiled sample time `[period offset]` the check expects of its root Outport. It gives the base step and offset 0 |
+| `outputs` (result and manifest) | one row per root output port, the same in the result and in `manifest.json`: `port`, `root_block`, `width` (signal elements, with each complex element counted once), `samples` (per element), and each output's compiled `type` (`s,wl,fl`; for a type with a slope `s,wl,fl slope S`, for example `1,16,15 slope 5.859375e-05`: real value = stored integer times S, cut the text at the first space before you split it at the commas; `boolean` or the supported `double` result) and clock: `period` and `offset` in model-time units, the values `<model>_io.json` gives for that port and the compiled sample time `[period offset]` the check expects of its root Outport. It gives the base step and offset 0 |
 
 ## The self-check
 
@@ -179,8 +202,8 @@ the export, not of your design; report it with `input_sha256`.
 written as a model whose check script verifies it. Change what `where` / `message` name, or keep that part verified
 in fxsim only. Among them:
 
-- a block or parameter value without an export template (the message names it). Memory, SRFlipFlop, SaturationDynamic, RateLimiterDynamic and
-  DiscretePIDController are no block types of this version at all (`UNKNOWN_BLOCK_TYPE`): build them from a delay, a Switch, a MinMax and sums;
+- a block or parameter value without an export template (the message names it). RateLimiterDynamic is no
+  block type of this version at all (`UNKNOWN_BLOCK_TYPE`): build it from a delay, a MinMax and sums;
 - hardware settings other than the device defaults of the supported devices;
 - single-rate designs whose inputs have different periods or offsets;
 - a design without an output to compare (a supported internal `observe` signal can supply an output), or whose simulation gives no samples to compare.
@@ -197,8 +220,8 @@ Every error result carries `refusal_kind` and `next_step`, like every other tool
 
 ## Common refusals and how to rewrite the design
 
-The engine refuses what Simulink was not recorded doing, rather than guessing. The refusals an agent meets most
-often, with the change that is accepted (the message always names the block and parameter):
+The engine refuses most of what Simulink was not recorded doing. The refusals an agent meets most
+often, with the change that is accepted (read `code`, `where` and `message`):
 
 | Refusal (message excerpt) | Rewrite |
 |---|---|
@@ -210,5 +233,5 @@ often, with the change that is accepted (the message always names the block and 
 | `Selector: one dimension only` | split the selection into one-dimensional Selectors |
 | `a counter type without integer bits ... CountInit ...` | start the HDL Counter at 0, or give the count type an integer bit |
 
-Successful exports include a replay checker. An export without input samples (`model_only`, or `auto` with no `inputs`) is driven by a generated typed stimulus when every root Inport has an explicit fixed-point, integer or boolean `OutDataTypeStr` and the step count or stop time is known; the reply says `"stimulus": "synthetic"` and the package carries the usual checker. Otherwise, or when that verified export is refused, the request returns `UNSUPPORTED_STRUCTURE_EXPORT` (with the refusal it met) before writing files; supply typed input samples.
+Successful exports include a replay checker. An export without input samples (`model_only`, or `auto` with no `inputs`) is driven by a generated typed stimulus when every root Inport has an explicit fixed-point, integer or boolean `OutDataTypeStr` and the step count or stop time is known; the reply says `"stimulus": "synthetic"` and the package carries the usual checker. That takes types of at most 64 bits and 1 to 4,096 samples for each Inport; beyond that supply your own samples. Otherwise, or when that verified export is refused, the request returns `UNSUPPORTED_STRUCTURE_EXPORT` (with the refusal it met) before writing files; supply typed input samples.
 

@@ -1,0 +1,12 @@
+{"design": {"blocks": {
+  "x": {"type": "Inport", "SampleTime": "0.001"},
+  "diff": {"type": "Sum", "Inputs": "+-", "AccumDataTypeStr": "fixdt(1,18,8)", "OutDataTypeStr": "fixdt(1,18,8)"},
+  "lim": {"type": "Saturation", "UpperLimit": "13/256", "LowerLimit": "-5/256", "OutDataTypeStr": "fixdt(1,18,8)"},
+  "s": {"type": "Sum", "Inputs": "++", "AccumDataTypeStr": "fixdt(1,18,8)", "OutDataTypeStr": "fixdt(1,18,8)"},
+  "D": {"type": "UnitDelay", "InitialCondition": "0"}, "out": {"type": "DataTypeConversion", "OutDataTypeStr": "fixdt(1,16,8)"},
+  "y": {"type": "Outport"}},
+ "lines": [
+  {"src": "x", "dst": "diff"}, {"src": "D", "dst": "diff", "dport": 2}, {"src": "diff", "dst": "lim"}, {"src": "lim", "dst": "s"},
+  {"src": "D", "dst": "s", "dport": 2}, {"src": "s", "dst": "D"}, {"src": "s", "dst": "out"}, {"src": "out", "dst": "y"}]},
+ "inputs": {
+  "x": {"s": 1, "wl": 16, "fl": 8, "ints": [0, 256, 256, 256, 256, 0, 0, 0, 25, 25]}}}

@@ -594,6 +594,31 @@ def gain_param_fl(value, s, w, asic, out_rule=True):
     return f
 
 
+def gain_off_the_carry(value, s, w):
+    """Refuses a positive gain so close below a power of two that its nearest code in w bits is that power: gain_param_fl then gives one fraction bit less and stores the power
+    itself. On an input of 8 bits that is what Simulink does (48 recorded designs, 127.5, 255 and 32767 among them); on a boolean it is not: 0.9999999999 is fixdt(0,32,32)
+    there, not fixdt(0,32,31) (the original on a Mac, 28 December 2026). No recording has such a gain on an input of another word."""
+    g = Fraction(value)
+    if g > 0 and w != 8:
+        f = _best_precision_fl(value, s, w)
+        if f != _BEST_PREC_FL_UNREPRESENTABLE and g * Fraction(2) ** (f + 1) < 1 << (w - s):
+            raise ParamUnrecorded("Gain %r lies so close below a power of two that it rounds to it in %d bits, and which type Simulink gives the parameter there is not known for every word: write the "
+                                  "power of two itself, or a type in ParamDataTypeStr" % (value, w))
+
+
+def gains_off_the_carry(values, s, w, fractions):
+    """The same for the elements of one Gain, which share the least of their fractions: refused where only such gains ask for the least one."""
+    low, first = min(fractions), None
+    for value in (v for v, f in zip(values, fractions) if f == low):
+        try:
+            gain_off_the_carry(value, s, w)
+            return
+        except ParamUnrecorded as e:
+            first = first or e
+    if first:
+        raise first
+
+
 def bool_gain_param_type(value, asic, out_rule=True):
     """Parameter type of a Gain fed by a boolean with ParamDataTypeStr 'Inherit: Inherit via internal rule'
     (26 gains on the host and on ASIC/FPGA): unsigned for a
@@ -613,6 +638,7 @@ def bool_gain_param_type(value, asic, out_rule=True):
         if f != _BEST_PREC_FL_UNREPRESENTABLE and (g * Fraction(2) ** f).denominator == 1:
             return (s, w, f)
     if not asic:
+        gain_off_the_carry(value, s, 32)
         return (s, 32, gain_param_fl(value, s, 32, asic, out_rule))
     raise ValueError("gain %r is not exactly representable in 64 bits" % value)
 
@@ -648,6 +674,7 @@ def _blk_gain(case):
     g = float(p["Gain"])
     pt = parse_type(p["ParamDataTypeStr"])
     if pt is None:  # internal rule: input signedness and word length, best precision
+        gain_off_the_carry(g, si, wi)
         pt = (si, wi, gain_param_fl(g, si, wi, _asic(case.get("hw")), p["OutDataTypeStr"] == _INHERIT_RULE))
     npar = _quant_param(g, *pt)
     full_s, full_w, full_f = (1 if (si or pt[0]) else 0), wi + pt[1], fi_ + pt[2]
@@ -3221,17 +3248,23 @@ def _blk_wraptozero(case):
 _RL_STATE = {}   # (op, batch, block) -> (step, previous output)
 
 
+@_pure_cached
+def _rate_limits(rise, fall, period, s, w, f):
+    """Legacy graphs. Convert the same two dialog values once per type
+    and period, without caching any samples or per-instance state."""
+    t = Fraction(period)
+    up = _quant_param(Fraction(_const_value(rise)) * t, s, w, f)
+    down = -_quant_param(-Fraction(_const_value(fall)) * t, 0, w + 1, f)
+    return up, down
+
+
 def _blk_ratelimit(case):
     """Rate Limiter, sample period 1 or 2: output
     type = input type; the rising and falling slew limits times the period (Simulink's weighted limits) and the initial condition quantised to it; y = y_prev + R where
     u - y_prev > R, y_prev + F where u - y_prev < F, else u (exact differences; the results cannot overflow)."""
     p = case["params"]
     s, w, f, n = _decode(case["ins"][0])
-    T = Fraction(str(p.get("_RlT", "1")))   # the sample period (1 and 2 recorded)
-    R = _quant_param(Fraction(_const_value(p["RisingSlewLimit"])) * T, s, w, f)
-    # the falling limit is not held in the input type (-1 with a ufix12 input runs); its magnitude is
-    # quantised (the engine refuses ties and magnitudes beyond the input type)
-    Fl = -_quant_param(-Fraction(_const_value(p["FallingSlewLimit"])) * T, 0, w + 1, f)
+    R, Fl = _rate_limits(p["RisingSlewLimit"], p["FallingSlewLimit"], str(p.get("_RlT", "1")), s, w, f)
     if R < 0 or Fl > 0:
         raise ParamUnrecorded("Rate Limiter with a negative rising or a positive falling slew limit (in the input "
                               "type) is not recorded")
@@ -3503,6 +3536,18 @@ def delayport_ic_at(p, k, nk, s, w, f):
     return _quant_param(row[k], s, w, f)
 
 
+def delay_reset(mode, now, prev, before):
+    """Delay and ResetPort see a crossing on arrival at zero. Do not count
+    the immediate departure again. One more zero re-arms the detector."""
+    if mode == "Level":
+        return now != 0 or prev != 0
+    if mode == "Level hold":
+        return now != 0
+    rise = prev < 0 <= now or (prev == 0 < now and before >= 0)
+    fall = prev > 0 >= now or (prev == 0 > now and before <= 0)
+    return (mode in ("Rising", "Either") and rise) or (mode in ("Falling", "Either") and fall)
+
+
 def _blk_delayport(case):
     """Delay with the length or the initial condition from port 2 (20 designs bit-exact):
     output type = input type. Length from the port (uint8): y_k = u_{k - n_k}, the initial condition (0) before the
@@ -3548,11 +3593,7 @@ def _blk_delayport(case):
         for t in range(t0, k + 1):
             en = (h[t][1][3] > 0) if enab else True
             rt = h[t][ri][3] if mode not in ("None", "none") else 0
-            sg, s1, s2 = (rt > 0) - (rt < 0), (r1 > 0) - (r1 < 0), (r2 > 0) - (r2 < 0)
-            rise = (s1 < 0 and sg >= 0) or (s1 == 0 and sg > 0 and s2 >= 0)
-            fall = (s1 > 0 and sg <= 0) or (s1 == 0 and sg < 0 and s2 <= 0)
-            rst = {"Level": rt != 0 or r1 != 0, "Level hold": rt != 0, "Rising": rise, "Falling": fall,
-                   "Either": rise or fall}.get(mode, False)
+            rst = delay_reset(mode, rt, r1, r2)
             if en:
                 if rst:
                     state = [ic] * N
@@ -3943,26 +3984,45 @@ def slope_type_name(s, w, slope):
 
 
 def dti_word_gain(p, it):
-    """ The constant the steps use when the output type is written and K*T is not a
-    power of two, as (N, F, W): N * 2^-F in the unit below, W the bits of its word. c = K*T (K for Accumulation), halved
-    for Trapezoidal, is held as an unsigned number in the unit output LSB / input LSB (what Simulink's warning calls 'Runtime Gain (internal variable)'), v = c *
-    2^(f_out - f_in), with as many fraction bits as the input has bits without its sign: v goes to the nearest multiple of
-    2^-(w_in - s_in). W = (w_in - s_in) + floor(log2 v) + 1. The product with the input's stored integer is exact and is
-    rounded once by the block's rounding. Native: 209 public designs with 2 <= W <= 32 (dti_be_trap_grid, the recordings /
-    _CHECK_1), every word equal, 16 of them different without this step; the graph gate _dti_gain_inside keeps W in
-    2 .. 32 (above, Simulink multiplies in double; below, more bits are kept by a rule that is not known)."""
-    c = dti_gain(p) / (2 if dti_method(p) == "TR" else 1)
+    """The constant the steps use when the output type is written and K*T is not a power of two, as (N, F, W): N * 2^-F in the unit output LSB / input LSB,
+    W the bits of its word. v = gainval * T, formed in double (gainval for Accumulation), halved for Trapezoidal, times 2^(f_out - f_in), is held with as many
+    fraction bits F as the input has bits without its sign and goes to the nearest multiple of 2^-F. The product with the input's stored integer is exact and is
+    rounded once by the block's rounding. Native: 209 designs with 2 <= W <= 32 (dti_be_trap_grid, the recordings / _CHECK_1).
+    On the edge below a power of two (Native: PO1, 41 designs): a v that is all ones and a half in these bits keeps one fraction bit more; one that is
+    rounded up to 2^32 needs a word that is not there: W = 33, and Simulink multiplies in double. The graph gate _dti_gain_inside keeps W in 2 .. 32
+    (below, more bits are kept by a rule that is not known)."""
+    v, frac = _dti_double(p, it), it[1] - (1 if it[0] else 0)
+    top = v.numerator.bit_length() - v.denominator.bit_length() + 1   # v < 2^top
+    if Fraction(2) ** (top - 1) > v:
+        top -= 1
+    if _dti_half(v, frac, top):
+        frac += 1
+    scaled, limit = v * Fraction(2) ** frac, Fraction(2) ** (frac + top)
+    n = _round_quot(scaled.numerator, scaled.denominator, "Nearest")
+    need = n if n == limit and 4 * scaled < 4 * n - 1 else 1 if n == limit else scaled   # (the largest number the word must hold)
+    return n, frac, 33 if need > 0xffffffff else frac + top
+
+
+def _dti_double(p, it):
+    """gainval * T as Simulink forms it, in double, in the unit output LSB / input LSB"""
+    t = Fraction(1) if str(p.get("IntegratorMethod", "")).startswith("Accumulation") else Fraction(str(p.get("_DtiT", "1")))
+    c = Fraction(float(p["gainval"]) * float(t)) / (2 if dti_method(p) == "TR" else 1)
     if c <= 0:
         raise ValueError("Discrete-Time Integrator: a gain of 0 or below")
-    f_out = _dti_type(p, it)[2]
-    v = c * Fraction(2) ** (f_out - it[2])
-    e = v.numerator.bit_length() - v.denominator.bit_length()
-    if Fraction(2) ** e > v:
-        e -= 1
-    frac = it[1] - (1 if it[0] else 0)
-    n = v * Fraction(2) ** frac
-    n = _round_quot(n.numerator, n.denominator, "Nearest")
-    return n, frac, frac + e + 1
+    return c * Fraction(2) ** (_dti_type(p, it)[2] - it[2])
+
+
+def _dti_half(v, frac, top):
+    return 2 * v * Fraction(2) ** frac == 2 * Fraction(2) ** (frac + top) - 1
+
+
+def dti_on_the_carry(p, it):
+    """v lies within one code below a power of two in the bits it is held with: compared with Simulink for host processors only"""
+    v, frac = _dti_double(p, it), it[1] - (1 if it[0] else 0)
+    top = v.numerator.bit_length() - v.denominator.bit_length() + 1
+    if Fraction(2) ** (top - 1) > v:
+        top -= 1
+    return v != Fraction(2) ** (top - 1) and (Fraction(2) ** top - v) * Fraction(2) ** frac < 1
 
 
 def dti_explicit_refusal(p, it):
@@ -4718,7 +4778,7 @@ LUT1D_PLAN = contextvars.ContextVar("lut1d_plan", default=None)
 # 1-D linear point-slope, inherited fraction type, ASIC/FPGA, intermediate type inherited Same as output and equal to the
 # table type, saturation on, a step between neighbouring table values outside the intermediate type: the tuples
 # (intermediate signed, InternalRulePriority, UseLastTableValue, RndMeth) the recordings separate from the candidate
-# rules (recorded lut_inh/blocks_lut_inh_asic_dev, asic_fpga/blocks_asic_lut1d_dev): the fraction type (word / fraction
+# rules (golden lut_inh/blocks_lut_inh_asic_dev, asic_fpga/blocks_asic_lut1d_dev): the fraction type (word / fraction
 # one or two bits off, 32-bit words with 30..32 fraction bits, unquantised) and the slope term (saturated to the
 # intermediate type, or the falling term from the magnitude) are each contradicted by native rows of the same
 # (signed, priority, UseLastTableValue) group. Unsigned intermediate types: the fraction type is separated for Speed
@@ -4827,7 +4887,7 @@ LUT1D_BAND_F = {
     ((0, 8, 0), (1, 14, 1), (1, 16, 5), (1, 16, 5), "Nearest", "off", "off"): 20,
     ((0, 16, 0), (1, 14, 1), (1, 16, 3), (1, 16, 3), "Nearest", "off", "off"): 16,
     ((0, 17, 0), (1, 14, 1), (1, 16, 0), (1, 16, 0), "Nearest", "off", "off"): 13,
-    # recorded: a 22-bit unsigned input, table sfix13_En16, saturation on (32 rows, only F = 13 fits)
+    # golden: a 22-bit unsigned input, table sfix13_En16, saturation on (32 rows, only F = 13 fits)
     ((0, 22, 2), (1, 13, 16), (1, 16, 16), (1, 13, 16), "Nearest", "off", "on"): 13,
     # native recording band_u16_t13_floor (10 tables x 3 Outports x 256 uint16 inputs): only F = 16 fits (0..34 scored)
     ((0, 16, 0), (1, 13, 4), (1, 16, 4), (1, 16, 4), "Floor", "off", "off"): 16,
@@ -4870,8 +4930,8 @@ LUT1D_TABLE24_RECORDED = frozenset([
     ((0, 16, 8), (1, 24, 12), (1, 16, 4), (1, 16, 4), "Nearest", "on", "off"),
     ((0, 16, 8), (1, 24, 12), (1, 16, 4), (1, 16, 4), "Convergent", "off", "off"),
     ((0, 16, 8), (1, 24, 12), (1, 16, 4), (1, 16, 4), "Convergent", "on", "off"),
-    ((0, 14, 3), (1, 24, 22), (1, 32, 22), (1, 24, 22), "Zero", "off", "on"),   # recorded blocks_lut_lps_dev (types row 19)
-    # recorded lut_inherit_dense_native lgU_*_t1_24_10_S_host and lut_families_124 internal-rule sp_* designs (every
+    ((0, 14, 3), (1, 24, 22), (1, 32, 22), (1, 24, 22), "Zero", "off", "on"),   # golden blocks_lut_lps_dev (types row 19)
+    # golden lut_inherit_dense_native lgU_*_t1_24_10_S_host and lut_families_124 internal-rule sp_* designs (every
     # answered design equal)
     ((0, 10, 10), (1, 24, 10), (1, 32, 10), (1, 24, 10), "Simplest", "off", "off"),
     ((0, 12, 6), (1, 24, 10), (1, 32, 10), (1, 24, 10), "Simplest", "off", "off"),
@@ -4932,10 +4992,10 @@ LUT1D_BAND_F_BP_EXPLICIT = {
 
 # 1-D, a table value outside a narrower signed intermediate type, answered through the recorded step-overflow span
 # (lut_step_overflow_recorded) outside the explicit / Same-as-output 8 / 16-bit rule: the recorded (ASIC/FPGA,
-# table type, intermediate type) pairs -- 308 recorded rows of five designs (every row equal), native recordings
+# table type, intermediate type) pairs -- 308 golden rows of five designs (every row equal), native recordings
 # with a 33- and a 45-bit table (fixdt(1,33,3) / fixdt(1,45,3)) in sfix19_En7 (4 words each), 32 native models of
 # a test, 34 designs
-# of the native host sweep of a test and 10 recorded lane designs
+# of the native host sweep of a test and 10 golden lane designs
 LUT1D_NARROW_IT_RECORDED = frozenset([
     (True, (1, 29, 9), (1, 27, 21)),
     (True, (0, 31, 8), (1, 24, 19)),
@@ -4953,7 +5013,7 @@ LUT1D_NARROW_IT_RECORDED = frozenset([
     (False, (1, 16, 8), (1, 8, 0)),
     (False, (1, 32, 16), (1, 16, 8)),
     (False, (1, 32, 16), (1, 8, 0)),
-    # recorded lut_inherit_dense_native (lgU_0_8_4_b0_t1_24_10_P_host, lgS_*_SO) and basic_fill_native (bfL_*_bigstep)
+    # golden lut_inherit_dense_native (lgU_0_8_4_b0_t1_24_10_P_host, lgS_*_SO) and basic_fill_native (bfL_*_bigstep)
     (False, (1, 24, 10), (1, 16, 12)),
     (False, (1, 32, 0), (1, 8, 4)),
     (False, (1, 32, 0), (1, 16, 8)),
@@ -5001,8 +5061,8 @@ LUT1D_NARROW_IT_RECORDED = frozenset([
 # the full recorded keys of LUT1D_NARROW_IT_RECORDED: (ASIC/FPGA, table type, intermediate type,
 # IntermediateResultsDataTypeStr as written, input type, breakpoint type, output type, RndMeth, UseLastTableValue,
 # SaturateOnIntegerOverflow, InternalRulePriority as recorded) of every recorded design that reaches the pair-table admission, each answered equal to
-# Simulink on every step (sources per key: recorded rows, a test, the 900-design host sweep of
-# a test, recorded lane designs, native recordings). A pair alone does not admit a design: one rounding
+# Simulink on every step (sources per key: gate golden rows, a test, the 900-design host sweep of
+# a test, golden lane designs, native recordings). A pair alone does not admit a design: one rounding
 # or setting does not record the others.
 LUT1D_NARROW_IT_KEYS = frozenset((k_[0], k_[1], k_[2], _type_key(k_[3])) + tuple(k_[4:]) for k_ in [
     # basic_fill_native bfL_040 / 110 / 131 / 173 _bigstep (512 recorded steps each, every step equal; Simplest, ULT off, Speed)
@@ -5073,11 +5133,11 @@ LUT1D_NARROW_IT_KEYS = frozenset((k_[0], k_[1], k_[2], _type_key(k_[3])) + tuple
     (True, (0, 19, 1), (1, 16, 2), 'fixdt(1,16,2)', (1, 8, 4), (1, 8, 4), (1, 20, 3), 'Zero', 'off', 'off', 'Precision'),   # basic_tables 2
     (True, (0, 19, 5), (1, 16, 6), 'fixdt(1,16,6)', (1, 8, 4), (1, 8, 4), (1, 20, 7), 'Nearest', 'on', 'on', 'Speed'),   # basic_tables 2
     (True, (0, 23, 12), (1, 16, 9), 'fixdt(1,16,9)', (1, 8, 4), (1, 8, 4), (1, 20, 10), 'Ceiling', 'on', 'on', 'Speed'),   # basic_tables 2
-    (True, (0, 31, 8), (1, 24, 19), 'fixdt(1,24,19)', (0, 31, 8), (0, 31, 8), (0, 31, 8), 'Zero', 'off', 'off', 'Speed'),   # recorded 64
+    (True, (0, 31, 8), (1, 24, 19), 'fixdt(1,24,19)', (0, 31, 8), (0, 31, 8), (0, 31, 8), 'Zero', 'off', 'off', 'Speed'),   # golden 64
     (True, (0, 32, 0), (1, 16, 4), 'Inherit: Same as output', (1, 8, 4), (1, 8, 4), (1, 16, 4), 'Convergent', 'off', 'off', 'Speed'),   # pin 1
     (True, (0, 32, 0), (1, 16, 4), 'Inherit: Same as output', (1, 8, 4), (1, 8, 4), (1, 16, 4), 'Simplest', 'off', 'off', 'Speed'),   # pin 2
     (True, (0, 32, 1), (1, 16, 2), 'fixdt(1,16,2)', (1, 8, 4), (1, 8, 4), (1, 20, 3), 'Simplest', 'on', 'off', 'Speed'),   # basic_tables 2
-    (True, (0, 32, 22), (1, 22, 17), 'fixdt(1,22,17)', (0, 32, 22), (0, 32, 22), (0, 32, 22), 'Zero', 'on', 'on', 'Speed'),   # recorded 59
+    (True, (0, 32, 22), (1, 22, 17), 'fixdt(1,22,17)', (0, 32, 22), (0, 32, 22), (0, 32, 22), 'Zero', 'on', 'on', 'Speed'),   # golden 59
     (True, (0, 32, 6), (1, 16, 6), 'fixdt(1,16,6)', (1, 8, 4), (1, 8, 4), (1, 20, 7), 'Nearest', 'on', 'on', 'Precision'),   # basic_tables 2
     (True, (0, 32, 6), (1, 16, 6), 'fixdt(1,16,6)', (1, 8, 4), (1, 8, 4), (1, 20, 7), 'Round', 'on', 'on', 'Speed'),   # basic_tables 2
     (True, (1, 16, 10), (1, 8, 4), 'Inherit: Same as output', (1, 8, 4), (1, 8, 4), (1, 8, 4), 'Simplest', 'off', 'off', 'Speed'),   # pin 1
@@ -5091,9 +5151,9 @@ LUT1D_NARROW_IT_KEYS = frozenset((k_[0], k_[1], k_[2], _type_key(k_[3])) + tuple
     (True, (1, 24, 10), (1, 16, 12), 'Inherit: Same as output', (0, 16, 8), (0, 16, 8), (1, 16, 12), 'Simplest', 'off', 'off', 'Speed'),   # pin 1
     (True, (1, 24, 10), (1, 16, 12), 'Inherit: Same as output', (0, 8, 4), (0, 16, 12), (1, 16, 12), 'Simplest', 'off', 'off', 'Speed'),   # pin 1
     (True, (1, 24, 10), (1, 16, 12), 'Inherit: Same as output', (0, 8, 4), (0, 8, 4), (1, 16, 12), 'Simplest', 'off', 'off', 'Speed'),   # pin 1
-    (True, (1, 29, 9), (1, 27, 21), 'fixdt(1,27,21)', (1, 29, 9), (1, 29, 9), (1, 29, 9), 'Convergent', 'off', 'off', 'Precision'),   # recorded 64
-    (True, (1, 31, -2), (1, 17, 14), 'fixdt(1,17,14)', (1, 31, -2), (1, 32, -2), (1, 31, -2), 'Floor', 'on', 'on', 'Precision'),   # recorded 61
-    (True, (1, 32, 11), (1, 26, 23), 'fixdt(1,26,23)', (1, 32, 11), (1, 32, 11), (1, 32, 11), 'Floor', 'on', 'on', 'Speed'),   # recorded 60
+    (True, (1, 29, 9), (1, 27, 21), 'fixdt(1,27,21)', (1, 29, 9), (1, 29, 9), (1, 29, 9), 'Convergent', 'off', 'off', 'Precision'),   # golden 64
+    (True, (1, 31, -2), (1, 17, 14), 'fixdt(1,17,14)', (1, 31, -2), (1, 32, -2), (1, 31, -2), 'Floor', 'on', 'on', 'Precision'),   # golden 61
+    (True, (1, 32, 11), (1, 26, 23), 'fixdt(1,26,23)', (1, 32, 11), (1, 32, 11), (1, 32, 11), 'Floor', 'on', 'on', 'Speed'),   # golden 60
     (True, (1, 32, 8), (1, 16, 9), 'fixdt(1,16,9)', (1, 8, 4), (1, 8, 4), (1, 20, 10), 'Nearest', 'on', 'off', 'Precision'),   # basic_tables 2
     (True, (1, 33, 3), (1, 19, 7), 'fixdt(1,19,7)', (1, 16, 0), (1, 16, 0), (1, 24, 7), 'Floor', 'off', 'off', 'Speed'),   # pin 1
     (True, (1, 45, 3), (1, 19, 7), 'fixdt(1,19,7)', (1, 16, 0), (1, 16, 0), (1, 24, 7), 'Floor', 'off', 'off', 'Speed'),   # pin 1, recording 1
@@ -5180,7 +5240,7 @@ def lut1d_inherited_fraction(p, tq, it, out_t, tt, asic=False, bt=None, in_t=Non
         # With an oversized step, the two conversions do not determine the result.
         # main's recorded step-overflow span (lut_step_overflow_recorded, 15fa908: 1-D signed intermediate types with
         # an inherited fraction, any hardware; the host saturating same-type cell excluded) is answered with the same
-        # arithmetic, also with steps outside the intermediate type (recorded, e.g. ASIC/FPGA sfix17..27
+        # arithmetic, also with steps outside the intermediate type (main's golden, e.g. ASIC/FPGA sfix17..27
         # intermediates; the 276 native lookup models and the 235-route lookup sweep show no answered difference there)
         # that wider span is answered only on the recorded (hardware, table type, intermediate type) pairs
         # LUT1D_NARROW_IT_RECORDED; on ASIC/FPGA a recorded pair is answered also where the step-overflow span is
@@ -5273,6 +5333,11 @@ def lut1d_inherited_fraction(p, tq, it, out_t, tt, asic=False, bt=None, in_t=Non
         cw = (in_t or bt)[1]   # the input's container width (the breakpoint type where the input is not given)
         C = 8 if cw <= 8 else 16 if cw <= 16 else 32
         P = max(F, LUT1D_UNSIGNED_FLOOR_BASE - max(tt[1], C))
+        if cw <= 16 and not internal:
+            # the intermediate word leaves only what its own container spares of 32 bits, moved by Fi - Ft
+            # (engine/fxirule.raised_floor, the same rule; a test)
+            ci = 8 if it[1] <= 8 else 16 if it[1] <= 16 else 32
+            P = max(F, min(P, 32 - ci + it[2] - tt[2]))
         same_in_ = str(p.get("BreakpointsForDimension1DataTypeStr", "Inherit: Same as corresponding input")) \
             .startswith("Inherit: Same as corresponding input")
         band = 28 < tt[1] + it[1] < 32
@@ -5382,7 +5447,7 @@ def lut1d_inherited_fraction(p, tq, it, out_t, tt, asic=False, bt=None, in_t=Non
                     main_why = "an unsigned table %s (recorded on %d tuples of input, table, intermediate, output and " \
                           "rounding only)" % (_tstr_short(tt), len(LUT1D_UNSIGNED_TABLE_TUPLES))
                 elif rnd not in ("Floor", "Nearest", "Simplest"):
-                    # of recordings LAin10, silent wrong): the one Zero
+                    # of 6ccde1549 recordings LAin10, silent wrong): the one Zero
                     # tuple that was admitted here (ufix8_En4, table fixdt(1,8,6), output = intermediate fixdt(1,16,8) /
                     # fixdt(1,32,18); recordings f2_W2e / f2_W2f equal) differs with another table and
                     # stimulus -- Zero is not determined by the type tuple; refused. Simplest: recordings
@@ -5758,8 +5823,7 @@ def lut2d_speed_asic_wide_recorded(p, it, tt, out_t, ins, asic):
     if not lut2d_speed_asic_wide_types(p, it, tt, asic) or not ins or len(ins) < 2 or \
             tuple(ins[0]) != tuple(ins[1]) or not isinstance(out_t, tuple):
         return False
-    if str(p.get("IndexSearchMethod", "Binary search")).strip() != "Binary search" or \
-            str(p.get("ApplyFullPrecisionForLinearInterpolation", "off")).strip() == "on" or \
+    if str(p.get("ApplyFullPrecisionForLinearInterpolation", "off")).strip() == "on" or \
             any(str(p.get("BreakpointsForDimension%d%s" % (k, "DataTypeStr"), "Inherit: Same as corresponding input")).strip()
                 != "Inherit: Same as corresponding input" for k in (1, 2)):
         return False
@@ -5855,7 +5919,7 @@ def lut_step_overflow_recorded(dims, it, tt, p, asic, inherited, bt=None, out_t=
 
 def lut_so_host_same_sat_out_ok(it, out_t, p=None):
     """The output side of the host cell LUT_SO_HOST_SAME_SAT. Output type = intermediate type: every recorded word
-    equal (recorded lut_nd3_stepoverflow_native R2_A1..A6; a [-32768 32767] int16 table at 1/4, 2/4, 3/4). Another output
+    equal (golden lut_nd3_stepoverflow_native R2_A1..A6; a [-32768 32767] int16 table at 1/4, 2/4, 3/4). Another output
     type: recorded with the int16 intermediate under Nearest only (l1_0372 signed, l1_0164 unsigned, and the
     native recordings of the [-32768 32767] table into ufix16_En8 / sfix16_En8 and of l1_0372's table into ufix16_En8),
     where the slope term f * (y1 - y0) saturates to the intermediate type (lut_so_host_same_sat_narrow_term); other
@@ -6836,6 +6900,8 @@ def lut2d_speed_host_rule(p, tt, out_t, ins, ult):
                          "recorded where the fraction type matters" % (where, _tstr_short(tt)))
     rnd = p.get("RndMeth", "Simplest")
     F = tt[1] if kind == "ir" else wi[1]
+    if kind == "explicit":   # (an intermediate finer than the table keeps the bits of the difference; a test)
+        F = max(F, tt[1] + wi[2] - tt[2])
     F = min(F, 32 if ult else 31)   # recordings C1 (32-bit, off: F = 31, not 32) and C2 (on: F = 32)
     return F, dict(ins=ins, tt=tuple(tt), wi=wi if kind == "explicit" else kind, out=tuple(out_t), rnd=rnd)
 
@@ -6848,7 +6914,10 @@ def _lut2d_speed_host(p, tq, tt, out_t, ins, ult, sets=True):
     sets=False leaves out the axis sets."""
     where = "2-D inherited fraction type with InternalRulePriority Speed on x86-64"
     if sets and ins is not None and lut2d_speed_u8_tuple(p, tt, out_t, ins, ult):
-        return "fixdt(0,17,16)"   # LUT2D_SPEED_U8 (the table, a uint8 one, cannot leave its type)
+        # 'Same as output' keeps 24 fraction bits, the internal rule 16: 47 and 23 recorded tables, each of which only the one
+        # length fits (a test); the six recordings above fit both
+        same_ = str(p.get("IntermediateResultsDataTypeStr", "")).strip() == "Inherit: Same as output"
+        return "fixdt(0,25,24)" if same_ else "fixdt(0,17,16)"   # (the table, a uint8 one, cannot leave its type)
     F, ax = lut2d_speed_host_rule(p, tt, out_t, ins, ult)
     lo, hi = (-(1 << (tt[1] - 1)), (1 << (tt[1] - 1)) - 1) if tt[0] else (0, (1 << tt[1]) - 1)
     if any(not lo - 1 < Fraction(v) * Fraction(2) ** tt[2] <= hi + 1 for r in _mat(p["Table"]) for v in r):
@@ -6900,6 +6969,21 @@ def _lut2d_speed_host(p, tq, tt, out_t, ins, ult, sets=True):
     # with segments of one sign only uses a subset of them (recordings C1 / C2 / D1 / D2 rise only)
     return "fixdt(0,%d,%d)" % ((F, F) if ult else (F + 1, F))
 
+def lut2d_exact_fractions(p, ins):
+    """Whether both inputs have one unsigned type of at most 8 bits and every gap between neighbouring breakpoints, as they stand in that type, is a power
+    of two: the fraction is then exact in the input's own fraction bits, and the length Simulink chooses for it, which no recording fixes in general (a
+    fixed one is ruled out by two), changes nothing."""
+    if not ins or len(ins) < 2 or any(not isinstance(t, (tuple, list)) for t in ins[:2]) or tuple(ins[0]) != tuple(ins[1]) or ins[0][0] or ins[0][1] > 8:
+        return False
+    if any(str(p.get("BreakpointsForDimension%dDataTypeStr" % k, "Inherit: Same as corresponding input")).strip() != "Inherit: Same as corresponding input" for k in (1, 2)):
+        return False
+    for k in (1, 2):
+        q = [_quant_param(float(v), *ins[0]) for v in _vec(p["BreakpointsForDimension%d" % k])]
+        if any(b <= a or (b - a) & (b - a - 1) for a, b in zip(q, q[1:])):
+            return False
+    return True
+
+
 def lut2d_inherited_fraction(p, tq, it, asic, out_t, ins=None):
     """FractionDataTypeStr = 'Inherit: Inherit via internal rule' of the 2-D linear table, both dimensions
 : where the data decide it -- InternalRulePriority Precision, every table
@@ -6949,6 +7033,8 @@ def lut2d_inherited_fraction(p, tq, it, asic, out_t, ins=None):
                          % _tstr_short(it))
     ult = p.get("UseLastTableValue") == "on"
     if prio == "Speed" and not asic:
+        if not ult and lut2d_exact_fractions(p, ins) and (str(p["IntermediateResultsDataTypeStr"]) != _INHERIT_RULE or tuple(tt) == tuple(out_t)):
+            return "fixdt(0,17,16)"   # (any word of the input's fraction bits or more gives the same)
         return _lut2d_speed_host(p, tq, tt, out_t, ins, ult)
     if prio == "Speed":
         # ASIC/FPGA, explicit / 'Same as output' intermediate (Wi, Fi) as written: F = Wi fraction bits in both
@@ -7688,7 +7774,7 @@ LUTND_U_FALL_MSG = ("n-D Lookup Table (internal-rule linear interpolation, unsig
                     "designs differ from this engine's rule there: not answered")
 
 
-# an earlier version n-D kernels for the recorded tuples main answers and this rule did not: a double table (internal-rule
+# main an earlier version n-D kernels for the recorded tuples main answers and this rule did not: a double table (internal-rule
 # or fixed-point intermediate) and a 32-bit explicit / Same-as-output intermediate on ASIC/FPGA. Reached only on the
 # graph gate's main-recorded tuples (fxgraph_lib Design._lutnd_main_recorded).
 def _lutnd_fractions(p, ks, cl, bqs, dims, frac):
@@ -7706,7 +7792,7 @@ def _lutnd_fractions(p, ks, cl, bqs, dims, frac):
 
 
 def _lutnd_double_linear(p, ks, cl, bqs, tq, dims):
-    """n-D Linear with a double table and the internal-rule intermediate type (an earlier version; a recording
+    """n-D Linear with a double table and the internal-rule intermediate type (main an earlier version; a recording
     lut_g1235_native l3_007 / 031 / 055 / 071 / 095): every step in IEEE double -- the fraction (u - b_k) / (b_k+1 -
     b_k) of each dimension, y0 + f * (y1 - y0) with dimension 1 first -- and the result cast into the output type
     with the block's rounding and overflow (by the caller)."""
@@ -7734,7 +7820,7 @@ def _lutnd_fraction_bits_wide(t, asic):
 
 def _lutnd_wide_linear(p, it, its, asic, ks, cl, bqs, tq, fm, dims):
     """n-D Linear with a 32-bit intermediate type ('Same as output' with a 32-bit output, or an explicit fixdt(1,32,16))
-    and a fixed-point table (an earlier version; a recording R1_P1..P5, a recording
+    and a fixed-point table (main an earlier version; a recording R1_P1..P5, a recording
     lut_g1235_native l3_014 / 020 / 021 / 022 / 036 / 038 / 044 / 045 / 046 / 060 / 061 / 062 / 068 / 069 / 077 / 078,
     a recording f4_l3_036 / 044 / 068): the fraction of dimension d rounded by the block's RndMeth
     (Simplest: Floor) into _lutnd_fraction_bits_wide bits; corners at the table's own precision; dimension 1 first,
@@ -7777,7 +7863,7 @@ def _lutnd_wide_linear(p, it, its, asic, ks, cl, bqs, tq, fm, dims):
 
 def _lutnd_double_fixed_it_linear(p, it, ks, cl, bqs, tq, fm, dims):
     """n-D Linear with a double table and a fixed-point intermediate type ('Same as output', or an explicit
-    fixdt(1,32,16)) (an earlier version; a recording R1_Q1..Q3, a recording
+    fixdt(1,32,16)) (main an earlier version; a recording R1_Q1..Q3, a recording
     lut_g1235_native l3_015 / 023 / 039 / 047 / 063 / 079 / 087): the fraction of each dimension in IEEE double
     ((u - b_k) / (b_k+1 - b_k)), the slope term f * (y1 - y0) in double (corners: the table's double values; later
     dimensions: the intermediate values), cast onto the intermediate's grid with the block's rounding and overflow but

@@ -5,16 +5,20 @@ import re
 from collections import defaultdict
 from fractions import Fraction
 from functools import lru_cache
-from pathlib import Path
+import os
 
 import fxgraph_lib as G
 import fxiir
 import fxnum
 import fxmultirate as MR
-import fxfloatsim as F
+import fxfloat as dispatch
 
 HOST = "Intel->x86-64 (Windows64)"
-HERE = Path(__file__).resolve().parent
+
+
+def _recorded(filename):
+    with open(os.path.join(os.path.dirname(os.path.realpath(__file__)), filename), "rb") as stream:
+        return json.loads(stream.read())
 
 
 def _unsupported(where, why):
@@ -59,7 +63,7 @@ def _lines(design):
             raise G.GraphError("BAD_CONNECTION", where, "%s %s has no output port %s" % (sk, src, sp))
         if dk in ("Inport", "Constant"):
             raise G.GraphError("BAD_CONNECTION", where, "%s has no input port %d" % (dst, dp))
-        if dp > 1 and dk in F.SINGLE_INPUT_BLOCKS:
+        if dp > 1 and dk in dispatch.SINGLE_INPUT_BLOCKS:
             raise G.GraphError("BAD_CONNECTION", where, "%s %s has no input port %d" % (dk, dst, dp))
         if dp > 1 and dk in ("Sum", "Product", "Switch", "MinMax"):
             params = dict(G.DEFAULTS.get(dk, {}), **blocks[dst])
@@ -102,6 +106,7 @@ def _layout(design):
 
 @lru_cache(maxsize=None)
 def _defaults(kind):
+    import fxfloatsim as F
     defaults = dict(F.lib_defaults(kind))
     defaults["SampleTime"] = "inf" if kind == "Constant" else "-1"
     if kind in ("Inport", "Outport"):
@@ -116,6 +121,7 @@ def _defaults(kind):
 
 
 def _value(kind, key, value, where=None):
+    import fxfloatsim as F
     text = str(value).strip()
     if key.endswith("DataTypeStr") and (text.startswith("fixdt(") or text in F.INT_NAMES):
         try:
@@ -142,6 +148,7 @@ def _dcsum_row(req, design, host=False, edge=0):
     double Constant, straight into the Outport. Decided by the wiring, the types and the settings; the Constant may
     have any finite value and the samples are not read. The design's own settings as one row, the form the matching
     below compares every written field with, or None when it is not of the class."""
+    import fxfloatsim as F
     blocks = design["blocks"]
     kinds = sorted(b.get("type") for b in blocks.values())
     device = str((req.get("hw") or {}).get("ProdHWDeviceType", "")).strip()
@@ -183,6 +190,7 @@ def dcsum_host(req, design):
     accumulator GIVEN -- written as fixdt, or 'Inherit: Same as first input' with a fixed-point first operand -- and
     the output written or as the first input, that no older path answers. The steps are those of fxfloatsim._dcsum. Left
     out: 'Simplest' where rounding the Constant into the accumulator toward zero and down differ (no record decides)."""
+    import fxfloatsim as F
     try:
         row = _dcsum_row(req, design, host=True)
         if row is None:
@@ -218,6 +226,7 @@ def dcsum_internal(req, design):
     internal rule -- a double -- on the host or on ASIC / FPGA, that the older paths refuse as UNSUPPORTED: the output
     written, as a fixed-point first input, or by the internal rule too (double). Types of 4 to 32 bits with a fraction
     length from -1 to one more than the word. Left out: the output 'Same as first input' with the Constant first."""
+    import fxfloatsim as F
     try:
         asic = G.fc._asic(req.get("hw"))
         row = _dcsum_row(req, design, host=not asic, edge=1)
@@ -238,6 +247,7 @@ def dcsum_internal(req, design):
 
 def dcsum_recorded(req, design):
     """Whether the request is an ASIC double-Constant Sum of the class of _dcsum_row."""
+    import fxfloatsim as F
     try:
         row = _dcsum_row(req, design)
         if row is None:
@@ -283,7 +293,7 @@ def _fields(design, names, inputs, family):
 
 
 def _accumulator_rows():
-    for t, value, acc, out, rnd, sat, steps in json.loads((HERE / "float_fixed_accum_recorded.json").read_bytes())["tuples"]:
+    for t, value, acc, out, rnd, sat, steps in _recorded("float_fixed_accum_recorded.json")["tuples"]:
         blocks = {"u": {"type": "Inport", "SampleTime": "1"}, "k": {"type": "Constant", "Value": value},
                   "s": {"type": "Sum", "AccumDataTypeStr": acc, "OutDataTypeStr": out, "Inputs": "++",
                         "RndMeth": rnd, "SaturateOnIntegerOverflow": sat}, "y": {"type": "Outport"}}
@@ -297,7 +307,7 @@ def _rows(family, legacy_comma):
         rows = _accumulator_rows()
     else:
         filename = "float_held_const_recorded.json" if family == "held" else "sample_time_receipts.json"
-        table = json.loads((HERE / filename).read_bytes())
+        table = _recorded(filename)
         rows = table["designs"]
         if legacy_comma:
             rows = rows + table["baseline_edge_comma"]
@@ -319,6 +329,7 @@ def _index(rows, family):
 
 def _signal_info(req, design):
     """Only port type and available sample count enter the decision."""
+    import fxfloatsim as F
     ports = {n for n, b in design["blocks"].items() if b["type"] == "Inport"}
     data = req.get("inputs", {})
     if not isinstance(data, dict) or ports != set(data):
@@ -412,6 +423,7 @@ def _receipt_ports(design):
 
 
 def _match(req, design, family, legacy_comma=False, own=None):
+    import fxfloatsim as F
     types, sizes = _signal_info(req, design)
     constraints = design.get("port_types", [])
     if not isinstance(constraints, list):
@@ -499,6 +511,7 @@ def _match(req, design, family, legacy_comma=False, own=None):
 
 def _held_clock(design):
     """A slower, time-invariant branch alongside a signal source. Same-rate graphs use their ordinary plan."""
+    import fxfloatsim as F
     blocks = design["blocks"]
     clocks = {n: b.get("SampleTime", "inf" if b["type"] == "Constant" else "-1") for n, b in blocks.items()}
     finite = {t for t in clocks.values() if t not in ("inf", "-1")}
@@ -534,7 +547,7 @@ def prepare(req, design):
     if req.get("inputs") is not None and not isinstance(req["inputs"], dict):
         raise G.GraphError("BAD_INPUT", "inputs", "expected an object mapping Inports to typed samples")
     kinds = {b["type"] for b in design["blocks"].values()}
-    integrator_clock = "DiscreteIntegrator" in kinds and F.looks_float(req, design)
+    integrator_clock = "DiscreteIntegrator" in kinds and dispatch.looks_float(req, design)
     if not integrator_clock:
         G.fixed_step(hw)
     for name, b in design["blocks"].items():
@@ -550,14 +563,12 @@ def prepare(req, design):
                 changed[name] = clock
                 blocks[name] = dict(b, SampleTime=clock)
     canonical = dict(design, blocks=blocks)
-    if not changed and dcsum_recorded(req, canonical):
-        return canonical, "dcsum", None
-    if not changed and dcsum_host(req, canonical):
-        return canonical, "dcsum", None
-    if not changed and dcsum_internal(req, canonical):
-        return canonical, "dcsum", None
+    if not changed and {"Constant", "Sum"} <= kinds:
+        if dcsum_recorded(req, canonical) or dcsum_host(req, canonical) or dcsum_internal(req, canonical):
+            return canonical, "dcsum", None
     family = None
-    if "Inport" in kinds and "Constant" in kinds and F.looks_float(req, design) and not kinds.intersection(G.MR_BLOCKS):
+    if "Inport" in kinds and "Constant" in kinds and dispatch.looks_float(req, design) and not kinds.intersection(G.MR_BLOCKS):
+        import fxfloatsim as F
         # Do not displace a purely fixed-point path just because a Constant uses fi(...).
         floating = (F._double_source(blocks, design["lines"]) or any(
             b.get("OutDataTypeStr") in F.FLOATS or b.get("ParamDataTypeStr") in F.FLOATS or

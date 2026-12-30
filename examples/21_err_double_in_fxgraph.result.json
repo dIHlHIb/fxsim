@@ -6,9 +6,9 @@
   "status": "error",
   "code": "UNSUPPORTED",
   "where": "design.blocks.A.ParamDataTypeStr",
-  "message": "a fixed-point gain parameter with floating-point signals is not recorded; floating-point signals are answered only on the recorded shapes",
+  "message": "double or single inside a fixed-point design is not answered here: A (Gain) writes OutDataTypeStr double. Beside fixed-point blocks it is taken from an Inport straight into one Data Type Conversion with a written type. Write a fixed-point type where double or single is written.",
   "input_sha256": "a1e4ee709903dbefb2535847156af49168f8e5ec615c46566769a2ae2650dcfe",
   "refusal_kind": "not_supported",
-  "next_step": "refused, not answered: this configuration has not been verified bit-exact against Simulink. Change the parameter or block named in where / message to a supported form (docs/en/GRAPH.md, docs/en/BLOCKS.md); if the design needs it, report where + message so it can be recorded"
+  "next_step": "Check the setting named in where and message. For supported combinations see the fxsim package documentation."
  }
 }

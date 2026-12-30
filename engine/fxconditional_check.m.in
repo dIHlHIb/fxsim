@@ -1,0 +1,260 @@
+function fx95check(tag,step,stop,n,nodes,wires,feeds,expected)
+try
+    m=tag;
+    assert(~bdIsLoaded(m),'fxsim:Loaded','Model already loaded');
+    new_system(m);
+    cleanup=onCleanup(@() close_system(m,0)); %#ok<NASGU>
+    load_system('simulink');
+    T=str2double(step);
+    ticks=(0:n-1)'*T;
+    cfg={'SimulationMode','normal','SolverType','Fixed-step','Solver','FixedStepDiscrete', ...
+         'SolverMode','SingleTasking','FixedStep',step,'StartTime','0','StopTime',stop, ...
+         'ProdHWDeviceType','Intel->x86-64 (Windows64)','AutoInsertRateTranBlk','off', ...
+         'ZeroCrossControl','UseLocalSettings','BlockReduction','off','ReturnWorkspaceOutputs','on', ...
+         'LoadExternalInput','off','LoadInitialState','off','ParameterOverflowMsg','error', ...
+         'ParameterPrecisionLossMsg','none','IntegerOverflowMsg','none','IntegerSaturationMsg','none', ...
+         'SaveTime','on','TimeSaveName','tout','SaveOutput','on','OutputSaveName','yout', ...
+         'SaveFormat','Dataset','LimitDataPoints','off','Decimation','1','SaveState','off', ...
+         'SaveFinalState','off','SignalLogging','off'};
+    set_param(m,cfg{:});
+    % All jumps after the first lie strictly between solver visits. The last
+    % knot precedes the last visit by T/4. The source holds the final row.
+    knots=ticks;
+    knots(2:end)=knots(2:end)-T/4;
+    for k=1:numel(feeds)
+        z=feeds{k};
+        val=fx95data(z,n);
+        assignin(get_param(m,'ModelWorkspace'),['feed_' z{1}],timeseries(val,knots));
+    end
+    planned=cell(size(nodes));
+    for k=1:numel(nodes)
+        item=nodes{k};
+        p=[m '/' item{1}];
+        if ~isempty(item{2})
+            if startsWith(item{2},'hdlsllib/'), load_system('hdlsllib'); end
+            xy=[60 60 180 104]+190*mod(k-1,6)*[1 0 1 0]+100*floor((k-1)/6)*[0 1 0 1];
+            if isempty(item{3})
+                add_block(item{2},p,'Position',xy);
+            else
+                add_block(item{2},p,'CopyOption','nolink','Position',xy);
+            end
+        end
+        if ~isempty(item{3}), fx95ports(p,item{3}); end
+        planned{k}=fx95write(tag,p,item{4});
+    end
+    for k=1:numel(wires)
+        a=wires{k};
+        parent=m;
+        if ~isempty(a{1}), parent=[m '/' a{1}]; end
+        sh=get_param([parent '/' a{2}],'PortHandles');
+        dh=get_param([parent '/' a{3}],'PortHandles');
+        what=a{4};
+        if isfield(dh,what) && ~isempty(dh.(what))
+            dest=dh.(what);
+        elseif strcmp(what,'Reset') && ~isempty(dh.Trigger)
+            dest=dh.Trigger;
+        elseif isfinite(str2double(what))
+            dest=dh.Inport(str2double(what));
+        else
+            error('FX95:Port','No %s port on %s',what,a{3});
+        end
+        add_line(parent,sh.Outport(1),dest(1));
+    end
+    fx95read(tag,m,cfg);
+    for k=1:numel(nodes)
+        item=nodes{k};
+        fx95read(tag,[m '/' item{1}],planned{k});
+    end
+    result=sim(m);
+    clock=result.get('tout');
+    fx95time(clock,ticks);
+    for k=1:numel(feeds)
+        z=feeds{k};
+        fx95trace(z,result.get(['log_' z{1}]),ticks);
+    end
+    out=result.get('yout');
+    assert(numElements(out)==1,'fxsim:Count','One receiver required');
+    el=out.get(1);
+    assert(strcmp(el.BlockPath.getBlock(1),[m '/' expected{1}]),'fxsim:Receiver','Unexpected receiver');
+    fx95trace(expected,el.Values,ticks);
+    fprintf('%s PASS\n',tag);
+catch ex
+    fprintf('%s FAIL %s %s\n',tag,ex.identifier,regexprep(ex.message,'\s+',' '));
+end
+end
+
+function fx95time(stamp,ticks)
+stamp=double(stamp(:));
+assert(numel(stamp)==numel(ticks) && all(isfinite(stamp)) && all(stamp>=0),'fxsim:Time','Invalid samples');
+stamp(stamp==0)=0;
+a=typecast(stamp,'uint64'); b=typecast(ticks(:),'uint64');
+assert(all(max(a,b)-min(a,b)<=uint64(1)),'fxsim:Time','Sample times differ');
+end
+
+function x=fx95data(z,n)
+t=z{2}; width=z{3}; grid=z{4}; chunks=z{5};
+buf=[chunks{:}];
+if strcmp(t,'single')
+    v=typecast(uint32(hex2dec(reshape(buf,8,[]).')),'single');
+elseif strcmp(t,'double')
+    v=hex2num(reshape(buf,16,[]).');
+else
+    raw=sscanf(buf,'%f');
+    if strcmp(t,'boolean')
+        v=logical(raw);
+    elseif startsWith(t,'fixdt')
+        v=fi(raw.*2^(-grid{3}),grid{1},grid{2},grid{3});
+        assert(all(double(storedInteger(v))==raw),'FX95:Feed','Input conversion lost bits');
+    else
+        v=cast(raw,t);
+    end
+end
+x=reshape(v,width,n).';
+end
+
+function fx95ports(p,gate)
+% Work only on our newly created model instance. Reuse the library control,
+% Inport and Outport. Disconnect any example wiring on that instance.
+names=get_param(p,'Blocks');
+for k=1:numel(names)
+    ph=get_param([p '/' names{k}],'PortHandles');
+    for h=reshape(ph.Outport,1,[])
+        line=get_param(h,'Line');
+        if line>0, delete_line(line); end
+    end
+end
+for k=1:numel(names)
+    child=[p '/' names{k}];
+    kind=get_param(child,'BlockType');
+    if strcmp(kind,'Inport')
+        set_param(child,'Name','data1');
+    elseif strcmp(kind,'Outport')
+        set_param(child,'Name','out');
+    elseif strcmp(kind,[gate 'Port'])
+        set_param(child,'Name','gate');
+    elseif any(strcmp(kind,{'UnitDelay','Delay','Memory','DiscreteIntegrator','Gain','Terminator','Constant'}))
+        delete_block(child);
+    else
+        error('FX95:Template','Unexpected template element %s',kind);
+    end
+end
+end
+
+function args=fx95write(tag,p,args)
+% The known dialog, including coupled mask fields, is one atomic edit.
+% Account for version-specific missing and intrinsic fields explicitly.
+meta=get_param(p,'ObjectParameters');
+dialog=get_param(p,'DialogParameters');
+wanted=args;
+for j=numel(args)-1:-2:1
+    key=args{j};
+    if ~isfield(meta,key) && ~(isstruct(dialog) && isfield(dialog,key))
+        fprintf('%s NOTE FIELD|%s|%s|absent\n',tag,p,key);
+        args(j:j+1)=[];
+    elseif isfield(meta,key) && any(strcmp(meta.(key).Attributes,'read-only'))
+        args(j:j+1)=[];
+    end
+end
+if ~isempty(args), set_param(p,args{:}); end
+% Last, preserve any other release-specific dialog entries explicitly.
+% Never write a dependent value on its own or force a read-only entry.
+d=get_param(p,'DialogParameters');
+other={};
+if isstruct(d)
+    keys=fieldnames(d);
+    for k=1:numel(keys)
+        key=keys{k};
+        if strcmp(key,'StateSignalObject') || any(strcmp(key,wanted(1:2:end))), continue; end
+        try
+            value=get_param(p,key);
+            wanted(end+1:end+2)={key,value}; %#ok<AGROW>
+            if ~isfield(meta,key) || ~any(strcmp(meta.(key).Attributes,'read-only'))
+                other(end+1:end+2)={key,value}; %#ok<AGROW>
+            end
+        catch ex
+            fprintf('%s NOTE FIELD|%s|%s|%s\n',tag,p,key,ex.identifier);
+        end
+    end
+end
+if ~isempty(other)
+    try
+        set_param(p,other{:},args{:});
+    catch ex
+        fprintf('%s NOTE FIELD|%s|additional|%s|%s\n',tag,p,ex.identifier,fx95text(ex.message));
+        if ~isempty(args), set_param(p,args{:}); end
+    end
+end
+args=wanted;
+end
+
+function fx95read(tag,p,args)
+for k=1:2:numel(args)
+    try
+        actual=get_param(p,args{k});
+        if ~isequal(actual,args{k+1})
+            fprintf('%s NOTE DIFF|%s|%s|%s|%s\n',tag,p,args{k},fx95text(args{k+1}),fx95text(actual));
+        end
+    catch ex
+        fprintf('%s NOTE DIFF|%s|%s|read|%s\n',tag,p,args{k},ex.identifier);
+    end
+end
+end
+
+function s=fx95text(v)
+if ischar(v), s=v; else, s=class(v); end
+s=regexprep(s,'[|\s]+',' ');
+s=s(1:min(800,end));
+end
+
+function s=fx95hex(v)
+s=reshape(num2hex(v(:)).',1,[]);
+end
+
+function fx95trace(z,ts,ticks)
+fx95time(ts.Time,ticks);
+stamp=double(ts.Time(:)); v=ts.Data; n=numel(stamp);
+assert(isreal(v) && n>0 && mod(numel(v),n)==0,'FX95:Size','Invalid real trace');
+w=numel(v)/n;
+dims=size(v);
+if ts.IsTimeFirst
+    assert(dims(1)==n && nnz(dims(2:end)>1)<=1,'FX95:Shape','Non-vector sample');
+    v=reshape(v,n,w).';
+else
+    assert(dims(end)==n && nnz(dims(1:end-1)>1)<=1,'FX95:Shape','Non-vector sample');
+    v=reshape(v,w,n);
+end
+v=v(:);
+if islogical(v)
+    ty='boolean'; words=sprintf('%d ',v);
+elseif isa(v,'single') || isa(v,'double')
+    ty=class(v); words=fx95hex(v);
+elseif isinteger(v)
+    cl=class(v);
+    wl=str2double(regexprep(cl,'[^0-9]',''));
+    ty=sprintf('fixdt(%d,%d,0)',startsWith(cl,'int'),wl);
+    words=sprintf('%.0f ',double(v));
+else
+    assert(isfi(v) && isfixed(v),'FX95:Storage','Expected fixed or real data');
+    g=numerictype(v);
+    assert(g.Bias==0 && g.Slope==2^(-g.FractionLength),'FX95:Grid','Nonbinary scaling');
+    ty=sprintf('fixdt(%d,%d,%d)',issigned(v),g.WordLength,g.FractionLength);
+    words=sprintf('%.0f ',double(storedInteger(v)));
+end
+assert(w==z{3},'fxsim:Shape','Lane count differs');
+want=z{2};
+if startsWith(want,'int') || startsWith(want,'uint')
+    want=sprintf('fixdt(%d,%d,0)',z{4}{1},z{4}{2});
+end
+assert(strcmp(ty,want),'fxsim:Type','Grid differs');
+chunks=z{5};
+expected=[chunks{:}];
+if strcmp(ty,'single') || strcmp(ty,'double')
+    digits=8+8*strcmp(ty,'double');
+    bad=find(any(reshape(lower(words)~=lower(expected),digits,[]),1),1);
+else
+    bad=find(sscanf(words,'%f')~=sscanf(expected,'%f'),1);
+end
+if ~isempty(bad)
+    error('fxsim:Word','%s lane %d tick %d',z{1},mod(bad-1,w)+1,floor((bad-1)/w));
+end
+end

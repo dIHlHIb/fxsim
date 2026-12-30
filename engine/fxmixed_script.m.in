@@ -1,0 +1,248 @@
+
+function fx84mix(m,step,n,verbose,inputs,blocks,wires,outputs,taps)
+if verbose, fprintf('FX84H|%s|%s\n',m,computer('arch')); end
+stage='setup';
+try
+    new_system(m);
+    guard=onCleanup(@() close_system(m,0));
+    time=(0:n-1)'*str2double(step);
+    hw='Intel->x86-64 (Windows64)';
+    set_param(m,'SolverType','Fixed-step','Solver','FixedStepDiscrete','FixedStep',step, ...
+        'SolverMode','SingleTasking','StartTime','0','StopTime',sprintf('%.17g',time(end)), ...
+        'SimulationMode','normal','ReturnWorkspaceOutputs','on','SignalInfNanChecking','none', ...
+        'IntegerOverflowMsg','none','IntegerSaturationMsg','none','ParameterOverflowMsg','error', ...
+        'ParameterPrecisionLossMsg','none','BlockReduction','off','ProdHWDeviceType',hw, ...
+        'SaveOutput','on','OutputSaveName','yout','SaveFormat','Dataset','SaveTime','off', ...
+        'LimitDataPoints','off','Decimation','1','SaveState','off','SaveFinalState','off', ...
+        'SignalLogging','off','LoadExternalInput','off','LoadInitialState','off');
+    for j=1:numel(inputs)
+        u=inputs{j};
+        feed84(m,u{1},u{2},time,step);
+    end
+    for j=1:numel(blocks)
+        b=blocks{j}; p=[m '/' b{1}]; src=sprintf(b{2});
+        if startsWith(src,'simulink/'), load_system('simulink'); end
+        if startsWith(src,'dsparch4/'), load_system('dsparch4'); end
+        add_block(src,p);
+        args=b{3};
+        if any(strcmp(src,{'built-in/DiscreteFilter','built-in/DiscreteFir', ...
+                'built-in/DiscreteTransferFcn','built-in/DiscreteIntegrator', ...
+                'built-in/Relay','built-in/RateLimiter','dsparch4/Biquad Filter'}))
+            paramsFloat(p,args);
+        else
+            if ~isempty(args), set_param(p,args{:}); end
+            fields84(p,b{4});
+        end
+    end
+    for j=1:numel(outputs)
+        add_block('built-in/Outport',[m '/' outputs{j}],'Port',num2str(j), ...
+            'PortDimensions','-1','SampleTime','-1','OutDataTypeStr','Inherit: auto','SignalType','real');
+    end
+    for j=1:numel(wires)
+        w=wires{j};
+        add_line(m,sprintf('%s/%d',w{1},w{2}),sprintf('%s/%d',w{3},w{4}));
+    end
+    for j=1:numel(taps)
+        a=taps{j};
+        if a{4}~=0, continue, end
+        key=sprintf('log_%d',j); p=[m '/' key];
+        add_block('built-in/ToWorkspace',p,'VariableName',key,'SaveFormat','Timeseries', ...
+            'FixptAsFi','on','MaxDataPoints','inf','Decimation','1','SampleTime','-1');
+        fields84(p,{'Save2DSignal','3-D array (concatenate along third dimension)', ...
+            'SaveFixedPointSignal','on','LogFixptAsFi','on'});
+        add_line(m,sprintf('%s/%d',a{1},a{2}),[key '/1']);
+    end
+    stage='simulation';
+    r=sim(m);
+    stage='readout';
+    assert(strcmp(get_param(m,'ProdHWDeviceType'),hw) && strcmp(get_param(m,'Solver'),'FixedStepDiscrete') ...
+        && str2double(get_param(m,'FixedStep'))==str2double(step),'FX84:Config','Changed solver, step or hardware');
+    saved=r.get('yout');
+    assert(numElements(saved)==numel(outputs),'FX84:Count','Wrong root Outport count');
+    rows={}; first='';
+    for j=1:numel(taps)
+        a=taps{j}; label=a{3};
+        if a{4}==0
+            ts=r.get(sprintf('log_%d',j));
+        else
+            el=saved.get(a{4});
+            assert(strcmp(el.BlockPath.getBlock(1),[m '/' a{1}]),'FX84:Port','Unexpected Outport %s',label);
+            ts=el.Values;
+        end
+        [lines,problem]=read84(m,label,ts,time,a{5},a{6});
+        rows=[rows lines];
+        if isempty(first), first=problem; end
+    end
+    if verbose
+        for j=1:numel(rows), fprintf('%s\n',rows{j}); end
+    end
+    stage='check';
+    if ~isempty(first), error('FX84:Mismatch','%s',first); end
+    fprintf('%s PASS\n',m);
+catch ex
+    msg=[ex.identifier ' ' ex.message];
+    if ~isempty(ex.cause), msg=[msg ' // ' ex.cause{1}.identifier ' ' ex.cause{1}.message]; end
+    msg=regexprep(regexprep(msg,'<[^>]*>',''),'[|\s]+',' ');
+    if verbose && ~strcmp(stage,'check'), fprintf('%s|intel|ERR|%s|%s\n',m,stage,msg(1:min(end,600))); end
+    fprintf('%s FAIL %s %s\n',m,stage,msg(1:min(end,600)));
+end
+end
+
+function [rows,first]=read84(tag,k,ts,time,constant,expected)
+first=''; v=ts.Data;
+n=numel(time); raw=numel(ts.Time);
+assert(raw==n || (constant && raw==1),'FX84:Count','Unexpected sample count on %s',k);
+assert(isreal(v) && all(double(ts.Time(:))==time(1:raw)), ...
+    'FX84:Clock','Unexpected sample grid or complex signal on %s',k);
+w=numel(v)/raw;
+assert(w==numel(expected{2}),'FX84:Width','Unexpected width on %s',k);
+if ts.IsTimeFirst, v=reshape(v,raw,w); else, v=reshape(v,w,raw).'; end
+if isinteger(v), v=fi(v); end
+kind=class(v); fixed=isfi(v) && isfixed(v);
+if fixed
+    T=numerictype(v);
+    assert(T.Bias==0 && T.Slope==2^(-T.FractionLength),'FX84:Scale','Nonbinary scale on %s',k);
+    kind=sprintf('fixdt(%d,%d,%d)',issigned(v),T.WordLength,T.FractionLength);
+elseif islogical(v)
+    kind='boolean';
+end
+wantType=expected{1};
+if strcmp(wantType,'uint8'), wantType='fixdt(0,8,0)'; end
+if ~strcmp(kind,wantType), first=sprintf('%s expected %s got %s',k,wantType,kind); end
+rows=cell(1,w+1);
+for j=1:w
+    key=k;
+    if w>1, key=sprintf('%s[%d]',k,j); end
+    if isa(v,'double') || isa(v,'single')
+        words=cellstr(lower(num2hex(v(:,j))));
+    else
+        words=cell(raw,1);
+        for i=1:raw
+            z=v(i,j);
+            if fixed && issigned(v), t=strtrim(sdec(z));
+            elseif fixed, t=strtrim(dec(z));
+            elseif islogical(v), t=sprintf('%d',z);
+            else, error('FX84:Type','Unexpected type %s',kind);
+            end
+            words{i}=regexprep(t,'^(-?)0+(?=[0-9])','$1');
+        end
+    end
+    rows{j}=sprintf('%s|intel|%s|%s|%s',tag,key,kind,strjoin(words,' '));
+    if raw==1 && n>1, words=repmat(words,n,1); end
+    want=strsplit(expected{2}{j},' ');
+    assert(numel(want)==n,'FX84:Expected','Invalid oracle count on %s',key);
+    idx=find(~strcmp(want(:),words(:)),1);
+    if ~isempty(idx) && isempty(first)
+        first=sprintf('%s tick %d expected %s got %s',key,idx-1,want{idx},words{idx});
+    end
+end
+rows{end}=sprintf('FX84T|%s|%s|%s',tag,k,strjoin(cellstr(lower(num2hex(double(ts.Time(:))))),' '));
+end
+
+function fields84(p,args)
+% The same pane can have different redundant fields across releases.
+info = get_param(p,'ObjectParameters');
+for i=1:2:numel(args)
+    k=args{i}; v=args{i+1};
+    if isfield(info,k) && ~any(strcmp(info.(k).Attributes,'read-only'))
+        try
+            set_param(p,k,v);
+        catch ex
+            if ~isequal(get_param(p,k),v)
+                rethrow(ex);
+            end
+        end
+    end
+end
+end
+
+function series84(m,k,time,step,v)
+name = ['in_' k];
+assignin(get_param(m,'ModelWorkspace'),name,timeseries(v,time));
+path = [m '/' k];
+add_block('built-in/FromWorkspace',path,'VariableName',name, ...
+    'SampleTime',step,'Interpolate','off','OutputAfterFinalValue','Holding final value','ZeroCross','off');
+fields84(path,{'OutDataTypeStr','Inherit: auto','BusOutputAsStruct','off','SignalType','auto'});
+end
+
+function feed84(m,k,src,time,step)
+n=numel(time);
+if ~ischar(src{1})
+    w=src{2}; T=numerictype(src{1},w,src{3});
+    v=fi(zeros(n,numel(src)-3),T);
+    z=fi(0,T);
+    for j=1:size(v,2)
+        bits=src{j+3};
+        assert(numel(bits)==n*w,'FX84:Fixed','Bad fixed input');
+        for i=1:n
+            z.bin=bits((i-1)*w+1:i*w);
+            v(i,j)=z;
+        end
+    end
+    series84(m,k,time,step,v);
+    return
+end
+kind=src{1}; width=numel(src)-1;
+if strcmp(kind,'boolean')
+    v=false(n,width);
+    for j=1:width, v(:,j)=reshape(src{j+1}=='1',[],1); end
+    series84(m,k,time,step,v);
+    return
+end
+digits=8+8*strcmp(kind,'double');
+v=zeros(n,width,kind);
+for j=1:width
+    H=reshape(src{j+1},digits,[]).';
+    if strcmp(kind,'single')
+        lane=typecast(uint32(hex2dec(H)),'single');
+    else
+        lane=hex2num(H);
+    end
+    v(:,j)=lane(:);
+    assert(isequal(lower(num2hex(v(:,j))),H),'FX84:Bits','Bad floating input');
+end
+series84(m,k,time,step,v);
+end
+
+function paramsFloat(path,args)
+% Apply structure first. Only inert version-specific fields may be absent.
+if any(strcmp(args{1},{'FilterStructure','IntegratorMethod'}))
+    set_param(path,args{1:2});
+end
+prm = get_param(path,'ObjectParameters');
+extras = {'RTWStateStorageTypeQualifier','CodeGenStateStorageTypeQualifier', ...
+    'StateStorageClass','StateMustResolveToSignalObject','StateName','LinearizeAsGain', ...
+    'DiagnosticForDelayLength','RemoveDelayLengthCheckInGeneratedCode','IgnoreLimit', ...
+    'LockScale','allowOverrides','InitialDenominatorStates','MultiplicandDataTypeStr', ...
+    'MinAlgLoopOccurrences','PermitHierarchicalResolution','RTWSystemCode','ShowOutputPort', ...
+    'UseBusObject','BusOutputAsStruct','LatchInputForFeedbackSignals','LatchByDelayingOutsideSignal', ...
+    'OutputFunctionCall','IconDisplay','Unit','VarSizeSig','OutMin','OutMax','StorageClass', ...
+    'SignalName','MustResolveToSignalObject','EnsureOutportIsVirtual','InputSameDT', ...
+    'CollapseMode','CollapseDim','ZeroCross','SampleTime'};
+for j = numel(args)-1:-2:1
+    key = args{j};
+    if isfield(prm,key) && any(strcmp(prm.(key).Attributes,'read-only'))
+        actual = get_param(path,key);
+        assert(isequal(actual,args{j+1}) || (isempty(actual) && isempty(args{j+1})), ...
+            'fxsim:ReadOnly','Unexpected intrinsic %s',key);
+        args(j:j+1) = [];
+    elseif any(strcmp(key,extras)) && ~isfield(prm,key)
+        assert(~strcmp(key,'SampleTime') || strcmp(args{j+1},'-1'),'fxsim:Clock','No sample time field');
+        assert(~strcmp(key,'InitialDenominatorStates') || strcmp(args{j+1},'0'),'fxsim:IC','No second IC field');
+        args(j:j+1) = [];
+    end
+end
+set_param(path,args{:});
+% A mode change can affect dependent controls. Verify the effective choices.
+selectors = {'FilterStructure','IIRFiltStruct','IntegratorMethod','InitialConditionSetting', ...
+    'InitialConditionSource','LimitOutput','ShowEnablePort','ExternalReset','ResetTriggerType', ...
+    'OutputWhenDisabled','StatesWhenEnabling','InputProcessing','SampleTimeMode'};
+for j = 1:2:numel(args)
+    key = args{j};
+    if any(strcmp(key,selectors))
+        assert(strcmpi(get_param(path,key),args{j+1}),'fxsim:Mode','Unexpected %s',key);
+    elseif strcmp(key,'SampleTime')
+        assert(str2double(get_param(path,key))==str2double(args{j+1}),'fxsim:Clock','Wrong period');
+    end
+end
+end

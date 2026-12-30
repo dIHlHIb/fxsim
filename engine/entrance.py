@@ -60,6 +60,9 @@ def _target(b):
     return t, how, sat == "on"
 
 
+TWIN = "_line_"   # x_line_2: the second line of the floating Inport x
+
+
 def split(req):
     """(the request with every floating Inport given in the type of its conversion, the inputs as they were given, whether a sample overflowed), or None.
     Blocks and lines stay exactly as they are written, so the engine checks the design itself"""
@@ -95,24 +98,85 @@ def split(req):
         "outputs"] * (req.get("outputs", "outports") != "outports")
     if odd:
         raise GraphError("UNSUPPORTED", odd[0], "%s is not supported beside a floating-point input" % odd[0])
-    for p, _, _, goals, _ in found:
-        if len(goals) > 1:
-            raise GraphError("UNSUPPORTED", "design.blocks.%s" % p, "a floating-point Inport into two or more lines is not supported: give each conversion an Inport "
-                             "of its own, with the same samples")
     count = req.get("nsteps")
     count = count if type(count) is int and count > 0 else None
+    many = []
     new, data, over = dict(blocks), dict(inputs), False
     for p, keys, kind, goals, values in found:
         new[p] = {y: z for y, z in blocks[p].items() if y != "OutDataTypeStr"}
         for k in keys:
             data[k], left = _record(values[k][:count], goals[0], k, kind)
             over = over or left
+        # a second line of the same Inport: a conversion of its own, so an Inport of its own with the same samples (Native: DRAW_ENTRANCE_1 and _2)
+        for j, goal in enumerate(goals[1:], 2):
+            twin = "%s%s%d" % (p, TWIN, j)
+            if twin in blocks:
+                return None
+            new[twin] = {y: z for y, z in new[p].items() if y != "Port"}
+            for k in keys:
+                data[twin + k[len(p):]], left = _record(values[k][:count], goal, k, kind)
+                over = over or left
+            at = [i for i, x in enumerate(lines) if x.get("src") == p][1]
+            lines = lines[:at] + [dict(lines[at], src=twin)] + lines[at + 1:]
+            many.append(at)
     kept = {k: inputs[k] if count is None else {y: z[:count] if isinstance(z, list) else z for y, z in inputs[k].items()} for ks in ports.values() for k in ks}
-    return dict(req, design=dict(design, blocks=new), inputs=data), kept, over
+    return dict(req, design=dict(design, blocks=new, lines=lines) if many else dict(design, blocks=new), inputs=data), kept, over
+
+
+def _record_plain(values, goal, kind):
+    """What _record gives, without a fraction for every sample, where every sample is zero or a normal number before and after scaling; else None, and
+    _record goes through the samples one by one. Scaling by a power of two is exact between normal numbers, and only the smallest and the largest magnitude
+    have to be looked at. Every step on the scaled samples is exact: floor, ceil, trunc and round give integers, a sample lies at most 1/2 from the
+    integer that round gives, so their difference is exact, and Python compares a float with an integer exactly"""
+    t, how, sat = goal
+    if not all(map(math.isfinite, values)):
+        return None
+    sizes = [abs(x) for x in values if x]
+    small, large = NORMAL[kind]
+    if sizes and min(sizes) < small:
+        return None
+    if t == "boolean":
+        return {"type": "boolean", "ints": [1 if x else 0 for x in values]}, False
+    s, w, f = t
+    if not -256 <= f <= 256:
+        return None
+    if sizes and not (small <= Fraction(min(sizes)) * Fraction(2) ** f and Fraction(max(sizes)) * Fraction(2) ** f <= large):
+        return None
+    if sizes and f < 0 and min(sizes) < 2.0 ** (-149 - f):   # (fxfloatsim.float_to_fixed looks at these more closely)
+        return None
+    scale = 2.0 ** f
+    y = [x * scale for x in values]
+    if how == "Floor":
+        ints = list(map(math.floor, y))
+    elif how == "Ceiling":
+        ints = list(map(math.ceil, y))
+    elif how in ("Zero", "Simplest"):
+        ints = list(map(math.trunc, y))
+    elif how == "Convergent":
+        ints = list(map(round, y))
+    elif how == "Nearest":   # a half goes up: round has taken it down to the even integer below, or up already
+        ints = [n + (x - n == 0.5) for x, n in zip(y, map(round, y))]
+    elif how == "Round":   # a half goes away from zero
+        ints = [n + (x - n == 0.5 and x > 0) - (n - x == 0.5 and x < 0) for x, n in zip(y, map(round, y))]
+    else:
+        return None
+    low, high = (-(1 << (w - 1)), (1 << (w - 1)) - 1) if s else (0, (1 << w) - 1)
+    left = False
+    if ints and (min(ints) < low or max(ints) > high):
+        if sat:
+            left = any(x >= high + 1 or x <= low - 1 for x in y)
+            ints = [low if n < low else high if n > high else n for n in ints]
+        else:   # (a wrapped sample is a multiple of 2^w away from the rounded one)
+            left, over, half = True, (1 << w) - 1, 1 << (w - 1)
+            ints = [n if low <= n <= high else ((n + half) & over) - half if s else n & over for n in ints]
+    return {"s": s, "wl": w, "fl": f, "ints": ints}, left
 
 
 def _record(values, goal, key, kind="double"):
     """(the samples of one signal of the floating type kind after its conversion, whether one of them saturated or wrapped)"""
+    quick = _record_plain(values, goal, kind)
+    if quick is not None:
+        return quick
     import fxfloatsim
     from fxgraph_lib import GraphError
     t, how, sat = goal
@@ -139,7 +203,18 @@ def run(req, handle):
     if made is None:
         return None
     new, inputs, over = made
-    res = handle(new)
+    twins = {n: n[:n.rindex(TWIN)] for n in new["design"]["blocks"] if n not in req["design"]["blocks"]}
+    try:
+        res = handle(new)
+    except Exception as e:
+        for n, p in twins.items():   # (named as the request names it)
+            if str(getattr(e, "where", "")).startswith(("design.blocks." + n, "inputs." + n)):
+                e.where = e.where.replace(n, p, 1)
+                e.message = str(e.message).replace(n, p)
+        raise
+    for k in ("compiled_types", "compiled_port_types", "sample_times", "defaults_used"):
+        if isinstance(res.get(k), dict):
+            res[k] = {n: v for n, v in res[k].items() if n not in twins and _base(n) not in twins}
     types = res.get("compiled_types")
     for k, v in inputs.items() if isinstance(types, dict) else ():
         for n in (k, _base(k)):

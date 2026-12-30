@@ -1,0 +1,172 @@
+types,branch,alone,loop,example
+double,"InitialConditionForIntegrator: not zero",0,1,PD1/03/d071
+double,"clamping: stops the integral, Backward Euler",0,4,PD1/01/d004
+double,"clamping: stops the integral, Forward Euler",0,4,PD1/01/d042
+double,"correction: Forward Euler",0,2,PD1/01/d012
+double,"correction: Trapezoidal",0,6,PD1/01/d089
+double,"limit: lower reached",0,18,PD1/01/d004
+double,"limit: upper reached",0,18,PD1/01/d004
+double,"limit: zero is a limit",0,1,PD1/01/d042
+inner,"D: negative",1,0,PD1/04/d010
+inner,"D: rounded",31,27,PD1/01/d023
+inner,"DGainOutDataTypeStr: written",15,17,PD1/04/d002
+inner,"DParamDataTypeStr: written",15,17,PD1/04/d002
+inner,"DifferentiatorOutDataTypeStr: written",5,2,PD1/04/d008
+inner,"Filter: a shift",3,3,PD1/04/d016
+inner,"Filter: a stored constant",13,15,PD1/04/d002
+inner,"FilterOutDataTypeStr: written",16,18,PD1/04/d002
+inner,"I: negative",7,0,PD1/04/d042
+inner,"I: rounded",50,26,PD1/01/d113
+inner,"IGainOutDataTypeStr: Inherit: Same as input",1,0,PD1/04/d136
+inner,"IGainOutDataTypeStr: written",36,33,PD1/04/d002
+inner,"IParamDataTypeStr: written",32,31,PD1/04/d002
+inner,"InitialConditionForIntegrator: not zero",1,0,FX63/363
+inner,"Integrator: a shift",9,8,PD1/04/d016
+inner,"Integrator: a stored constant",30,27,PD1/04/d002
+inner,"IntegratorOutDataTypeStr: written",39,35,PD1/04/d002
+inner,"Kb: rounded",2,1,PD1/04/d002
+inner,"KbOutDataTypeStr: written",2,1,PD1/04/d110
+inner,"KbParamDataTypeStr: written",2,1,PD1/04/d110
+inner,"LowerSaturationLimit: rounded",15,9,PD1/01/d008
+inner,"N: rounded",3,1,PD1/04/d016
+inner,"NGainOutDataTypeStr: written",16,19,PD1/04/d002
+inner,"NParamDataTypeStr: written",11,15,PD1/04/d002
+inner,"P: negative",3,0,PD1/04/d024
+inner,"P: rounded",79,52,PD1/03/d139
+inner,"PGainOutDataTypeStr: Inherit: Same as input",1,0,PD1/04/d136
+inner,"PGainOutDataTypeStr: written",38,38,PD1/04/d002
+inner,"PParamDataTypeStr: written",34,35,PD1/04/d002
+inner,"SumAccumDataTypeStr: Inherit: Same as first input",1,0,PD1/04/d133
+inner,"SumAccumDataTypeStr: written",5,2,PD1/04/d068
+inner,"SumDAccumDataTypeStr: written",1,1,PD1/04/d068
+inner,"SumDOutDataTypeStr: written",4,2,PD1/04/d022
+inner,"SumI1OutDataTypeStr: written",2,1,PD1/04/d110
+inner,"SumI2OutDataTypeStr: written",2,1,PD1/04/d110
+inner,"SumOutDataTypeStr: Inherit: Same as first input",1,0,PD1/04/d121
+inner,"SumOutDataTypeStr: written",52,52,PD1/04/d002
+inner,"UpperSaturationLimit: rounded",17,14,PD1/01/d008
+inner,"accumulator: a unit with the period in it takes one more bit",4,1,PD1/04/d021
+inner,"accumulator: fewer places than the inputs",36,37,PD1/04/d002
+inner,"accumulator: the exact sum in 32 bits",7,3,PD1/04/d002
+inner,"accumulator: the type of the output",180,55,FX80/big2/b0043
+inner,"back-calculation: opened by IntegratorOutDataTypeStr",7,3,PD1/04/d002
+inner,"back-calculation: opened by SumOutDataTypeStr",1,0,PD1/04/d140
+inner,"clamping: lets the integral come back, Backward Euler",0,1,PD1/04/d029
+inner,"clamping: lets the integral come back, Forward Euler",4,1,PD1/04/d141
+inner,"clamping: lets the integral come back, Trapezoidal",1,0,PD1/04/d010
+inner,"clamping: stops the integral, Backward Euler",3,3,PD1/04/d018
+inner,"clamping: stops the integral, Forward Euler",6,8,PD1/01/d008
+inner,"clamping: stops the integral, Trapezoidal",2,1,PD1/04/d062
+inner,"correction: Backward Euler",4,0,PD1/04/d020
+inner,"correction: Forward Euler",3,3,PD1/04/d002
+inner,"correction: Trapezoidal",1,0,PD1/04/d082
+inner,"filter: opened by FilterOutDataTypeStr",16,18,PD1/04/d002
+inner,"filter: opened by NGainOutDataTypeStr",3,2,PD1/04/d021
+inner,"filter: opened by SumDOutDataTypeStr",1,0,PD1/04/d148
+inner,"input: 12 bits",27,0,PD1/01/d075
+inner,"input: 14 bits",1,0,PD1/03/d082
+inner,"input: 16 bits",163,81,FX80/big2/b0043
+inner,"input: 32 bits",21,0,PD1/04/d010
+inner,"limit: lower reached",20,17,PD1/01/d008
+inner,"limit: upper reached",23,15,PD1/01/d008
+inner,"limit: zero is a limit",4,5,PD1/04/d016
+inner,"period: inside a type",140,31,FX80/big2/b0043
+inner,"period: inside the type of the output",8,0,PD1/01/d021
+inner,"product: a stored constant between two units",0,1,PD1/04/d021
+inner,"rounding: Ceiling",3,3,PD1/04/d090
+inner,"rounding: Convergent",4,2,PD1/04/d047
+inner,"rounding: Floor",166,65,FX80/big2/b0043
+inner,"rounding: Nearest",11,1,PD1/04/d019
+inner,"rounding: Round",4,4,PD1/04/d071
+inner,"rounding: Zero",3,3,PD1/04/d021
+inner,"rounding: filter",17,17,PD1/04/d002
+inner,"rounding: product",29,25,PD1/04/d008
+inner,"rounding: step",35,29,PD1/04/d002
+inner,"rounding: sum",174,68,FX80/big2/b0043
+inner,"saturation: state",1,3,PD1/01/d113
+inner,"saturation: sum",2,0,PD1/04/d072
+inner,"sum: a product in double between two units, from more than 32 bits",3,0,PD1/04/d084
+inner,"sum: a stored constant between two units",137,31,FX80/big2/b0043
+inner,"tie: Ceiling",1,1,PD1/04/d091
+inner,"tie: Convergent",3,2,PD1/04/d047
+inner,"tie: Floor",47,35,PD1/01/d023
+inner,"tie: Nearest",3,1,PD1/04/d019
+inner,"tie: Round",3,3,PD1/04/d071
+inner,"tie: Zero",3,2,PD1/04/d098
+inner,"word beyond 32 bits: D gain",3,0,PD1/04/d038
+inner,"word beyond 32 bits: I gain",5,0,PD1/04/d011
+inner,"word beyond 32 bits: Kb gain",2,0,PD1/04/d006
+inner,"word beyond 32 bits: N gain",4,1,PD1/04/d045
+inner,"word beyond 32 bits: P gain",8,0,PD1/04/d001
+inner,"word beyond 32 bits: difference",1,0,PD1/04/d070
+inner,"word beyond 32 bits: filter",1,0,PD1/04/d148
+inner,"word beyond 32 bits: filter error",1,0,PD1/04/d107
+inner,"word beyond 32 bits: filter error acc",1,0,PD1/04/d107
+inner,"word beyond 32 bits: integral",3,0,PD1/04/d084
+inner,"word beyond 32 bits: integrand",1,0,PD1/04/d006
+inner,"word beyond 32 bits: integrand acc",1,0,PD1/04/d006
+inner,"word beyond 32 bits: raw",6,0,PD1/04/d001
+inner,"word beyond 32 bits: sum",5,0,PD1/04/d027
+inner,"word beyond 32 bits: sum acc",5,0,PD1/04/d027
+inner,"wrap: state",13,5,PD1/03/d139
+written,"D: negative",3,0,PD1/03/d070
+written,"D: rounded",73,79,FX80/big2/b0004
+written,"D: zero",24,0,FX63/59
+written,"I: negative",1,0,PD1/03/d073
+written,"I: rounded",32,41,FX80/big2/b0016
+written,"InitialConditionForIntegrator: not zero",18,1,PD1/03/d125
+written,"InitialConditionForIntegrator: rounded",4,0,FX63/31
+written,"Kb: rounded",3,1,PD1/03/d056
+written,"LowerSaturationLimit: rounded",19,23,PD1/01/d005
+written,"N: rounded",0,1,PD1/03/d065
+written,"P: negative",10,0,FX63/31
+written,"P: rounded",48,63,PD1/01/d001
+written,"UpperSaturationLimit: rounded",22,27,PD1/01/d005
+written,"clamping: lets the integral come back, Backward Euler",1,1,PD1/03/d059
+written,"clamping: lets the integral come back, Forward Euler",0,5,PD1/01/d024
+written,"clamping: lets the integral come back, Trapezoidal",1,4,PD1/01/d145
+written,"clamping: stops the integral, Backward Euler",15,15,FX80/big2/b0057
+written,"clamping: stops the integral, Forward Euler",17,27,FX80/big2/b0013
+written,"clamping: stops the integral, Trapezoidal",9,13,FX80/big2/b0113
+written,"correction: Backward Euler",9,8,FX80/big2/b0305
+written,"correction: Forward Euler",21,20,FX80/big2/b0042
+written,"correction: Trapezoidal",7,21,FX80/big2/b0016
+written,"input: coarser than the written type's grid",161,130,FX80/big2/b0004
+written,"input: finer than the written type's grid",30,16,FX80/big2/b0036
+written,"input: on the written type's grid",73,88,FX80/big2/b0204
+written,"limit: both limits are above zero",1,0,PD1/03/d016
+written,"limit: lower reached",84,108,FX80/big2/b0013
+written,"limit: upper reached",86,106,FX80/big2/b0013
+written,"limit: zero is a limit",5,8,PD1/01/d045
+written,"rate: a shift",9,7,FX80/big2/b0029
+written,"rate: a stored constant",30,28,FX80/big2/b0016
+written,"rounding: Ceiling",11,5,PD1/01/d048
+written,"rounding: Convergent",14,13,FX80/big2/b0073
+written,"rounding: Floor",152,142,FX80/big2/b0006
+written,"rounding: Nearest",14,18,FX80/big2/b0004
+written,"rounding: Round",16,16,FX80/big2/b0104
+written,"rounding: Zero",14,10,FX80/big2/b0036
+written,"rounding: feedback",20,18,FX80/big2/b0042
+written,"rounding: filter",78,72,FX80/big2/b0004
+written,"rounding: product",127,118,FX80/big2/b0036
+written,"rounding: step",158,160,FX80/big2/b0004
+written,"rounding: sum",28,28,FX80/big2/b0025
+written,"saturation: filter",7,0,FX63/30
+written,"saturation: product",6,5,FX80/big2/b0135
+written,"saturation: state",4,2,FX80/big2/b0135
+written,"saturation: sum",9,2,FX80/big2/b0135
+written,"step of the filter: a shift",12,20,FX80/big2/b0104
+written,"step of the filter: a stored constant",83,59,FX80/big2/b0004
+written,"step: a shift",58,52,FX80/big2/b0104
+written,"step: a stored constant",134,132,FX80/big2/b0004
+written,"tie: Ceiling",10,2,PD1/01/d048
+written,"tie: Convergent",8,6,FX80/big2/b0073
+written,"tie: Floor",71,88,FX80/big2/b0025
+written,"tie: Nearest",8,9,FX80/big2/b0196
+written,"tie: Round",9,7,FX80/big2/b0104
+written,"tie: Zero",12,3,FX80/big2/b0036
+written,"wrap: feedback",1,3,PD1/03/d029
+written,"wrap: filter",10,3,PD1/01/d150
+written,"wrap: product",5,14,FX80/big2/b0508
+written,"wrap: state",2,3,FX80/big2/b0508
+written,"wrap: sum",9,8,FX80/big2/b0508

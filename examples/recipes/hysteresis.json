@@ -1,0 +1,13 @@
+{"design": {"blocks": {
+  "x": {"type": "Inport", "SampleTime": "0.001"}, "up": {"type": "CompareToConstant", "relop": ">=", "const": "22"},
+  "stay": {"type": "CompareToConstant", "relop": ">", "const": "18"}, "was": {"type": "UnitDelay", "InitialCondition": "0"},
+  "keep": {"type": "LogicalOperator", "Operator": "AND"}, "on": {"type": "LogicalOperator", "Operator": "OR"},
+  "hi": {"type": "Constant", "Value": "1", "OutDataTypeStr": "fixdt(1,16,8)"},
+  "lo": {"type": "Constant", "Value": "0", "OutDataTypeStr": "fixdt(1,16,8)"},
+  "pick": {"type": "Switch", "Criteria": "u2 ~= 0", "OutDataTypeStr": "fixdt(1,16,8)"}, "y": {"type": "Outport"}},
+ "lines": [
+  {"src": "x", "dst": "up"}, {"src": "x", "dst": "stay"}, {"src": "stay", "dst": "keep"}, {"src": "was", "dst": "keep", "dport": 2},
+  {"src": "up", "dst": "on"}, {"src": "keep", "dst": "on", "dport": 2}, {"src": "on", "dst": "was"}, {"src": "hi", "dst": "pick"},
+  {"src": "on", "dst": "pick", "dport": 2}, {"src": "lo", "dst": "pick", "dport": 3}, {"src": "pick", "dst": "y"}]},
+ "inputs": {
+  "x": {"s": 1, "wl": 16, "fl": 8, "ints": [4352, 5120, 5632, 5120, 4609, 4608, 5120, 5631, 6400, 4352]}}}

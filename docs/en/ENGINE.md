@@ -1,8 +1,6 @@
 # The engine: semantics, execution paths, limits
 
-**This release answers designs with one sample rate, whose signals are real scalars or plain vectors (no complex values, no rows, columns or matrices) with integer, binary-point, Boolean, `double` or `single` types (no slope and bias), and without conditions:** no rate changers, no enabled, triggered, resettable or action parts, no block with an enable, reset, trigger or external-initial-value port, no MATLAB Function block, and no scripts. A design with any of these is refused, with the block and the parameter named.
-
-A form described on this page can still be refused: a design is answered only when each option and each class of value at its blocks, and at a block with several inputs the classes of the first two input types, stand in at least three recordings. The exact word lengths, and the combination of options, may never have been recorded together. Not in this count, but checked by rules of their own: sample times, port numbers, Terminator blocks and written type strings. What only changes the look of a block (position, colour, font) is not counted either. The message names the block and, where one is the cause, the parameter.
+**This version answers designs whose signals are real scalars or plain vectors, with integer, binary-point, Boolean, `double` or `single` types; with one sample rate, or several in the shapes that were compared; and enabled, triggered or resettable parts in a few shapes.** No matrices, no complex signals, no MATLAB Function block, no scripts. See [what is new](NEW.md) and [what is refused](REFUSED.md); the reply to your own request is what holds.
 
 What happens inside `engine/fxgraph`, and the settings that
 control it. Ground rules: [README.md](README.md); the request: [GRAPH.md](GRAPH.md).
@@ -10,7 +8,7 @@ control it. Ground rules: [README.md](README.md); the request: [GRAPH.md](GRAPH.
 ## Semantics
 
 A design is a discrete, fixed-step, single-tasking block diagram, simulated as Simulink does with the
-`FixedStepDiscrete` solver; the step is the one sample time of the design.
+`FixedStepDiscrete` solver; the step is the base step, which may serve several rates.
 
 1. **Compile** (once per request). Inport types come from the input records. Explicit types are taken as written;
    inherited types follow Simulink's rules for each block (internal rule, same as input, same as first input, ...)
@@ -37,8 +35,6 @@ Admission follows recorded R2026b configurations and parameter ranges. Ranges ca
 |---|---|---|
 | C core (`engine/fxgraph_core`) | Supported shapes the engine can lower to C | Supports diagnostics. Forced C can refuse a shape even when its arithmetic fits. |
 | Python path | Explicit Python, wide fixed-point intermediates, unsupported C shapes in auto mode and supported floating-point signals | Fixed-point word lengths up to 4096 bits, subject to block-specific limits. |
-
-For some designs that were recorded earlier, listed in `engine/recorded_restore.json`, the present engine is not used: an earlier one, kept whole in `engine/frozen_*`, computes the answer from your samples. No outputs are stored there, and the reply does not say that this path was taken.
 
 To be sure of the path, ask for it (`"engine": "c"` or `"python"`). See [execution shapes](GRAPH.md#python-path-only) for forced-C exceptions. A `CORE_FAILED` result reports a C-core defect.
 

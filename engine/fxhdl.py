@@ -23,6 +23,7 @@ from fractions import Fraction
 
 import os
 import re
+from fxpattern import Late
 import fxgraph_lib as G
 
 INTERNAL = "\x1d"
@@ -1754,7 +1755,7 @@ def _cnum(v, where):
     return re_, (im or "0")
 
 
-_CPLX_CALL = re.compile(r"^\s*complex\s*\(\s*([^,()]+?)\s*(?:,\s*([^,()]+?)\s*)?\)\s*$")
+_CPLX_CALL = Late(r"^\s*complex\s*\(\s*([^,()]+?)\s*(?:,\s*([^,()]+?)\s*)?\)\s*$")
 
 
 def _cplx_value(v):
@@ -2401,7 +2402,7 @@ CPLX_SUM_PARAMS = {"Inputs": ("++", "+-", "-+", "--", "+++", "++-", "+-+", "-++"
                  "SaturateOnIntegerOverflow": ("off", "on"), "out_wl": (3, 33), "acc_wl": (2, 33)}
 # a real first input with complex others (recorded sign configurations: '-+', '--', '+-', '++-', '+-+', '-++', '-+-')
 CPLX_SUM_REAL_FIRST = ("-+", "--", "+-", "++-", "+-+", "-++", "-+-")
-_FIXDT_LIT = re.compile(r"^fixdt\(\s*([01])\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$")
+_FIXDT_LIT = Late(r"^fixdt\(\s*([01])\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$")
 _CPLX_SUM_SRC = "recordings"
 
 
@@ -2413,7 +2414,7 @@ _CPLX_SUM_SRC = "recordings"
 # except the complex-valued Gain; host and ASIC/FPGA); complex-valued Gains with saturation on differ (9 of 45)
 CPT_WL = (4, 32)
 CPT_ROUND = ("Floor", "Ceiling", "Convergent", "Nearest", "Round", "Simplest", "Zero")
-_NUM_LIT = re.compile(r"^-?\d+(\.\d+)?$")
+_NUM_LIT = Late(r"^-?\d+(\.\d+)?$")
 
 
 def _cpt_type(t):
@@ -3040,7 +3041,8 @@ def post_compile_checks(d, info):
         sb = _port_block(info, s, sp, "design.blocks." + n)    # its own port (as bool_ctrl above)
         if d.otype.get(sb) != t:
             raise G.GraphError("TYPE_MISMATCH", "design.blocks.%s" % n, "load_val has type %s; it must have the "
-                               "count's type fixdt(%d,%d,%d) (Simulink:DataType:InputPortDataTypeMismatch)"
+                               "count's type fixdt(%d,%d,%d) (Simulink:DataType:InputPortDataTypeMismatch): feed it from an Inport of "
+                               "that type; a Data Type Conversion in front of it is not answered here"
                                % (d.type_str(sb) if sb in d.otype else "?", t[0], t[1], t[2]))
     for n, p, x, y in info.get("cplx_exact", []):
         ta, tb = d.otype.get(_port_block(info, x[0], x[1], "design.blocks." + n)), \
@@ -4324,6 +4326,31 @@ def ram_auto_provisional(spec):
     return spec, dict(spec, blocks=blocks)
 
 
+def _math_ahead(spec):
+    """(a filter whose types hang on its input, a Math square, magnitude^2 or reciprocal by the internal rule on the way into it), or None. While the filter's types are settled a
+    Gain of 1 stands for such a Math, and its internal rule gives another type: Simulink has fixdt(1,64,63) behind the square of fixdt(1,16,16), here it was fixdt(1,64,61)
+    (on a Mac, 29 December 2026). A block with a written type between them settles it."""
+    import block_lowering
+    import fxiir
+    import fxlattice
+    blocks, into = spec["blocks"], {}
+    for x in spec["lines"]:
+        into.setdefault(x["dst"], []).append(x["src"])
+    for f in sorted(set(fxiir.inherited(spec)) | {n for n, b in blocks.items() if fxlattice._is(b)}):
+        todo, seen = list(into.get(f, ())), set()
+        while todo:
+            n = todo.pop()
+            b = blocks.get(n)
+            if n in seen or b is None:
+                continue
+            seen.add(n)
+            written = str(b.get("OutDataTypeStr", "Inherit")).strip()
+            if b["type"] == "Math" and block_lowering.math_op(b) in ("square", "magnitude^2", "reciprocal") and written == "Inherit: Inherit via internal rule":
+                return f, n
+            if written.startswith("Inherit"):
+                todo += into.get(n, ())
+
+
 def typed_rewrite(spec, hw, in_types, mlfn=True):
     """The rewrites that need input types: inherited RAM address widths, then the DSP HDL FIR lowering. mlfn=False
     keeps every MATLAB Function on its interpreter cores (Design.compile's fallback, recordings)."""
@@ -4334,6 +4361,10 @@ def typed_rewrite(spec, hw, in_types, mlfn=True):
     spec = sync_ctrl_mark(spec, hw, in_types)
     import fxiir
     import fxlattice
+    ahead = _math_ahead(spec)
+    if ahead:
+        _refuse("design.blocks.%s.OutDataTypeStr" % ahead[1], "%s behind the Math block %s whose output type is left to the internal rule: the types of the filter are not settled there: "
+                "write the output type of %s, as fixdt(1,32,16)" % (ahead[0], ahead[1], ahead[1]))
     # Discrete FIR 'Lattice MA' lowered to Gains / Sums / Unit Delays (engine/fxlattice.py)
     spec = fxlattice.typed(spec, lambda sp, ports: _probe(fxlattice.provisional(fxiir.provisional(
         block_lowering.provisional(sp))), hw, in_types, ports, allow_loop=False, keep_ports=False), hw,
@@ -5336,8 +5367,8 @@ def _ram_owners(d):
 # the HDL Counter lowering (its output register is the Unit Delay under the user's name; constants,
 # up / down adders and the next-value cast as helpers) and the Bit Concat lowering (shifted / cast parts) -- counted
 # by the documented rule as one block of the output's word length, not as their helper blocks
-_HELPERS = {"UnitDelay": re.compile(r"^\x1d(.+)/(init|step|max|up|down|next)$"),
-            "Sum": re.compile(r"^\x1d(.+)/cat\d+_(bits|sh|u)$")}   # (Bit Concat: a Sum of shifted parts)
+_HELPERS = {"UnitDelay": Late(r"^\x1d(.+)/(init|step|max|up|down|next)$"),
+            "Sum": Late(r"^\x1d(.+)/cat\d+_(bits|sh|u)$")}   # (Bit Concat: a Sum of shifted parts)
 
 
 def _counter_owner(d, name):
@@ -5603,7 +5634,6 @@ def dlut_entry(req, design):
     Inport with integer data, the data is checked here: the first out-of-range value stops the run (SIM_DIAGNOSTIC),
     else the block is marked (fxfloatsim.DLUT_OOR_CHECKED) and answered like Warning (its clamp never acts). Any other
     source leaves the block unmarked: it is refused with that reason. Returns the design (a copy when marked)."""
-    import fxfloatsim as FS
     if not isinstance(design, dict) or not isinstance(design.get("blocks"), dict) or \
             not isinstance(design.get("lines"), list):
         return design
@@ -5614,6 +5644,7 @@ def dlut_entry(req, design):
     for n, b in sorted(blocks.items()):
         if not isinstance(b, dict) or b.get("type") != "DirectLookupND":
             continue
+        import fxfloatsim as FS
         bports = sorted(int(ln.get("dport", 1)) for ln in design["lines"] if isinstance(ln, dict) and
                         ln.get("dst") == n and isinstance(blocks.get(ln.get("src")), dict) and
                         blocks[ln["src"]].get("type") == "Inport" and
@@ -5664,14 +5695,16 @@ def expand_dlut_column(design):
     becomes a Mux named as the block, fed by one 1-D Element Direct Lookup per table row (internal blocks), all
     indexed by the column index. A double (inherited) table is the float path's; anything not taken stays as is and
     the block's own checks give the reason."""
-    import fxfloatsim as FS
     if not isinstance(design, dict) or not isinstance(design.get("blocks"), dict) or \
             not isinstance(design.get("lines"), list):
         return design
     blocks, lines = dict(design["blocks"]), list(design["lines"])
     changed = False
     for n, b in sorted(design["blocks"].items()):
-        if not isinstance(b, dict) or b.get("type") != "DirectLookupND" or FS.dlut_double(b) or \
+        if not isinstance(b, dict) or b.get("type") != "DirectLookupND":
+            continue
+        import fxfloatsim as FS
+        if FS.dlut_double(b) or \
                 str(b.get("InputsSelectThisObjectFromTable", "Element")).strip() != "Column":
             continue
         p = dict(LIBRARY_DEFAULTS["DirectLookupND"], **b)

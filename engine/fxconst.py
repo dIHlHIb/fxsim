@@ -8,13 +8,14 @@ class, x / 0 gives the end of the class and 0 / 0 gives 0; a cast rounds and sat
 import ast
 import math
 import re
+from fxpattern import Late
 import struct
 from fractions import Fraction
 
 INT = {"%sint%d" % (u, w): (0, (1 << w) - 1) if u else (-(1 << (w - 1)), (1 << (w - 1)) - 1)
        for u in ("", "u") for w in (8, 16, 32)}
 CASTS = tuple(INT) + ("double", "single", "logical")
-_TOKENS = re.compile(r"\s*(?:(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?(?![\w.])|(?:%s)(?=\s*\()|(?:pi|true|false)\b|[-+*/^()])"
+_TOKENS = Late(r"\s*(?:(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?(?![\w.])|(?:%s)(?=\s*\()|(?:pi|true|false)\b|[-+*/^()])"
                      % "|".join(sorted(CASTS, key=len, reverse=True)))
 
 

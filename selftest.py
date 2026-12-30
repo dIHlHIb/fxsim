@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """python3 -B selftest.py     is this copy whole and does it compute here what it computed where it was made? No MATLAB, no network, about a minute.
 1. every file against MANIFEST.sha256; 2. the compiled program of fxgraph answers; 3. the examples of examples/ for fxgraph: the reply
-must equal the stored one but for times; 4. the accumulator of README.md: 31 + 2 in eight bits wraps to -31.
+must equal the stored one but for times and the list of blockers, which has a time limit; 4. the accumulator of README.md: 31 + 2 in eight bits wraps to -31; 5. a word of 200 bits through a delay.
 The stored replies are fxsim's own. Passing says the installation is good; it does not compare anything with MATLAB: the check script of an exported package does."""
 import hashlib, json, os, subprocess, sys
 for _k in ("FXGRAPH_ERRLOG", "FXGRAPH_RUNLOG", "FXGRAPH_RESULTS"): os.environ.pop(_k, None)   # so that this test writes into this folder only
@@ -18,7 +18,7 @@ def say(ok, what, why=""):
 
 def bare(x):
     if isinstance(x, dict):
-        return {k: bare(v) for k, v in x.items() if k not in ("timing_ms", "run", "time", "elapsed_s", "wall_s")}
+        return {k: bare(v) for k, v in x.items() if k not in ("timing_ms", "run", "time", "elapsed_s", "wall_s", "blockers")}
     return [bare(v) for v in x] if isinstance(x, list) else x
 
 
@@ -60,4 +60,7 @@ p = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "engine", "fxgraph"
 try: got = json.loads(p.stdout)["outputs"]["y"]["ints"]
 except (ValueError, KeyError): got = (p.stdout + p.stderr)[-200:]
 say(got == [124, -124], "accumulator: 31 + 2 in eight bits wraps to -31", "" if got == [124, -124] else str(got))
+q = {"design": {"blocks": {"x": {"type": "Inport"}, "D": {"type": "UnitDelay", "InitialCondition": "0"}}, "lines": [{"src": "x", "dst": "D"}]}, "inputs": {"x": {"s": 1, "wl": 200, "fl": 0, "ints": [-2 ** 199, 2 ** 130 + 5, 7]}}, "outputs": ["D"]}
+got = (json.loads(subprocess.run([sys.executable, "-I", os.path.join(ROOT, "engine", "fxgraph")], input=json.dumps(q).encode(), capture_output=True, cwd=ROOT).stdout or b"{}").get("outputs") or {}).get("D", {}).get("ints")
+say(got == [0, -2 ** 199, 2 ** 130 + 5], "a word of 200 bits keeps every bit through a delay", "" if got == [0, -2 ** 199, 2 ** 130 + 5] else str(got)[:150])
 print("SELF-TEST PASSED" if not bad else "SELF-TEST FAILED: %d" % len(bad)); sys.exit(1 if bad else 0)

@@ -7,8 +7,6 @@ import errno
 import os
 import stat
 import sys
-import uuid
-from pathlib import Path
 
 
 def _fail(code, path, other=None):
@@ -19,6 +17,8 @@ def _fail(code, path, other=None):
 
 def unused_child(parent, prefix):
     # Only used to construct an in-memory request / diagnostic. Never created.
+    import uuid
+    from pathlib import Path
     while True:
         path = Path(parent) / (prefix + uuid.uuid4().hex[:8])
         if not os.path.lexists(path):

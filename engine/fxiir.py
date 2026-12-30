@@ -20,9 +20,11 @@ is the denominator sum cast to the state type (Direct form II), the output the n
 - Direct form II transposed: y = Out(NumAcc(b0 x + s1)); s_k = State(DenAcc(NumProd(b_k x) + s_{k+1} - DenProd(a_k y))).
 'Direct form I transposed' is refused: 3 of its 7 recordings (narrow types, Floor) are not reproduced yet."""
 import json
+import exact_log2
 import math
 import os
 import re
+from fxpattern import Late
 from fractions import Fraction
 
 TYPES = ("DiscreteFilter", "DiscreteTransferFcn")
@@ -49,7 +51,7 @@ DEFAULTS = {"Numerator": "[1]", "Denominator": "[1 0.5]", "InitialStates": "0", 
             "OutDataTypeStr": "Inherit: Inherit via internal rule", "NumCoefMin": "[]", "NumCoefMax": "[]",
             "DenCoefMin": "[]", "DenCoefMax": "[]", "OutMin": "[]", "OutMax": "[]"}
 INTERNAL = "\x1d"
-_FIX = re.compile(r"^fixdt\(\s*([01])\s*,\s*(\d+)\s*,\s*(-?\d+)\s*\)$")
+_FIX = Late(r"^fixdt\(\s*([01])\s*,\s*(\d+)\s*,\s*(-?\d+)\s*\)$")
 
 
 def has(spec):
@@ -245,13 +247,25 @@ def _rewrite(spec, info):
             _refuse(where + ".FilterStructure", structure_why(t, st, allowed),
                     "BAD_PARAM" if t == "DiscreteTransferFcn" and st == DFIIT else "UNSUPPORTED")
         pat = b.get("_Pat") or next((k for k, v in REC_EXPLICIT.items() if all(ty[k_] == v[k_] for k_ in _K)), None)
+        # recordings-a coefficient outside its coefficient type stops Simulink (fxpParameterOverflow, default
+        # diagnostics) -- the common parameter-overflow rule, as for a Gain parameter
+        def fits():
+            for key, tk in (("Numerator", "NumCoefDataTypeStr"), ("Denominator", "DenCoefDataTypeStr")):
+                for v in _vals(p[key], where + "." + key):
+                    G._param_overflow(float(v), ty[tk], where + "." + key, "%s %s: %s in %s" % (t, n, key, tk),
+                                      mode=G.PARAM_OVERFLOW_DEFAULT)
         if pat is None:
-            _refuse(where, ('%s with the explicit internal types %s: only the three recorded type sets '
-                'were answered (for example, State fixdt(1,24,16), coefficients fixdt(1,16,14), '
+            try:
+                fits()   # (whatever the type set: before it is blamed)
+            except G.GraphError as e:   # (the model's own diagnostics are not known here: no claim that Simulink stops in this one)
+                _refuse(e.where, e.message.partition(" (Simulink stops")[0] + ": Simulink stops there under its default diagnostics, and this design is "
+                        "not answered under other ones; write a value within the range, or a wider type")
+            _refuse(where, ('%s with the explicit internal types %s is not answered in this design. This rule takes three recorded '
+                'type sets, and another rule takes others in some settings (the three: State fixdt(1,24,16), coefficients fixdt(1,16,14), '
                 'products fixdt(1,32,26), accumulators fixdt(1,40,26), multiplicand fixdt(1,24,16), '
                 'output fixdt(1,16,10); another recording used State fixdt(1,24,18), '
                 'coefficients fixdt(1,16,14) / fixdt(1,16,13), products and accumulators '
-                'fixdt(1,32,24), output fixdt(1,16,12)); record a filter with these types to open it') % (t, ", ".join("%s %s" % (k, p[k]) for k in _K)))
+                'fixdt(1,32,24), output fixdt(1,16,12))') % (t, ", ".join("%s %s" % (k, p[k]) for k in _K)))
         cls_all = (b.get("_InCls") or ("dense" if pat == "dense" else "old")).split("+")
         # (the dfii class: its own span, checked by dfii_type)
         cls_ok = [c for c in cls_all if (t, st, pat, c) in REC_PATTERNS or (c == "dfii" and st == "Direct form II") or c == "f5" or
@@ -267,12 +281,7 @@ def _rewrite(spec, info):
             if rm != "Floor" or sat != "off":
                 _refuse(where + ".RndMeth", "%s with %s: recorded with RndMeth Floor and SaturateOnIntegerOverflow off "
                         "only; record this rounding to open it" % (t, _pat_text(pat)))
-        # recordings-a coefficient outside its coefficient type stops Simulink (fxpParameterOverflow, default
-        # diagnostics) -- the common parameter-overflow rule, as for a Gain parameter
-        for key, tk in (("Numerator", "NumCoefDataTypeStr"), ("Denominator", "DenCoefDataTypeStr")):
-            for v in _vals(p[key], where + "." + key):
-                G._param_overflow(float(v), ty[tk], where + "." + key, "%s %s: %s in %s" % (t, n, key, tk),
-                                  mode=G.PARAM_OVERFLOW_DEFAULT)
+        fits()
         for key in ("Numerator", "Denominator"):
             if len(_vals(p[key], where + "." + key)) > REC_MAX_COEFS and cls not in ("dfii", "dfiit"):   # (DFII_ / DFIIT_N)
                 _refuse(where + "." + key, ('%s with %d coefficients in %s: up to %d were '
@@ -1023,7 +1032,7 @@ def post_compile(d, info, port_block):
                 n not in info.get("bq_cover", ()) and not (
                 want == "old" and (info.get("iir_type", {}).get(n) or (None,))[0] == "DiscreteFilter"):
             # on ASIC/FPGA the inherited types are not the host's 32-bit rule. recordings: the
-            # Discrete Filters of the recorded shapes re-recorded on ASIC / FPGA (39 answered, every
+            # Discrete Filters of the recorded recorded shapes re-recorded on ASIC / FPGA (39 answered, every
             # step and type equal with the ASIC rule of _type_one); Transfer Fcn, Biquad, the dense map's and
             # the recorded explicit type sets are recorded on the host only
             _refuse("design.blocks." + n, "a filter on ASIC/FPGA hardware: recorded on the host only for this block "
@@ -2200,8 +2209,8 @@ def bq_coef_fl(vals, wl):
     for v in vals:
         v = Fraction(v)
         if v != 0:
-            k = math.log2(abs(v))
-            fls.append(wl - 1 - int(k) if v < 0 and k.is_integer() else wl - 2 - math.floor(k))
+            k = exact_log2.floor(abs(v))
+            fls.append(wl - 1 - k if v < 0 and exact_log2.whole(-v) else wl - 2 - k)
     return min(fls) if fls else wl - 1
 
 
@@ -2387,7 +2396,7 @@ def bq_rewrite(spec, info):
         # skipped, optimizeScaleValues) at the input's word length -- the stored types of every recording
         # (recordings [0.0675 1] at 12 bits: sfix12_En14; recordings [0.5 0.75 1] at 8 bits: sfix8_En7)
         tsc = (1, wl, bq_coef_fl([v for v in sv if v != 1], wl))
-        if len(sv) == ns + 1 and sv[ns] != 1 and (sv[ns] <= 0 or not math.log2(sv[ns]).is_integer()):
+        if len(sv) == ns + 1 and sv[ns] != 1 and (sv[ns] <= 0 or not exact_log2.whole(sv[ns])):
             # recordings (silent wrong, confirmed natively): the output scale value 0.3 was off by 1 LSB at some
             # steps; only 1 and 0.5 were recorded there (section scale values 0.0675 / 0.75 are recorded and equal)
             _refuse(where + ".ScaleValues", "BiquadFilter output scale value %s (the last of ScaleValues): recorded as 1 "

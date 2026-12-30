@@ -40,7 +40,8 @@ def _kcos(x, y):
         -2.75573143513906633035e-07 + z * (2.08757232129817482790e-09 + z * -1.13596475577881948265e-11)))))
     if ix < 0x3fd33333:
         return 1.0 - (0.5 * z - (z * r - x * y))
-    q = 0.28125 if ix > 0x3fe90000 else struct.unpack(">d", struct.pack(">II", ix - 0x00200000, 0))[0]
+    q = 0.28125 if ix >= 0x3fe90000 else struct.unpack(">d", struct.pack(">II", ix - 0x00200000, 0))[0]
+    # (fdlibm 5.3 has > at this edge; Simulink's words have >=: all 753 recorded angles there, Windows x86-64, and the one of Apple silicon)
     hz = 0.5 * z - q
     return (1.0 - q) - (hz - (z * r - x * y))
 

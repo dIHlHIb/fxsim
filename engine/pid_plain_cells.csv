@@ -1,0 +1,38 @@
+where,method,word,rounding,fraction,recorded
+alone,Backward Euler,12,Floor,6,PD1_01/d075
+alone,Backward Euler,12,Floor,8,PD1_05/d027
+alone,Backward Euler,12,Floor,10,PD1_05/d057
+alone,Backward Euler,14,Floor,7,PD1_03/d082
+alone,Backward Euler,16,Convergent,4,PD1_05/d025
+alone,Backward Euler,16,Floor,15,PD1_05/d039
+alone,Backward Euler,16,Floor,18,PD1_05/d009
+alone,Backward Euler,16,Nearest,20,PD1_05/d018
+alone,Backward Euler,16,Simplest,15,FX63/358
+alone,Forward Euler,12,Convergent,8,PD1_05/d059
+alone,Forward Euler,12,Floor,6,PD1_01/d144
+alone,Forward Euler,12,Floor,12,PD1_05/d044
+alone,Forward Euler,12,Nearest,10,PD1_05/d036
+alone,Forward Euler,12,Simplest,6,PD1_03/d135
+alone,Forward Euler,16,Floor,-2,PD1_05/d035
+alone,Forward Euler,16,Floor,20,PD1_05/d026
+alone,Trapezoidal,12,Ceiling,8,PD1_05/d031
+alone,Trapezoidal,12,Convergent,12,PD1_05/d011
+alone,Trapezoidal,16,Floor,-2,PD1_05/d043
+alone,Trapezoidal,16,Floor,0,PD1_05/d042
+alone,Trapezoidal,16,Floor,8,PD1_01/d032
+alone,Trapezoidal,16,Floor,12,PD1_03/d038
+alone,Trapezoidal,16,Floor,18,PD1_05/d047
+alone,Trapezoidal,16,Floor,20,PD1_05/d060
+loop,Backward Euler,16,Floor,0,PD1_05/d021
+loop,Backward Euler,16,Floor,4,PD1_05/d013
+loop,Backward Euler,16,Floor,10,PD1_01/d047 PD1_05/d037
+loop,Backward Euler,16,Floor,12,PD1_05/d016
+loop,Backward Euler,16,Floor,15,PD1_05/d049
+loop,Backward Euler,16,Zero,-2,PD1_05/d050
+loop,Trapezoidal,16,Convergent,8,PD1_05/d034
+loop,Trapezoidal,16,Floor,4,PD1_05/d052
+loop,Trapezoidal,16,Floor,8,PD1_01/d113
+loop,Trapezoidal,16,Floor,10,PD1_05/d022
+loop,Trapezoidal,16,Floor,15,PD1_05/d056
+loop,Trapezoidal,16,Floor,18,PD1_05/d051
+loop,Trapezoidal,16,Floor,20,PD1_05/d053

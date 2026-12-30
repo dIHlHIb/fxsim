@@ -4,11 +4,11 @@
  "note": "Example output captured from fxsim.",
  "stdout": {
   "status": "error",
-  "code": "UNSUPPORTED",
+  "code": "TYPE_MISMATCH",
   "where": "design.blocks.A.OutDataTypeStr",
-  "message": "this loop has no written type, and Simulink may take its type from any block around it: write OutDataTypeStr at A",
+  "message": "The inherited types around the loop through A contradict each other: the internal rule of this Gain gives another type than the loop hands it. Simulink rejects the model (InvDisagreeInternalRuleDType, PropForwardDataTypeError). Write OutDataTypeStr at A.",
   "input_sha256": "521277fe671aceb66987f2430847d329a7e0db3472c481062877c5e79a3eea41",
-  "refusal_kind": "not_supported",
-  "next_step": "refused, not answered: this configuration has not been verified bit-exact against Simulink. Change the parameter or block named in where / message to a supported form (docs/en/GRAPH.md, docs/en/BLOCKS.md); if the design needs it, report where + message so it can be recorded"
+  "refusal_kind": "simulink_rejects",
+  "next_step": "the inherited types disagree as they would in Simulink: give one of the blocks named in the message an explicit output type"
  }
 }

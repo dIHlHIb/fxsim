@@ -1,0 +1,195 @@
+
+function fxtable(id,text)
+try
+    collect97(id,jsondecode(text));
+    fprintf('%s PASS\n',id);
+catch ex
+    msg=[ex.identifier ' ' ex.message];
+    if ~isempty(ex.cause),msg=[msg ' ' ex.cause{1}.identifier];end
+    fprintf('%s FAIL %s\n',id,regexprep(msg,'\s+',' '));
+end
+end
+
+function collect97(id,d)
+load_system('simulink');
+m=id;
+assert(~bdIsLoaded(m),'FX97:Loaded','Model name is in use');
+new_system(m);
+cleanup=onCleanup(@() close_system(m,0)); %#ok<NASGU>
+T=str2double(d.T);
+cfg={'SolverType','Fixed-step','Solver','FixedStepDiscrete','FixedStep',d.step, ...
+    'SolverMode','SingleTasking','StartTime','0','StopTime',['(' d.step ')*' num2str(d.n-1)], ...
+    'ReturnWorkspaceOutputs','on','SaveOutput','on','OutputSaveName','yout','SaveFormat','Dataset', ...
+    'SaveTime','on','TimeSaveName','tout','SaveState','off','SignalLogging','off', ...
+    'LimitDataPoints','off','Decimation','1','ParameterOverflowMsg','error', ...
+    'ParameterPrecisionLossMsg','none','IntegerOverflowMsg','none', ...
+    'ProdHWDeviceType','Intel->x86-64 (Windows64)','ZeroCrossControl','DisableAll'};
+set_param(m,cfg{:});
+read97(id,'model',m,cfg);
+for j=1:numel(d.blocks)
+    a=item97(d.blocks,j);
+    if strcmp(a.kind,'FromWorkspace')
+        data=input97(item97(a.signal,1),d.n);
+        % Updates occur halfway between hits. The final value holds at the last hit.
+        stamp=[0;((1:d.n-1)'-0.5)*T];
+        assignin(get_param(m,'ModelWorkspace'),a.fields.VariableName,timeseries(data,stamp));
+    end
+    dest=[m '/' a.name];
+    h=library97(dest,a);
+    params97(id,h,a);
+end
+for j=1:numel(d.lines)
+    e=item97(d.lines,j);
+    add_line(m,sprintf('%s/%d',e.src,e.sport),sprintf('%s/%d',e.dst,e.dport));
+end
+so=sim(m); ds=so.get('yout');
+assert(numElements(ds)==numel(d.outputs),'FX97:Count','Wrong output count');
+for j=1:numel(d.outputs)
+    a=item97(d.outputs,j);
+    el=ds.get(j);
+    assert(strcmp(el.BlockPath.getBlock(1),[m '/' a.port]),'FX97:Order','Wrong output port');
+    check97(a.port,el.Values,item97(a.expected,1),d.n,T);
+end
+end
+
+function h=library97(dest,a)
+lib=a.library;
+options={lib,strrep(lib,newline,' ')};
+if strcmp(a.kind,'DirectLookupND')
+    options{end+1}=strrep(lib,'Direct Lookup Table',['Direct Lookup' newline 'Table']);
+    options{end+1}=strrep(lib,'Table (n-D)',['Table' newline '(n-D)']);
+elseif strcmp(a.kind,'InterpolationUsingPrelookup')
+    options{end+1}=strrep(lib,'Interpolation Using',['Interpolation' newline 'Using']);
+    options{end+1}=strrep(lib,'Using Prelookup',['Using' newline 'Prelookup']);
+end
+for i=1:numel(options)
+    try
+        h=add_block(char(options{i}),dest);
+        return
+    catch err
+        if i==numel(options),rethrow(err);end
+    end
+end
+end
+
+function params97(id,h,a)
+% Every dialog key is written. Extra release-specific fields keep library values.
+info=get_param(h,'DialogParameters');
+if isstruct(info), names=fieldnames(info);else, names=cell(0,1);end
+p=a.fields;
+if isstruct(p), active=fieldnames(p);else,active=cell(0,1);end
+if strcmp(a.kind,'FromWorkspace')
+    set_param(h,'Interpolate','off','OutputAfterFinalValue','Holding final value');
+end
+other=setdiff(names,[active;{'StateSignalObject'}],'stable');
+defaults={}; explicit={};
+for j=1:numel(other)
+    key=other{j};
+    try
+        value=get_param(h,key);
+        defaults(end+1:end+2)={key,value}; %#ok<AGROW>
+    catch ex
+        fprintf('FX97N|%s|%s|%s|default read %s\n',id,a.name,key,ex.identifier);
+    end
+end
+for j=1:numel(active)
+    key=active{j};
+    explicit(end+1:end+2)={key,p.(key)}; %#ok<AGROW>
+end
+args=[defaults explicit];
+written=0;
+try
+    if ~isempty(args),set_param(h,args{:});end
+    written=numel(args)/2;
+catch
+    % A release can expose read-only or derived dialog entries.
+    % Keep every dependent setting in the same call, including on retries.
+    if ~isempty(explicit),set_param(h,explicit{:});end
+    written=numel(explicit)/2;
+    for j=1:2:numel(defaults)
+        try
+            extra=[defaults(j:j+1) explicit];
+            set_param(h,extra{:});
+            written=written+1;
+        catch ex
+            fprintf('FX97N|%s|%s|%s|default write %s\n',id,a.name,defaults{j},ex.identifier);
+        end
+    end
+    if ~isempty(explicit),set_param(h,explicit{:});end
+end
+read97(id,a.name,h,args);
+fprintf('FX97R|%s|%s|%d|%d\n',id,a.name,written,numel(active)+numel(other));
+end
+
+function read97(id,name,h,args)
+for j=1:2:numel(args)
+    try
+        actual=get_param(h,args{j});
+        if ~isequaln(actual,args{j+1})
+            fprintf('FX97N|%s|%s|%s|wanted %s got %s\n',id,name,args{j},brief97(args{j+1}),brief97(actual));
+        end
+    catch ex
+        fprintf('FX97N|%s|%s|%s|read %s\n',id,name,args{j},ex.identifier);
+    end
+end
+end
+
+function s=brief97(x)
+if ischar(x),s=x;else,s=class(x);end
+s=regexprep(s,'[\r\n|]+',' ');
+s=s(1:min(320,numel(s)));
+end
+
+function data=input97(a,n)
+if strcmp(a.t,'double')
+    data=reshape(hex2num(reshape(a.raw,16,[]).'),n,a.width);
+elseif strcmp(a.t,'single')
+    packed=uint32(hex2dec(reshape(a.raw,8,[]).'));
+    data=reshape(typecast(packed,'single'),n,a.width);
+else
+    nt=numerictype(a.sg,a.bits,a.frac);
+    data=fi(zeros(n,a.width),nt); v=fi(0,nt);
+    bits=reshape(a.raw,a.bits,[]).';
+    for i=1:numel(data)
+        v.bin=bits(i,:); data(i)=v;
+        assert(strcmp(bin(data(i)),bits(i,:)),'FX97:Input','Stored input changed');
+    end
+end
+end
+
+function check97(name,ts,a,n,T)
+time=double(ts.Time(:)); v=ts.Data;
+assert(numel(time)==n && all(isfinite(time)) && all(time>=0),'fxsim:Time','Bad times');
+u=typecast(time,'uint64'); expected=typecast((0:n-1)'*T,'uint64');
+assert(all(max(u,expected)-min(u,expected)<=uint64(1)),'fxsim:Time','Wrong sample time');
+assert(numel(v)==n*a.width && isreal(v),'fxsim:Shape','Wrong shape');
+if ts.IsTimeFirst, v=reshape(v,n,a.width); else, v=reshape(v,a.width,n).'; end
+floating=strcmp(a.t,'single') || strcmp(a.t,'double');
+if floating
+    assert(isa(v,a.t),'fxsim:Type','Wrong precision');
+    digits=a.bits/4;
+else
+    if isinteger(v),v=fi(v);end
+    assert(isfi(v) && isfixed(v),'fxsim:Type','Expected fixed point');
+    nt=numerictype(v);
+    assert(issigned(v)==a.sg && nt.WordLength==a.bits && nt.Slope==2^(-a.frac) && nt.Bias==0, ...
+           'fxsim:Type','Wrong grid');
+    digits=a.bits;
+end
+assert(numel(a.raw)==n*a.width*digits,'fxsim:Length','Wrong reference length');
+want=reshape(a.raw,digits,[]).';
+for j=1:a.width
+    for i=1:n
+        if floating,got=lower(num2hex(v(i,j)));else,got=bin(v(i,j));end
+        row=want((j-1)*n+i,:);
+        if ~strcmp(row,got)
+            error('fxsim:Word','%s lane %d tick %d expected %s got %s',name,j,i-1,row,got);
+        end
+    end
+end
+end
+
+function a=item97(items,j)
+if iscell(items),a=items{j};else,a=items(j);end
+assert(isstruct(a) && isscalar(a),'FX97:Record','Invalid JSON record');
+end

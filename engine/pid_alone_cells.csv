@@ -1,0 +1,102 @@
+controller,form,integrator,filter,limits,word,clock,recorded
+I,Parallel,Backward Euler,-,off,16,binary,FX63:2 PD1_03:1
+I,Parallel,Backward Euler,-,off,32,binary,FX63:2
+I,Parallel,Forward Euler,-,off,16,any,PD1_03:1
+I,Parallel,Forward Euler,-,off,32,binary,FX63:2
+I,Parallel,Trapezoidal,-,off,16,binary,FX63:2
+I,Parallel,Trapezoidal,-,off,32,any,PD1_03:1
+I,Parallel,Trapezoidal,-,off,8,binary,FX63:2
+P,Parallel,-,-,off,16,any,FX80:3
+P,Parallel,-,-,off,32,any,FX80:16
+P,Parallel,-,-,off,8,any,PD1_03:1
+P,Parallel,-,-,off,mixed,any,PD1_04:3
+P,Parallel,-,-,on,16,binary,FX63:3
+P,Parallel,-,-,on,32,any,PD1_03:1
+PD,Parallel,-,Forward Euler,off,16,any,FX80:7 PD1:3 PD1_03:1
+PD,Parallel,-,Forward Euler,off,32,any,FX80:20 PD1:4 PD1_03:1
+PD,Parallel,-,Forward Euler,on,16,binary,PD1:1 PD1_03:1
+PD,Parallel,-,off,off,16,any,PD1:1
+PD,Parallel,-,off,off,32,any,FX80:2 PD1_03:1
+PI,Ideal,Backward Euler,-,back-calculation,32,any,FX80:1
+PI,Ideal,Backward Euler,-,clamping,16,any,FX80:2
+PI,Ideal,Backward Euler,-,clamping,32,any,FX80:1 PD1:1
+PI,Ideal,Backward Euler,-,off,32,any,FX80:1
+PI,Ideal,Forward Euler,-,back-calculation,32,any,FX80:2
+PI,Ideal,Forward Euler,-,clamping,32,any,FX80:6
+PI,Ideal,Forward Euler,-,off,16,any,FX80:1 PD1:1 PD1_03:1
+PI,Ideal,Forward Euler,-,off,32,any,FX80:4 PD1_03:1
+PI,Ideal,Forward Euler,-,on,32,any,PD1_03:1
+PI,Ideal,Trapezoidal,-,back-calculation,16,binary,PD1:1
+PI,Ideal,Trapezoidal,-,clamping,16,any,PD1_03:1
+PI,Ideal,Trapezoidal,-,clamping,32,any,FX80:1
+PI,Ideal,Trapezoidal,-,off,32,any,FX80:1
+PI,Parallel,Backward Euler,-,back-calculation,32,any,FX80:2 PD1:1
+PI,Parallel,Backward Euler,-,clamping,16,any,FX80:1 PD1_03:1
+PI,Parallel,Backward Euler,-,clamping,32,any,FX80:1
+PI,Parallel,Backward Euler,-,off,16,any,PD1:1
+PI,Parallel,Backward Euler,-,off,32,any,FX80:4
+PI,Parallel,Backward Euler,-,off,library,any,FX63:1 PD1_01:1 PD1_05:6
+PI,Parallel,Backward Euler,-,off,mixed,any,PD1_04:4
+PI,Parallel,Forward Euler,-,back-calculation,32,any,FX80:9 PD1_03:1
+PI,Parallel,Forward Euler,-,clamping,16,any,FX80:1 PD1:1 PD1_03:1
+PI,Parallel,Forward Euler,-,clamping,32,any,FX80:6
+PI,Parallel,Forward Euler,-,clamping,mixed,any,PD1_04:3
+PI,Parallel,Forward Euler,-,off,16,any,FX80:14
+PI,Parallel,Forward Euler,-,off,32,any,FX80:6 PD1:1 PD1_03:1
+PI,Parallel,Forward Euler,-,off,library,any,FX63:2 FX80:136 PD1_01:2 PD1_03:1 PD1_05:14
+PI,Parallel,Forward Euler,-,on,32,any,PD1:1
+PI,Parallel,Trapezoidal,-,back-calculation,16,binary,PD1:1
+PI,Parallel,Trapezoidal,-,back-calculation,32,any,FX80:4
+PI,Parallel,Trapezoidal,-,clamping,32,any,FX80:2 PD1:1
+PI,Parallel,Trapezoidal,-,clamping,8,binary,FX63:1
+PI,Parallel,Trapezoidal,-,off,32,any,FX80:4 PD1:1 PD1_03:1
+PI,Parallel,Trapezoidal,-,off,library,any,PD1_01:1 PD1_03:1 PD1_05:4
+PID,Ideal,Backward Euler,Forward Euler,back-calculation,32,any,FX80:1
+PID,Ideal,Backward Euler,off,back-calculation,16,any,PD1_03:1
+PID,Ideal,Backward Euler,off,back-calculation,32,any,FX80:1
+PID,Ideal,Backward Euler,off,clamping,16,any,PD1_03:1
+PID,Ideal,Backward Euler,off,clamping,32,any,FX80:1
+PID,Ideal,Backward Euler,off,off,16,binary,FX63:2
+PID,Ideal,Backward Euler,off,off,32,any,FX80:1
+PID,Ideal,Forward Euler,Forward Euler,back-calculation,16,binary,FX80:1
+PID,Ideal,Forward Euler,Forward Euler,back-calculation,32,any,FX80:2
+PID,Ideal,Forward Euler,Forward Euler,clamping,32,any,FX80:3
+PID,Ideal,Forward Euler,Forward Euler,off,16,any,FX80:1
+PID,Ideal,Forward Euler,Forward Euler,off,32,any,FX80:4 PD1_03:1
+PID,Ideal,Forward Euler,off,back-calculation,32,any,FX80:1
+PID,Ideal,Forward Euler,off,off,32,any,FX80:2 PD1_03:1
+PID,Ideal,Forward Euler,off,off,8,any,PD1_03:1
+PID,Ideal,Trapezoidal,Forward Euler,back-calculation,32,any,FX80:1
+PID,Ideal,Trapezoidal,Forward Euler,clamping,32,binary,FX80:1
+PID,Ideal,Trapezoidal,Forward Euler,off,16,any,PD1:1 PD1_03:1
+PID,Ideal,Trapezoidal,Forward Euler,off,32,binary,FX80:1
+PID,Ideal,Trapezoidal,off,back-calculation,32,binary,FX80:1
+PID,Ideal,Trapezoidal,off,clamping,32,any,FX80:1
+PID,Ideal,Trapezoidal,off,off,16,any,PD1_03:1
+PID,Ideal,Trapezoidal,off,off,32,any,PD1_03:1
+PID,Parallel,Backward Euler,Forward Euler,back-calculation,16,any,PD1:1
+PID,Parallel,Backward Euler,Forward Euler,clamping,16,any,PD1:1
+PID,Parallel,Backward Euler,Forward Euler,clamping,32,any,FX80:2
+PID,Parallel,Backward Euler,Forward Euler,off,16,any,PD1:1
+PID,Parallel,Backward Euler,Forward Euler,off,32,any,FX80:1 PD1:1
+PID,Parallel,Backward Euler,off,clamping,32,any,FX80:2
+PID,Parallel,Backward Euler,off,off,16,any,PD1:1
+PID,Parallel,Backward Euler,off,off,32,any,FX80:1 PD1_03:1
+PID,Parallel,Forward Euler,Forward Euler,back-calculation,32,any,FX80:8 PD1_03:1
+PID,Parallel,Forward Euler,Forward Euler,clamping,32,any,FX80:3 PD1:1 PD1_03:1
+PID,Parallel,Forward Euler,Forward Euler,off,16,any,FX80:2 PD1:3
+PID,Parallel,Forward Euler,Forward Euler,off,32,any,FX80:35 PD1_03:1
+PID,Parallel,Forward Euler,Forward Euler,on,32,any,PD1:1
+PID,Parallel,Forward Euler,off,back-calculation,16,any,PD1:1
+PID,Parallel,Forward Euler,off,back-calculation,32,any,FX80:2
+PID,Parallel,Forward Euler,off,clamping,32,any,FX80:2
+PID,Parallel,Forward Euler,off,off,16,any,PD1:1
+PID,Parallel,Forward Euler,off,off,32,any,FX80:5
+PID,Parallel,Trapezoidal,Forward Euler,back-calculation,16,binary,FX80:1
+PID,Parallel,Trapezoidal,Forward Euler,back-calculation,32,any,FX80:2
+PID,Parallel,Trapezoidal,Forward Euler,clamping,32,binary,FX80:1
+PID,Parallel,Trapezoidal,Forward Euler,off,16,any,PD1:1
+PID,Parallel,Trapezoidal,Forward Euler,off,32,any,FX80:2 PD1_03:1
+PID,Parallel,Trapezoidal,off,back-calculation,32,any,FX80:1
+PID,Parallel,Trapezoidal,off,clamping,32,any,FX80:1
+PID,Parallel,Trapezoidal,off,off,32,any,FX80:1

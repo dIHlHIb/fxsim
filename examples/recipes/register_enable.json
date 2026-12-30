@@ -1,0 +1,9 @@
+{"design": {"blocks": {
+  "x": {"type": "Inport", "SampleTime": "0.001"}, "en": {"type": "Inport", "SampleTime": "0.001"},
+  "h": {"type": "Switch", "Criteria": "u2 ~= 0", "OutDataTypeStr": "fixdt(1,16,8)"}, "D": {"type": "UnitDelay", "InitialCondition": "0"},
+  "y": {"type": "Outport"}},
+ "lines": [
+  {"src": "x", "dst": "h"}, {"src": "en", "dst": "h", "dport": 2}, {"src": "D", "dst": "h", "dport": 3}, {"src": "h", "dst": "D"},
+  {"src": "h", "dst": "y"}]},
+ "inputs": {
+  "x": {"s": 1, "wl": 16, "fl": 8, "ints": [256, 512, 768, 1024, 1280]}, "en": {"type": "boolean", "ints": [0, 1, 0, 0, 1]}}}

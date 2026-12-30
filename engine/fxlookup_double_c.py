@@ -4,9 +4,8 @@ from fractions import Fraction
 import json
 import math
 import re
-from pathlib import Path
+import os
 import struct
-import subprocess
 
 import fxfloatsim as F
 import fxgraph_lib as G
@@ -14,7 +13,8 @@ import fxgraph_lib as G
 
 @lru_cache(maxsize=1)
 def domain():
-    data = json.loads(Path(__file__).with_name('lookup_double_c_domain.json').read_bytes())
+    with open(os.path.join(os.path.dirname(__file__), 'lookup_double_c_domain.json'), 'rb') as stream:
+        data = json.loads(stream.read())
     return {family: {(hw, tuple(t), table, method, extrap, size, cast)
                      for hw, t, table, method, extrap, size, cast in rows}
             for family, rows in data.items()}
@@ -152,6 +152,7 @@ def terminal_run(layout, design, ins, n):
     for source in sources:
         payload.extend(struct.pack("=%dq" % n, *ins[source][1][:n]))
     try:
+        import subprocess
         run = subprocess.run([G.CORE, "--terminal-lookup"], input=payload, capture_output=True)
     except OSError as exc:
         raise F.FloatError("CORE_UNAVAILABLE", "engine", str(exc)) from exc
@@ -303,6 +304,7 @@ def exit_run(parts, design, ins, n, core):
 
 def _core_call(flag, payload, n):
     try:
+        import subprocess
         run = subprocess.run([G.CORE, flag], input=bytes(payload), capture_output=True)
     except OSError as exc:
         raise F.FloatError("CORE_UNAVAILABLE", "engine", str(exc)) from exc
@@ -497,6 +499,7 @@ def run(req, design, ins, n):
     payload = header + struct.pack('=%dq' % len(bps), *bps) + struct.pack('=%dd' % len(table), *table)
     payload += struct.pack('=%dq' % n, *samples[:n])
     try:
+        import subprocess
         p = subprocess.run([G.CORE, '--lookup-double'], input=payload, capture_output=True)
     except OSError as e:
         raise F.FloatError('CORE_UNAVAILABLE', 'engine', 'cannot start the lookup C core: %s' % e) from e

@@ -1,0 +1,267 @@
+
+function fxstate_check(m,step,n,width,inputs,blocks,wires,port,expected)
+stage = 'setup';
+try
+new_system(m);
+guard = onCleanup(@() close_system(m,0));
+T = str2double(step);
+ticks = (0:n-1)'*T;
+hw = 'Intel->x86-64 (Windows64)';
+set_param(m,'SimulationMode','normal','SolverType','Fixed-step','Solver','FixedStepDiscrete', ...
+    'FixedStep',step,'StartTime','0','StopTime',sprintf('%.17g',ticks(end)), ...
+    'EnableMultiTasking','off','ZeroCrossControl','UseLocalSettings', ...
+    'ReturnWorkspaceOutputs','on','SignalInfNanChecking','none','ParameterOverflowMsg','error', ...
+    'ParameterPrecisionLossMsg','none','SaveTime','off','SaveOutput','on','OutputSaveName','yout','SaveFormat','Dataset', ...
+    'LimitDataPoints','off','Decimation','1', ...
+    'SaveState','off','SaveFinalState','off','SignalLogging','off','LoadExternalInput','off', ...
+    'LoadInitialState','off','BlockReduction','off','ProdHWDeviceType',hw);
+names = cell(1,numel(inputs)+1);
+widths = zeros(size(names));
+for q = 1:numel(inputs)
+    in = inputs{q};
+    names{q} = in{1};
+    widths(q) = numel(in{3});
+    sourceFloat(m,in,step,ticks);
+    tapFloat(m,in{1},in{1});
+end
+for q = 1:numel(blocks)
+    b = blocks{q};
+    if startsWith(b{2},'dsparch4/')
+        load_system('dsparch4');
+    end
+    path = [m '/' b{1}];
+    add_block(b{2},path);
+    paramsFloat(path,b{3});
+end
+for q = 1:numel(wires)
+    w = wires{q};
+    parent = m;
+    if ~isempty(w{1}), parent = [m '/' w{1}]; end
+    if strcmp(w{4},'Enable') || strcmp(w{4},'Reset')
+        ph = get_param([parent '/' w{3}],'PortHandles');
+        sh = get_param([parent '/' w{2}],'PortHandles');
+        if isfield(ph,w{4}) && ~isempty(ph.(w{4}))
+            dest = ph.(w{4});
+        elseif strcmp(w{4},'Reset') && ~isempty(ph.Trigger)
+            dest = ph.Trigger;
+        else
+            error('fxsim:Port','No %s port',w{4});
+        end
+        add_line(parent,sh.Outport(1),dest(1));
+    else
+        add_line(parent,[w{2} '/1'],[w{3} '/' w{4}]);
+    end
+end
+names{end} = 'y';
+widths(end) = width;
+add_block('built-in/Outport',[m '/fx_out'],'Port','1','PortDimensions','-1', ...
+    'SampleTime','-1','OutDataTypeStr','Inherit: auto','SignalType','real');
+add_line(m,'b/1','fx_out/1');
+stage = 'simulation';
+r = sim(m);
+stage = 'readout';
+assert(strcmp(get_param(m,'ProdHWDeviceType'),hw) && strcmp(get_param(m,'Solver'),'FixedStepDiscrete') ...
+    && str2double(get_param(m,'FixedStep'))==T,'fxsim:Config','Changed solver, step or device');
+saved = r.get('yout');
+assert(numElements(saved)==1,'fxsim:Count','Expected one root Outport');
+el = saved.get(1);
+assert(strcmp(el.BlockPath.getBlock(1),[m '/fx_out']),'fxsim:Port','Unexpected Outport');
+for q = 1:numel(names)
+    k = names{q};
+    if q == numel(names)
+        ts = el.Values;
+        target = expected;
+        label = port;
+    else
+        ts = r.get(['log_' k]);
+        target = inputs{q}(2:3);
+        label = k;
+    end
+    v = ts.Data;
+    w = widths(q);
+    assert(isreal(v) && numel(v)==n*w && numel(ts.Time)==n, ...
+        'fxsim:Samples','Wrong size or count at %s',k);
+    if ts.IsTimeFirst
+        v = reshape(v,n,w);
+    else
+        v = reshape(v,w,n).';
+    end
+    stamp = double(ts.Time(:));
+    assert(all(isfinite(stamp) & abs(stamp-ticks)<=2*eps(ticks)), ...
+        'fxsim:Time','Wrong sample clock on %s',label);
+    assert(numel(target{2})==w,'fxsim:Width','Expected %d lanes at %s',w,label);
+    for lane = 1:w
+        z = v(:,lane);
+        ty = class(z);
+        if isa(z,'single') || isa(z,'double')
+            words = num2hex(z);
+        elseif islogical(z)
+            ty = 'boolean';
+            words = dec2hex(uint8(z),2);
+        elseif isa(z,'int8')
+            words = dec2hex(typecast(z,'uint8'),2);
+        else
+            error('fxsim:Class','Unexpected %s at %s',ty,k);
+        end
+        assert(strcmp(ty,target{1}),'fxsim:Type','%s expected %s got %s',label,target{1},ty);
+        check = target{2}{lane};
+        assert(numel(check)==numel(words),'fxsim:Expected','Wrong expected word count');
+        want = reshape(check,size(words,2),[]).';
+        got = lower(words);
+        first = find(any(want~=got,2),1);
+        if ~isempty(first)
+            error('fxsim:Word','%s lane %d tick %d expected %s got %s', ...
+                label,lane,first-1,want(first,:),got(first,:));
+        end
+    end
+end
+fprintf('%s PASS\n',m);
+catch problem
+    ident = problem.identifier;
+    msg = problem.message;
+    if ~isempty(problem.cause)
+        ident = [ident ' ' problem.cause{1}.identifier];
+        msg = [msg ' // ' problem.cause{1}.message];
+    end
+    if isempty(strtrim(ident)), ident = 'fxsim:Unidentified'; end
+    msg = regexprep(regexprep(msg,'<[^>]*>',''),'[|\s]+',' ');
+    fprintf('%s FAIL %s %s %s\n',m,stage,ident,msg(1:min(end,650)));
+end
+end
+
+function paramsFloat(path,args)
+% Apply structure first. Only inert version-specific fields may be absent.
+if any(strcmp(args{1},{'FilterStructure','IntegratorMethod'}))
+    set_param(path,args{1:2});
+end
+prm = get_param(path,'ObjectParameters');
+extras = {'RTWStateStorageTypeQualifier','CodeGenStateStorageTypeQualifier', ...
+    'StateStorageClass','StateMustResolveToSignalObject','StateName','LinearizeAsGain', ...
+    'DiagnosticForDelayLength','RemoveDelayLengthCheckInGeneratedCode','IgnoreLimit', ...
+    'LockScale','allowOverrides','InitialDenominatorStates','MultiplicandDataTypeStr', ...
+    'MinAlgLoopOccurrences','PermitHierarchicalResolution','RTWSystemCode','ShowOutputPort', ...
+    'UseBusObject','BusOutputAsStruct','LatchInputForFeedbackSignals','LatchByDelayingOutsideSignal', ...
+    'OutputFunctionCall','IconDisplay','Unit','VarSizeSig','OutMin','OutMax','StorageClass', ...
+    'SignalName','MustResolveToSignalObject','EnsureOutportIsVirtual','InputSameDT', ...
+    'CollapseMode','CollapseDim','ZeroCross','SampleTime'};
+for j = numel(args)-1:-2:1
+    key = args{j};
+    if isfield(prm,key) && any(strcmp(prm.(key).Attributes,'read-only'))
+        actual = get_param(path,key);
+        assert(isequal(actual,args{j+1}) || (isempty(actual) && isempty(args{j+1})), ...
+            'fxsim:ReadOnly','Unexpected intrinsic %s',key);
+        args(j:j+1) = [];
+    elseif any(strcmp(key,extras)) && ~isfield(prm,key)
+        assert(~strcmp(key,'SampleTime') || strcmp(args{j+1},'-1'),'fxsim:Clock','No sample time field');
+        assert(~strcmp(key,'InitialDenominatorStates') || strcmp(args{j+1},'0'),'fxsim:IC','No second IC field');
+        args(j:j+1) = [];
+    end
+end
+set_param(path,args{:});
+% A mode change can affect dependent controls. Verify the effective choices.
+selectors = {'FilterStructure','IIRFiltStruct','IntegratorMethod','InitialConditionSetting', ...
+    'InitialConditionSource','LimitOutput','ShowEnablePort','ExternalReset','ResetTriggerType', ...
+    'OutputWhenDisabled','StatesWhenEnabling','InputProcessing','SampleTimeMode'};
+for j = 1:2:numel(args)
+    key = args{j};
+    if any(strcmp(key,selectors))
+        assert(strcmpi(get_param(path,key),args{j+1}),'fxsim:Mode','Unexpected %s',key);
+    elseif strcmp(key,'SampleTime')
+        assert(str2double(get_param(path,key))==str2double(args{j+1}),'fxsim:Clock','Wrong period');
+    end
+end
+end
+
+function tapFloat(m,src,key)
+add_block('built-in/ToWorkspace',[m '/save_' key],'VariableName',['log_' key], ...
+    'SaveFormat','Timeseries','MaxDataPoints','inf','Decimation','1','SampleTime','-1', ...
+    'FixptAsFi','off');
+add_line(m,[src '/1'],['save_' key '/1']);
+end
+
+function seriesFloat(m,key,step,ticks,v,ty)
+% Put the transitions strictly between fixed ticks to avoid a decimal-time tie.
+knots = ticks;
+knots(2:end) = ticks(2:end)-str2double(step)/4;
+assert(strcmp(class(v),ty) || (strcmp(ty,'boolean') && islogical(v)),'fxsim:Feed','Wrong series class');
+assignin(get_param(m,'ModelWorkspace'),['in_' key],timeseries(v,knots));
+add_block('built-in/FromWorkspace',[m '/' key],'VariableName',['in_' key], ...
+    'OutDataTypeStr','Inherit: auto','SampleTime',step,'Interpolate','off', ...
+    'OutputAfterFinalValue','Holding final value','ZeroCross','off');
+end
+
+function sourceFloat(m,in,step,ticks)
+key = in{1};
+ty = in{2};
+w = numel(in{3});
+cols = cell(1,w);
+for lane = 1:w
+    bits = in{3}{lane};
+    width = numel(bits)/numel(ticks);
+    h = reshape(bits,width,[]).';
+    switch ty
+        case 'double'
+            v = hex2num(h);
+        case 'single'
+            v = typecast(uint32(hex2dec(h)),'single');
+        case 'int8'
+            v = typecast(uint8(hex2dec(h)),'int8');
+        case 'boolean'
+            v = logical(hex2dec(h));
+        otherwise
+            error('fxsim:Source','Bad source type');
+    end
+    v = v(:);
+    if strcmp(ty,'double') || strcmp(ty,'single')
+        decoded = lower(num2hex(v));
+        keep = ~isnan(v);
+        assert(isequal(decoded(keep,:),h(keep,:)),'fxsim:Decode','Changed source bits');
+    end
+    cols{lane} = v;
+end
+matrix = [cols{:}];
+if all(isfinite(matrix(:)))
+    seriesFloat(m,key,step,ticks,matrix,ty);
+elseif w==1
+    injectFloat(m,key,ty,step,ticks,matrix);
+else
+    % Only the feed is assembled from lanes. The target is one native vector block.
+    add_block('built-in/Mux',[m '/' key],'Inputs',num2str(w),'DisplayOption','bar');
+    for lane = 1:w
+        name = sprintf('%s_lane%d',key,lane);
+        injectFloat(m,name,ty,step,ticks,cols{lane});
+        add_line(m,[name '/1'],sprintf('%s/%d',key,lane));
+    end
+end
+end
+
+function injectFloat(m,key,ty,step,ticks,v)
+masks = {isnan(v),v==Inf,v==-Inf};
+literals = {'NaN','Inf','-Inf'};
+used = find(cellfun(@any,masks));
+if isempty(used)
+    seriesFloat(m,key,step,ticks,v,ty);
+    return
+end
+v(~isfinite(v)) = 0;
+prev = [key '_data'];
+seriesFloat(m,prev,step,ticks,v,ty);
+for j = 1:numel(used)
+    i = used(j);
+    flag = sprintf('%s_flag%d',key,i);
+    val = sprintf('%s_value%d',key,i);
+    dst = sprintf('%s_mux%d',key,i);
+    if j==numel(used), dst = key; end
+    seriesFloat(m,flag,step,ticks,double(masks{i}),'double');
+    add_block('built-in/Constant',[m '/' val],'Value',[ty '(' literals{i} ')'], ...
+        'VectorParams1D','on','SampleTime','inf','OutDataTypeStr',ty,'OutMin','[]','OutMax','[]','LockScale','off');
+    add_block('built-in/Switch',[m '/' dst],'Criteria','u2 >= Threshold','Threshold','0.5', ...
+        'ZeroCross','off','SampleTime','-1','InputSameDT','on','AllowDiffInputSizes','off', ...
+        'OutMin','[]','OutMax','[]','OutDataTypeStr',ty,'LockScale','off', ...
+        'RndMeth','Floor','SaturateOnIntegerOverflow','off');
+    add_line(m,[val '/1'],[dst '/1']);
+    add_line(m,[flag '/1'],[dst '/2']);
+    add_line(m,[prev '/1'],[dst '/3']);
+    prev = dst;
+end
+end

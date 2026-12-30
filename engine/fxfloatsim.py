@@ -7,10 +7,12 @@ A signal value is a Python float for 'double' / 'single' (a single is a float th
 import json
 import math
 import re
+from fxpattern import Late
 import struct
 from fractions import Fraction
 
 import fxfloat as F
+from fxfloat import BACKPROP, CONST_VALUE_TYPE, DLUT_INHERIT, SINGLE_INPUT_BLOCKS, dlut_double, looks_float
 
 DOUBLE, SINGLE, BOOL = "double", "single", "boolean"
 FLOATS = (DOUBLE, SINGLE)
@@ -23,6 +25,10 @@ class FloatError(Exception):
     def __init__(self, code, where, message):
         Exception.__init__(self, message)
         self.code, self.where, self.message = code, where, message
+
+
+# the words are those of Simulink on Windows, on whatever machine fxsim runs: the branches for a Mac are held shut by this one name (FX116, F09)
+MAC = False
 
 
 def parse_type(text):
@@ -47,6 +53,10 @@ def tname(t):
     return "fixdt(%d,%d,%d)" % t
 
 
+LONG_TO_SINGLE = ("%s into single: words of more than 53 bits were compared with Simulink only as 64-bit words with 0 or 4 fraction bits, alone or in vectors of 2 and 3, at a "
+                  "Data Type Conversion of the real-world value, and this is none of them. A way through double is another operation: its last bit may be another")
+
+
 def to_float(v, t, ft):
     """value v of type t as a float of type ft (double / single): fixed-point exactly then rounded once, boolean 0 / 1,
     double -> single rounded to nearest even, single -> double exact."""
@@ -58,10 +68,13 @@ def to_float(v, t, ft):
         return F.quiet_nan(v) if math.isnan(v) else v
     if t == BOOL:
         return float(v)
+    if ft == SINGLE and t[1] - t[0] > 53:
+        # recorded elements of vectors were rounded twice, by way of double (FX84), others once: which it is hangs on the host and the width
+        raise FloatError("UNSUPPORTED", None, LONG_TO_SINGLE % ("fixdt(%d,%d,%d)" % tuple(t)))
     return F.fixed_to_float(v, t[2], ft)
 
 
-def float_to_fixed(x, t, rnd, sat):
+def float_to_fixed(x, t, rnd, sat, kind=None):
     """recordings (4,704 finite conversions equal): the exact value rounded by RndMeth
     ('Simplest' rounds toward zero for a float input), saturated or wrapped; NaN gives 0; +-Inf the type's limit with
     saturation on, 0 with it off."""
@@ -73,12 +86,9 @@ def float_to_fixed(x, t, rnd, sat):
             return 0
         lo, hi = (-(1 << (w - 1)), (1 << (w - 1)) - 1) if s else (0, (1 << w) - 1)
         return hi if x > 0 else lo
-    if f < 0 and x and abs(x) < 2.0 ** (-149 - f):
-        # Simulink scales in floating point first: a value this small falls to zero there before it is rounded
-        single = x == struct.unpack("<f", struct.pack("<f", x))[0]
-        if single or Fraction(math.ldexp(x, f)) != Fraction(x) * Fraction(2) ** f:
-            raise FloatError("UNSUPPORTED", "inputs", "the value %r into fixdt(%d,%d,%d): so close to zero that scaling it by 2^%d leaves "
-                             "the range of the floating-point type, where Simulink rounds a zero; not supported" % (x, s, w, f, f))
+    if f < 0 and x and F.falls(x, f, kind):
+        raise FloatError("UNSUPPORTED", "inputs", "the value %r into fixdt(%d,%d,%d): it, scaled by 2^%d, lies below the smallest normal number of its floating-point type, and "
+                         "what Simulink rounds there is not recorded: write 0 or a value a signal can have" % (x, s, w, f, f))
     return F.float_to_fixed(x, s, w, f, "Zero" if rnd == "Simplest" else rnd, sat)
 
 
@@ -91,7 +101,7 @@ def convert(v, t, to, rnd="Floor", sat=False):
             return 0 if (v == 0 or math.isnan(v)) and not math.isnan(v) or v == 0 else 1
         return 1 if v != 0 else 0
     if t in FLOATS:
-        return float_to_fixed(v, to, rnd, sat)
+        return float_to_fixed(v, to, rnd, sat, t)
     raise FloatError("UNSUPPORTED", None, "fixed-point to fixed-point conversion is not on the float path")
 
 
@@ -210,7 +220,7 @@ def _arith(vals, ts, ops, to, op_fn, rnd, sat, guard=None, lead=True, accum=None
         acc = _combine(xs, ops, op_fn, work, SINGLE in ts and DOUBLE in ts)
         if guard is not None:
             _cdx_guard(acc, to, sat, guard)
-        return float_to_fixed(acc, to, rnd, sat)
+        return float_to_fixed(acc, to, rnd, sat, work)
     # Which NaN comes out of two or more NaN operands (recordings, distinct NaN words, x86-64): when the inputs and
     # the output are all one float type the accumulator stays the first operand (the first NaN; Sum '++' .. '++++',
     # '++-', '+-', Product '**', '***', '**/', '*/*'); otherwise an addition / multiplication takes the NEW operand
@@ -219,13 +229,13 @@ def _arith(vals, ts, ops, to, op_fn, rnd, sat, guard=None, lead=True, accum=None
     # single). Subtraction / division keep their order. Which NaN comes out is answered only on the recorded shapes
     # (NAN_ORDER_SHAPES); elsewhere a step whose NaN operands would give different outputs is refused.
     same = all(t == to for t in ts)
-    if op_fn is _sum_op and "+" in ops and same and work == to and (__import__("sys").platform == "darwin" and __import__("platform").machine().lower() in ("arm64", "aarch64")):
+    if op_fn is _sum_op and "+" in ops and same and work == to and MAC:
         # arm64 Mac host (recordings: the Mac, Sum '+-', '-+', '++-', '-+-' all one type): a NaN entering through a
         # '-' port comes out with its sign bit flipped (payload, quiet bit kept); with a conversion it keeps it
         xs = [F._double_word(F._nan_word(x) ^ (1 << 63)) if o == "-" and math.isnan(x) else x for x, o in zip(xs, ops)]
     # arm64 Mac host (Mac recordings: mixed-type Sum / Product with NaN operands of different values): the earlier
     # NaN comes out, as for one-type blocks; other hosts keep the new-operand-first order (x86-64 recordings)
-    acc = _combine(xs, ops, op_fn, work, not same and not (__import__("sys").platform == "darwin" and __import__("platform").machine().lower() in ("arm64", "aarch64")))
+    acc = _combine(xs, ops, op_fn, work, not same and not MAC)
     res = F.to_single(acc) if to == SINGLE else acc
     if op_fn is _prod_op and lead and ops == "*/" and not same and xs[1] == 0 and (xs[0] == 0 or math.isnan(xs[0])):
         # a two-input '*/' whose inputs are not all of the output type, zero divisor with a zero or NaN dividend:
@@ -334,16 +344,13 @@ def _check_arithmetic_nan(bt, b, ts, xs, out, where):
                          "block's shape; give a quiet NaN (quiet bit set) or a number" % (bt, i))
 
 
-# fxexport's hook: a set receives the name of every block whose output holds a NaN sample during the request's own
-# simulation (None: off; type passes on synthetic zeros are not watched)
-NAN_WATCH = None
 _NAN_LIVE = [False]
 
 
 def _evaluate_block(name, *args, **kwargs):
     t, values = _evaluate_block_values(name, *args, **kwargs)
-    if NAN_WATCH is not None and _NAN_LIVE[0] and t in FLOATS and any(isinstance(v, float) and math.isnan(v) for v in values or ()):
-        NAN_WATCH.add(name)
+    if F.NAN_WATCH is not None and _NAN_LIVE[0] and t in FLOATS and any(isinstance(v, float) and math.isnan(v) for v in values or ()):
+        F.NAN_WATCH.add(name)
     return t, values
 
 
@@ -432,6 +439,10 @@ def _evaluate_block_values(name, block, blocks, dests, ports, types, inputs, nst
                 raise FloatError("UNSUPPORTED", where + ".Multiplication", "Product in matrix mode at step %d: "
                                  "two NaN operands of different values; which one Simulink's matrix product passes on "
                                  "is not recorded" % i)
+        if any(math.isnan(v) for v in values):
+            raise FloatError("UNSUPPORTED", where + ".Multiplication", "Product in matrix mode at step %d gives a NaN: the sign of a NaN here is not recorded" % next(
+                i for i, v in enumerate(values) if math.isnan(v)))
+        values = [v + 0.0 for v in values]   # (a matrix product starts its sum at +0, so no product is -0: the original on a Mac, 28 December 2026)
     if bt == "DiscreteFir" and values and isinstance(values[0], tuple):
         # a column of coefficients: one filter per row, a vector output (recorded straight into untyped Outports, in
         # single-rate designs)
@@ -743,8 +754,6 @@ def _simulate_clocked(design, inputs, stop, check_values, overflow_mode):
     return outs, types
 
 
-BACKPROP = "Inherit: Inherit via back propagation"
-CONST_VALUE_TYPE = "Inherit: Inherit from 'Constant value'"
 ELEMENTWISE_IO = ("Inport", "Outport", "DataTypeConversion", "Constant", "Abs")
 
 
@@ -1237,7 +1246,7 @@ def _block(bt, b, ts, xs, nsteps, where, overflow_mode):
         for v in xs[0]:
             y = F.mul(to_float(v, ts[0], work), Kp, work)
             out.append((F.to_single(y) if to == SINGLE else y) if to in FLOATS else
-                       float_to_fixed(y, to, rnd, sat))
+                       float_to_fixed(y, to, rnd, sat, work))
         return to, out
     _same_dt(bt, b, ts, where)
     if bt in ("Sum", "Product"):
@@ -1291,7 +1300,7 @@ def _block(bt, b, ts, xs, nsteps, where, overflow_mode):
             # quietens a signalling NaN and leaves its sign and payload
             # On an arm64 Mac host (recordings: the Mac, 19 Unary Minus designs) a NaN gets its sign bit flipped
             # with payload and quiet bit kept; other hosts keep the rule above (x86-64 recordings)
-            mac_ = (__import__("sys").platform == "darwin" and __import__("platform").machine().lower() in ("arm64", "aarch64"))
+            mac_ = MAC
             out.append(math.fabs(x) if bt == "Abs" else
                        F._double_word(F._nan_word(x) ^ (1 << 63)) if mac_ and math.isnan(x) else
                        F.quiet_nan(x) if to == DOUBLE and math.isnan(x) else F.neg(x))
@@ -1324,7 +1333,7 @@ def _block(bt, b, ts, xs, nsteps, where, overflow_mode):
                         _cdx_guard(best, to, sat, g_)
                     except FloatError as e:
                         raise FloatError(e.code, where, "at step %d: %s" % (k, e.message))
-                out.append(float_to_fixed(best, to, rnd, sat))
+                out.append(float_to_fixed(best, to, rnd, sat, work))
                 continue
             out.append(to_float(best, work, to))
         return to, out
@@ -1732,7 +1741,7 @@ def _fir_float(b, ts, xs, where, overflow_mode="error"):
         return t, [tuple(F.mul(c, x, t) for c in cs) for x in u]
     # arm64 Mac host (Mac recordings, double [0.25 0.5 0.25] and single [0.1 0.2 0.3 0.4]): of two NaNs the newer
     # tap's (the running sum's) comes out -- acc + prod; other hosts keep prod + acc (x86-64 recordings)
-    mac_ = (__import__("sys").platform == "darwin" and __import__("platform").machine().lower() in ("arm64", "aarch64"))
+    mac_ = MAC
     for n in range(len(u)):
         acc = None
         for j, c in enumerate(cs):
@@ -1776,9 +1785,29 @@ def _dti_float_span(t, meth, lim, T, blocks):
             "Inport and an Outport")
 
 
+def _dti_weight(gain, period, method, t, where, limits):
+    """Return the double coefficient and its signal value for both execution plans."""
+    step = float(period)
+    factor = F.integrator_weight(gain, step, method == "TR")
+    weight = F.to_single(factor) if t == SINGLE else factor
+    if method == "TR":
+        # Rounding K*T at the binary64 subnormal boundary can change the half step.
+        other = (gain * step) / 2
+        if weight != (F.to_single(other) if t == SINGLE else other):
+            from fxstate_time import scalar_half_covered
+            if scalar_half_covered(t, limits):
+                return factor, weight
+            from fxroutes import HalfStepRefusal
+            raise HalfStepRefusal("UNSUPPORTED", where + ".gainval",
+                                  "Trapezoidal half-step rounding is unverified for this gain and period. "
+                                  "Use a gain with a normal time-weighted coefficient.")
+        return other, weight  # Preserve earlier quantization notes when the typed weights agree.
+    return factor, weight
+
+
 def _dti_float(b, ts, xs, where, T, blocks):
     """Discrete-Time Integrator on a double / single signal (recordings above, every output step and state equal).
-    All arithmetic in the signal's type, one IEEE rounding per operation; g = K*T (Trapezoidal: K*T/2) formed in double
+    All arithmetic in the signal's type, one IEEE rounding per operation; g = K*T (Trapezoidal: K*(T/2)) formed in double
     and rounded once to the type; the increment g*u(k) the FIRST operand of each addition (of two NaNs the
     increment's comes out); clamp(v) = v limited to [lower, upper] with LimitOutput on (a NaN passes); x(0) the type's
     value of InitialCondition.
@@ -1836,18 +1865,17 @@ def _dti_float(b, ts, xs, where, T, blocks):
                 NOTES[where + "." + k] = {"written": _num(Fraction(v)), "type": "single",
                                           "used": _num(Fraction(F.to_single(v))),
                                           "why": "rounded to the type's precision"}
-    g = K * float(T)
-    g = r(g / 2 if meth == "TR" else g)
+    _, g = _dti_weight(K, T, meth, t, where, lim)
     hi, lo = r(hi), r(lo)
 
     def clamp(v):
         return v if lim != "on" or math.isnan(v) else lo if v < lo else hi if v > hi else v
     x, out = r(ic), []
-    # arm64 Mac host: Forward Euler passes on the state's NaN of two (Mac recordings: in a loop, and the
+    # arm64 Mac host: Forward Euler passes on the state's NaN of two (Mac recordings: 7600a891 in a loop, and the
     # integrator alone with two quiet NaNs, four designs double / single); other hosts keep increment + state (x86-64
     # recordings). Backward Euler / Trapezoidal on the Mac have no recording of two NaNs: where the order would change
     # the result (two NaNs whose sum differs by order) the request is refused before any output.
-    mac_ = (__import__("sys").platform == "darwin" and __import__("platform").machine().lower() in ("arm64", "aarch64"))
+    mac_ = MAC
 
     def add_(a, b_):
         if mac_ and meth == "FE":
@@ -1940,22 +1968,12 @@ def _interp_pl_double(b, ts, xs, where):
     return DOUBLE, out
 
 
-_NUM_LIT = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$")
-_NONFINITE_LIT = re.compile(r"^[+-]?(Inf|inf|NaN|nan)$")
+_NUM_LIT = Late(r"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$")
+_NONFINITE_LIT = Late(r"^[+-]?(Inf|inf|NaN|nan)$")
 
 
 
-DLUT_INHERIT = "Inherit: Inherit from 'Table data'"
-
-
-def dlut_double(b):
-    """A Direct Lookup Table (n-D) whose table type is inherited from the Table parameter: a numeric Table is double,
-    so the block's output is double (recordings dlut1_tab_inherit_*, dlut2_tab_inherit_*: compiled double)."""
-    return isinstance(b, dict) and b.get("type") == "DirectLookupND" and \
-        str(b.get("TableDataTypeStr", DLUT_INHERIT)).strip() == DLUT_INHERIT
-
-
-_DLUT_RESHAPE = re.compile(r"^reshape\(\s*(\[[^\[\]]*\]|[+-]?\d+\s*:\s*[+-]?\d+)\s*,\s*(\[[^\[\]]*\]|[^\[\]()]*)\s*\)$")
+_DLUT_RESHAPE = Late(r"^reshape\(\s*(\[[^\[\]]*\]|[+-]?\d+\s*:\s*[+-]?\d+)\s*,\s*(\[[^\[\]]*\]|[^\[\]()]*)\s*\)$")
 DLUT_OOR_CHECKED = "_OorChecked"   # set by fxhdl.dlut_entry when every index value of the run was checked in range
 
 
@@ -2469,9 +2487,8 @@ def _lk_eval(us, bps, tb, shape, interp, extrap, ultv, r, where, sample):
 
 
 def _host_x86():
-    """Whether the engine runs on an x86-64 host (the recorded NaN rule)."""
-    import platform
-    return platform.machine().lower() in ("x86_64", "amd64")
+    """The recorded rule for a NaN that is made, that of x86-64, on every machine."""
+    return True
 
 
 def _x86_nan(value, x, y, created=None):
@@ -2585,7 +2602,7 @@ def _lookup(bt, b, ts, xs, nsteps, where, check_values):
                 _single_block_parameter(v, "%s.%s[%d]" % (where, field, j + 1), "breakpoint", _HW.get("overflow", "error"))
                 for j, v in enumerate(raw)]
         if len(raw) < 2 or any(not raw[i] < raw[i + 1] for i in range(len(raw) - 1)) or \
-                not all(map(math.isfinite, raw)):   # (a NaN is in no order; Simulink stops on Inf)
+                not all(map(math.isfinite, raw)):   # (a NaN is in no order; Simulink stops on Inf: REVIEW_CORNERS_1 v10)
             raise FloatError("BAD_PARAM", where + ".BreakpointsForDimension%d" % (d + 1), "breakpoints must be "
                              "strictly increasing (after quantisation)")
         bps.append(raw)
@@ -2604,6 +2621,10 @@ def _lookup(bt, b, ts, xs, nsteps, where, check_values):
         tb = [r(v) for v in vals] if work == DOUBLE else [
             _single_block_parameter(v, "%s.Table[%d]" % (where, j + 1), "table value", _HW.get("overflow", "error"))
             for j, v in enumerate(vals)]
+    if bt == "Lookup1D" and ti in FLOATS and to in FLOATS and interp not in ("Flat", "Nearest") and bps[0][0] == 0 and \
+            tb[0] == 0 and math.copysign(1.0, tb[0]) < 0:   # (an input -0 meets it: the zero then has the other sign in Simulink)
+        raise FloatError("UNSUPPORTED", where + ".Table", "the first Table entry is a zero with a minus sign (-0) at a first breakpoint 0: InterpMethod "
+                         "Linear point-slope may give a zero of the other sign there; write 0 for it, which gives equal values")
     out = []
     for k in range(nsteps):
         us = [to_float(x[k], t, DOUBLE) if form == "fixed_in" else x[k] for x, t in zip(xs, ts)]
@@ -2626,7 +2647,7 @@ def _convert(v, t, to, rnd, sat):
     if to == BOOL:
         return 0 if (t not in FLOATS and v == 0) or (t in FLOATS and v == 0) else 1
     if t in FLOATS:
-        return float_to_fixed(v, to, rnd, sat)
+        return float_to_fixed(v, to, rnd, sat, t)
     raise FloatError("UNSUPPORTED", None, "fixed-point to fixed-point conversion is not on the float path")
 
 
@@ -3108,6 +3129,10 @@ def gdo_param(K, t, where="design"):
     s, w = t[0], t[1]
     if K != K or K in (float("inf"), float("-inf")):
         raise FloatError("BAD_PARAM", where + ".Gain", "the gain must be finite")
+    try:
+        _G.fc.gain_off_the_carry(K, s, w)   # (1.99999 on fixdt(1,16,8) too, though one recording has it, fp_0128 of a test one is no rule for the others)
+    except _G.fc.ParamUnrecorded as e:
+        raise FloatError("UNSUPPORTED", where + ".Gain", str(e)) from None
     f = _G.fc.gain_param_fl(K, s, w, _HW["asic"])
     if f == _G.fc._BEST_PREC_FL_UNREPRESENTABLE:
         raise _GdoNoType("UNSUPPORTED", where + ".Gain", "a Gain of 0 with a fixed-point input and a double output is "
@@ -4330,29 +4355,6 @@ def _float_inputs(req, design):
     return out
 
 
-def looks_float(req, design):
-    """True when the request has a floating-point input or a block names double / single (or a Constant / a Data Type
-    Conversion takes its library default, which can be double): only then is the float path tried."""
-    for v in (req.get("inputs") or {}).values():
-        if isinstance(v, dict) and v.get("type") in FLOATS:
-            return True
-    for b in design.get("blocks", {}).values():
-        if not isinstance(b, dict):
-            continue
-        for k in ("OutDataTypeStr", "ParamDataTypeStr"):
-            if str(b.get(k, "")).strip() in FLOATS:
-                return True
-        if b.get("type") == "Constant" and b.get("OutDataTypeStr") == CONST_VALUE_TYPE:
-            return True
-        if b.get("type") in ("Constant", "DataTypeConversion") and "OutDataTypeStr" not in b:
-            return True
-        if dlut_double(b):
-            return True   # (a Direct Lookup Table with an inherited table type is double)
-        if str(b.get("OutDataTypeStr", "")).strip() == BACKPROP:
-            return True
-    return False
-
-
 ELEM_MARK = "this block's floating-point shape is not recorded: "
 _ELEM_ROUND = {"RndMeth": ("Floor", "Ceiling", "Zero", "Nearest", "Round", "Convergent", "Simplest"),
                "SaturateOnIntegerOverflow": ("on", "off")}
@@ -5001,8 +5003,6 @@ def _rate_meet(design):
 
 HELD_STATELESS = ("Gain", "Sum", "Product", "Abs", "UnaryMinus", "DataTypeConversion", "MinMax")
 # blocks with exactly one input port (a line into port 2 of these does not exist in Simulink)
-SINGLE_INPUT_BLOCKS = ("UnitDelay", "Gain", "Abs", "UnaryMinus", "DataTypeConversion", "Saturation", "Outport",
-                       "Sqrt", "Signum")
 FLOAT_BLOCKS = ("Inport", "Outport", "Constant", "DataTypeConversion", "Gain", "Sum", "Product", "Abs", "UnaryMinus",
                 "MinMax", "Switch", "Prelookup", "InterpolationUsingPrelookup", "DirectLookupND") + LOOKUPS
 

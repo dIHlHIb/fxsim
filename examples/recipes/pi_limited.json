@@ -1,0 +1,22 @@
+{"design": {"blocks": {
+  "ref": {"type": "Inport", "SampleTime": "0.001"},
+  "e": {"type": "Sum", "Inputs": "+-", "AccumDataTypeStr": "fixdt(1,17,10)", "OutDataTypeStr": "fixdt(1,16,10)", "SaturateOnIntegerOverflow": "on"},
+  "P": {"type": "Gain", "Gain": "1.5", "ParamDataTypeStr": "fixdt(1,16,12)", "OutDataTypeStr": "fixdt(1,32,24)"},
+  "KiT": {"type": "Gain", "Gain": "0.02", "ParamDataTypeStr": "fixdt(1,32,36)", "OutDataTypeStr": "fixdt(1,32,24)"},
+  "add": {"type": "Sum", "Inputs": "++", "AccumDataTypeStr": "fixdt(1,32,24)", "OutDataTypeStr": "fixdt(1,32,24)", "SaturateOnIntegerOverflow": "on"},
+  "lim": {"type": "Saturation", "UpperLimit": "2", "LowerLimit": "-2", "OutDataTypeStr": "fixdt(1,32,24)"},
+  "I": {"type": "UnitDelay", "InitialCondition": "0"},
+  "u": {"type": "Sum", "Inputs": "++", "AccumDataTypeStr": "fixdt(1,32,24)", "OutDataTypeStr": "fixdt(1,16,10)", "SaturateOnIntegerOverflow": "on"},
+  "md": {"type": "Sum", "Inputs": "+-", "AccumDataTypeStr": "fixdt(1,32,24)", "OutDataTypeStr": "fixdt(1,32,24)"},
+  "ma": {"type": "Gain", "Gain": "0.0625", "ParamDataTypeStr": "fixdt(1,16,14)", "OutDataTypeStr": "fixdt(1,32,24)"},
+  "ms": {"type": "Sum", "Inputs": "++", "AccumDataTypeStr": "fixdt(1,32,24)", "OutDataTypeStr": "fixdt(1,32,24)"},
+  "mz": {"type": "UnitDelay", "InitialCondition": "0"}, "speed": {"type": "DataTypeConversion", "OutDataTypeStr": "fixdt(1,16,10)"},
+  "cmd": {"type": "Outport"}, "y": {"type": "Outport"}, "integ": {"type": "Outport"}},
+ "lines": [
+  {"src": "ref", "dst": "e"}, {"src": "speed", "dst": "e", "dport": 2}, {"src": "e", "dst": "P"}, {"src": "e", "dst": "KiT"},
+  {"src": "KiT", "dst": "add"}, {"src": "I", "dst": "add", "dport": 2}, {"src": "add", "dst": "lim"}, {"src": "lim", "dst": "I"},
+  {"src": "P", "dst": "u"}, {"src": "I", "dst": "u", "dport": 2}, {"src": "u", "dst": "cmd"}, {"src": "I", "dst": "integ"}, {"src": "u", "dst": "md"},
+  {"src": "mz", "dst": "md", "dport": 2}, {"src": "md", "dst": "ma"}, {"src": "ma", "dst": "ms"}, {"src": "mz", "dst": "ms", "dport": 2},
+  {"src": "ms", "dst": "mz"}, {"src": "mz", "dst": "speed"}, {"src": "speed", "dst": "y"}]},
+ "inputs": {
+  "ref": {"s": 1, "wl": 16, "fl": 10, "ints": [1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024]}}}

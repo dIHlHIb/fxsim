@@ -1,8 +1,6 @@
 # HDL-style blocks: accepted settings (generated)
 
-**This release answers designs with one sample rate, whose signals are real scalars or plain vectors (no complex values, no rows, columns or matrices) with integer, binary-point, Boolean, `double` or `single` types (no slope and bias), and without conditions:** no rate changers, no enabled, triggered, resettable or action parts, no block with an enable, reset, trigger or external-initial-value port, no MATLAB Function block, and no scripts. A design with any of these is refused, with the block and the parameter named.
-
-A form described on this page can still be refused: a design is answered only when each option and each class of value at its blocks, and at a block with several inputs the classes of the first two input types, stand in at least three recordings. The exact word lengths, and the combination of options, may never have been recorded together. Not in this count, but checked by rules of their own: sample times, port numbers, Terminator blocks and written type strings. What only changes the look of a block (position, colour, font) is not counted either. The message names the block and, where one is the cause, the parameter.
+**This version answers designs whose signals are real scalars or plain vectors, with integer, binary-point, Boolean, `double` or `single` types; with one sample rate, or several in the shapes that were compared; and enabled, triggered or resettable parts in a few shapes.** No matrices, no complex signals, no MATLAB Function block, no scripts. See [what is new](NEW.md) and [what is refused](REFUSED.md); the reply to your own request is what holds.
 
 These settings come from the engine’s parameter tables.
 
@@ -21,8 +19,7 @@ defaults: [BLOCKS.md](BLOCKS.md).
 - Each step the counter outputs its value, then updates: reset > load > enable; Free running adds / subtracts
   the step modulo the word; Count limited goes back to `CountInit` when the value is exactly `CountMax`
   (whatever the direction), otherwise steps and wraps; Modulo counts `CountInit` .. `CountMax`.
-- `CountSampTime`: leave it at 1, and give the Inports of such a design the sample time 1. The reset, load, enable and direction ports are refused in
-  this release. count_hit is the condition alone; a Count
+- `CountSampTime`: leave it at 1, and give the Inports of such a design the sample time 1. The reset, load, enable and direction ports are answered in a few forms, some together, at the sample times 1, 2 and 4; what is refused stands in [REFUSED.md](REFUSED.md). count_hit is the condition alone, but a reset or a load in the same step suppresses it; a Count
   limited hit also fires when the next step leaves the word. Modulo takes fraction length 0 only.
   A negative step counts the other way in every type.
 - **Swept ranges** (a systematic recording of 108 counters): inside these word and fraction lengths any
@@ -47,7 +44,7 @@ Outside the sweep (for example, a signed Free running counter below 5 bits):
 | `CountStep` | -1 .. 5 |
 | `CountInit` | -3 .. 10 |
 
-Beyond those ranges, these exact settings only (unsigned, fraction length 0, no count_hit output):
+Beyond those ranges, these exact settings are answered; some others too, ask for yours (these are unsigned, fraction length 0, no count_hit output):
 
 | CountType | CountWordLen | CountMax | CountStep | CountInit |
 |---|---|---|---|---|
@@ -79,7 +76,7 @@ Beyond those ranges, these exact settings only (unsigned, fraction length 0, no 
   lidx up to 200, ridx up to 127. ridx > lidx and negative indices are refused like Simulink.
 - **BitConcat**: the inputs' bit patterns side by side, input 1 most significant; the
   output is an unsigned integer as wide as the inputs together (shown uint8 / 16 / 32 / 64 at those
-  widths). numInputs 1, 2, 4 or 8 (other counts, such as 3, are refused); each input a fixed-point word, no boolean (convert it to `fixdt(0,1,0)` first); output up to 326 bits, inputs up to 64 bits. Fraction lengths: any
+  widths). numInputs 1, 2, 4 or 8, others in a few forms; each input a fixed-point word; a boolean is answered in some orders, else convert it to `fixdt(0,1,0)` first; output up to 326 bits, inputs up to 64 bits. Fraction lengths: any
   for 2 .. 4 inputs; -16 .. 48 for other counts.
 - **BitShift** (Shift Left Logical, Shift Right Logical, Shift Right Arithmetic): N 0 .. 95, an arithmetic right shift at most the input's width; output up to 96 bits. **BitRotate** (Rotate Left, Rotate Right): N 0 .. 64; output up to 128 bits.
 - **BitSet**: iBit -1 .. 51; **BitClear**: iBit -1 .. 51; output up to 128 bits.
@@ -89,10 +86,11 @@ Beyond those ranges, these exact settings only (unsigned, fraction length 0, no 
 
 - **Math Function** (fixed-point inputs):
   - `square`, `magnitude^2`, `reciprocal`: any fixed-point input, the block's RndMeth and saturation, an
-    explicit output type, or `OutDataTypeStr` left out; element by element on vectors. The internal rule written out is refused.
-    1 / 0 is the type's maximum.
+    explicit output type, or `OutDataTypeStr` left out; element by element on vectors.
+    1 / 0 is the type's maximum. With `Inherit: Inherit via internal rule` a recursive filter directly behind it is refused:
+    write the type.
   - `rem` / `mod`: refused in this release.
-  - `transpose`, `hermitian`: refused in this release.
+  - `transpose`, `hermitian`: of a scalar.
 - **Increment / Decrement Real World**: 1.0 is put in the input type like a Bias -- nearest, half up,
   saturated to the maximum (an LSB of 2 adds one LSB, an LSB of 4 or more adds nothing; a type without
   integer bits adds its maximum); where 1.0 is beyond the maximum + 1 LSB Simulink stops and fxsim refuses.

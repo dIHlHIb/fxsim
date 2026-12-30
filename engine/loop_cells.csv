@@ -1,0 +1,57 @@
+branch,recorded designs,one of them,same code as
+binary64 product: Ceiling,1,PI2 h021,binary64 product: Floor
+binary64 product: Convergent,2,PI2 g079 + PI2 h016,binary64 product: Floor
+binary64 product: Floor,11,PI2 g016,
+binary64 product: Nearest,9,PI2 g015,
+binary64 product: Round,7,PI2 g116,
+binary64 product: Simplest,1,PI2 g013,binary64 product: Zero
+binary64 product: Zero,4,PI2 h002,
+loop: ASIC / FPGA: constant a long stored word,10,PI2 g033,
+loop: ASIC / FPGA: constant a longer word that reduces,3,PI2 g008,
+loop: ASIC / FPGA: constant a power of two,2,PO1_11 d034 + PO1_11 d035,loop: ASIC / FPGA: constant a stored word
+loop: ASIC / FPGA: constant a power of two beyond 32 bits,2,PI2 k007 + PI2 k019,loop: ASIC / FPGA: constant a long stored word
+loop: ASIC / FPGA: constant a stored word,121,PI2 g002,
+loop: ASIC / FPGA: constant half a code below a power of two,4,PO1_11 d037,
+loop: ASIC / FPGA: constant of more fraction bits,1,PI2 g085,open: ASIC / FPGA: constant of more fraction bits
+"loop: ASIC / FPGA: words of 8 to 10 bits in, 12 to 16 bits out",1,PO1_ROW2 d024,"loop: host: words of 8 to 10 bits in, 12 to 16 bits out"
+"loop: Accumulation, limits",3,PO1_ROW2 d025,
+loop: Accumulation: Backward Euler,7,PO1_11 d015,
+loop: Accumulation: Forward Euler,3,PO1_11 d019,
+loop: Accumulation: Trapezoidal,3,PO1_11 d021,
+loop: Integration: Backward Euler,188,PI2 g001,
+loop: Integration: Forward Euler,68,PI2 g004,
+loop: Integration: Trapezoidal,91,PI2 g003,
+loop: host: constant a binary64 product,26,PI2 g013,
+loop: host: constant a longer word that reduces,2,PI2 g014 + PI2 g117,loop: ASIC / FPGA: constant a longer word that reduces
+loop: host: constant a power of two,3,PO1_11 d026,
+loop: host: constant a stored word,182,PI2 g001,
+loop: host: constant half a code below a power of two,4,PO1_11 d029,
+loop: host: constant of more fraction bits,2,PI2 g035 + PI2 g077,open: ASIC / FPGA: constant of more fraction bits
+"loop: host: words of 8 to 10 bits in, 12 to 16 bits out",3,PO1_ROW2 d021,
+loop: limits,117,PI2 g018,
+loop: no limits,275,PI2 g001,
+loop: reset either,17,PI2 g042,
+loop: reset falling,20,PI2 g034,
+loop: reset level,18,PI2 g011,
+loop: reset none,272,PI2 g001,
+loop: reset rising,28,PI2 g044,
+loop: reset sampled level,21,PI2 g041,
+open: ASIC / FPGA: constant a long stored word,9,PI2 h001,
+open: ASIC / FPGA: constant half a code below a power of two,4,PO1_11 d041,
+open: ASIC / FPGA: constant of more fraction bits,3,PI2 g051,
+open: host: constant a binary64 product,9,PI2 g016,
+open: host: constant of more fraction bits,4,PO1_11 d045,
+rewrite: Accumulation: Forward Euler,4,PO1_11 d015,
+"rewrite: Accumulation: Forward Euler, limits",1,PO1_11 d018,rewrite: Accumulation: Forward Euler
+rewrite: InitialConditionSetting Output,3,PO1_ROW2 d028,
+rewrite: Integration: Forward Euler,96,PI2 g001,
+rewrite: more than two integrators at once,3,PO1_ROW2 d015,
+"rewrite: more than two integrators at once, with a reset",3,PO1_ROW2 d018,
+rewrite: reset either,7,PI2 g068,
+rewrite: reset falling,11,PI2 g099,
+rewrite: reset level,10,PI2 g011,
+rewrite: reset none,62,PI2 g001,
+rewrite: reset rising,13,PI2 k018,
+rewrite: reset sampled level,13,PI2 k029,
+rewrite: two integrators at once,5,PO1_11 d011,
+"rewrite: two integrators at once, with a reset",16,PO1_ROW2 d001,

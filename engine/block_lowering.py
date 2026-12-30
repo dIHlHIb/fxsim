@@ -20,12 +20,13 @@ into engine blocks that every path supports, so the Python path, the C core, fxc
 import math
 import json
 import re
+import once_each
 from fractions import Fraction
 
 INTERNAL = "\x1d"
 UNTYPED = ("SignalSpecification", "Reshape", "ManualSwitch", "Assertion")
 TYPED = ("Bias", "IncrementRealWorld", "DecrementRealWorld", "IncrementStoredInteger", "DecrementStoredInteger",
-         "BitReduce", "Ground")
+         "BitReduce", "Ground", "Relay", "SaturationDynamic", "DeadZoneDynamic")
 ALL = UNTYPED + TYPED + ("Math",)
 DEFAULTS = {"SignalSpecification": {"Dimensions": "-1", "OutDataTypeStr": "Inherit: auto"},
             "Reshape": {"OutputDimensionality": "1-D array", "OutputDimensions": "[1,1]"},
@@ -38,6 +39,8 @@ DEFAULTS = {"SignalSpecification": {"Dimensions": "-1", "OutDataTypeStr": "Inher
             "DecrementStoredInteger": {},
             "BitReduce": {"mode": "AND"},
             "Ground": {},
+            "Relay": {"OnSwitchValue": "eps", "OffSwitchValue": "eps", "OnOutputValue": "1", "OffOutputValue": "0", "OutDataTypeStr": ""},
+            "SaturationDynamic": {"OutDataTypeStr": ""}, "DeadZoneDynamic": {},
             "TappedDelay": {"vinit": "0.0", "NumDelays": "4", "DelayOrder": "Oldest", "includeCurrent": "off",
                             "samptime": "-1"},
             "TappedDelayEnabledSynchronous": {"vinit": "0.0", "NumDelays": "4", "DelayOrder": "Oldest",
@@ -72,7 +75,7 @@ def math_op(b):
 
 
 NIN = {"SignalSpecification": 1, "Reshape": 1, "ManualSwitch": 2, "Assertion": 1, "Bias": 1, "IncrementRealWorld": 1,
-       "DecrementRealWorld": 1, "IncrementStoredInteger": 1, "DecrementStoredInteger": 1, "BitReduce": 1, "Ground": 0}
+       "DecrementRealWorld": 1, "IncrementStoredInteger": 1, "DecrementStoredInteger": 1, "BitReduce": 1, "Ground": 0, "Relay": 1, "SaturationDynamic": 3, "DeadZoneDynamic": 3}
 
 
 def _refuse(where, msg, code="UNSUPPORTED"):
@@ -400,6 +403,11 @@ def check_type_givers(design):
 
 
 def _clock(text):
+    return _clock_of(str(text))
+
+
+@once_each.by_text
+def _clock_of(text):
     """(period, offset) of a written sample time, None when it is inherited, constant or not a plain number"""
     import re
     from fractions import Fraction
@@ -616,6 +624,10 @@ def provisional(spec):
             od = str(blocks[n].get("OutDataTypeStr", "Inherit: Same as first input")).strip()
             blocks[n] = {"type": "Gain", "Gain": "1", "OutDataTypeStr": "Inherit: Same as input"
                          if od == "Inherit: Same as first input" else od}
+        elif t == "Relay" and blocks[n].get("OutDataTypeStr"):
+            blocks[n] = {"type": "DataTypeConversion", "OutDataTypeStr": blocks[n]["OutDataTypeStr"], "RndMeth": "Floor", "SaturateOnIntegerOverflow": "off"}
+        elif t in ("SaturationDynamic", "DeadZoneDynamic"):   # three inputs, the type of the second
+            blocks[n] = {"type": "Switch", "OutDataTypeStr": blocks[n].get("OutDataTypeStr") or "Inherit: Inherit via internal rule"}
         elif t == "BitReduce":   # ufix1, as recorded; a Compare To Constant may only
             # output boolean / uint8, so it could not stand for it -- every probe through a Bit Reduce loop failed
             blocks[n] = {"type": "DataTypeConversion", "OutDataTypeStr": "fixdt(0,1,0)", "RndMeth": "Floor",
@@ -747,6 +759,115 @@ def _recorded_loop(where, t, b, ty, mode, blocks, lines, n):
             'give a block in the loop an explicit output type') % (t, G._tstr(ty), mode))
 
 
+def _nearest(v, fl):
+    q = v * Fraction(2) ** fl
+    return Fraction((q.numerator * 2 + q.denominator) // (2 * q.denominator)) / Fraction(2) ** fl
+
+
+def _limits_and_relay(n, b, t, where, cur, src, probe, new, w, x, lines, G):
+    """Relay, Saturation Dynamic and Dead Zone Dynamic from comparisons, Switches and one boolean Unit Delay (native draw N1L1: 72, 24 and 16
+    designs). Returns the probed input types."""
+    p = params(n, b)
+    count = NIN[t]
+    for k in range(1, count + 1):
+        if k not in src:
+            _refuse(where, "input %d is not connected" % k, "BAD_CONNECTION")
+    if any(k > count for k in src):
+        _refuse(where, "input port %d does not exist" % max(src), "BAD_CONNECTION")
+    ts = probe(cur, [(n, k) for k in range(1, count + 1)])
+    if not ts or None in ts:
+        _refuse(where, "the input type of %s is not known before its rewrite; give its source an explicit output type" % t)
+    if G.BOOL in ts:
+        _refuse(where, "%s with a boolean input was not recorded" % t)
+    ot = p.get("OutDataTypeStr") or None
+    if ot is not None:
+        ot = G.BOOL if ot == "boolean" else G._fixdt(ot, where + ".OutDataTypeStr")
+        if ot is None:
+            _refuse(where + ".OutDataTypeStr", "%s with OutDataTypeStr %r: leave it out (the input's type) or write a fixed-point type" % (t, p["OutDataTypeStr"]))
+    of = {"RndMeth": "Floor", "SaturateOnIntegerOverflow": "off"}
+
+    def span(ty):
+        return (-(1 << (ty[1] - 1)), (1 << (ty[1] - 1)) - 1) if ty[0] else (0, (1 << ty[1]) - 1)
+
+    def held(key, ty):
+        """the parameter as the type holds it, to nearest"""
+        v = _num(p[key], "%s.%s" % (where, key))
+        r = _nearest(v, ty[2])
+        lo, hi = span(ty)
+        if not lo <= r * Fraction(2) ** ty[2] <= hi:
+            _refuse("%s.%s" % (where, key), "%s = %s does not fit %s: not recorded" % (key, p[key], _fx(ty)))
+        return r
+    if t == "Relay":
+        ty = ts[0]
+        out = ot or ty
+        if "eps" in (p["OnSwitchValue"], p["OffSwitchValue"]):
+            _refuse(where + ".OnSwitchValue", "write OnSwitchValue and OffSwitchValue: the library's eps was not recorded")
+        on, off = held("OnSwitchValue", ty), held("OffSwitchValue", ty)
+        if _num(p["OnSwitchValue"], where) < _num(p["OffSwitchValue"], where):
+            _refuse(where + ".OnSwitchValue", "the on point lies below the off point")
+        a, c, keep, now, was = x + "on", x + "off", x + "keep", x + "now", x + "was"
+        new[a] = {"type": "CompareToConstant", "relop": ">=", "const": _exact(on), "OutDataTypeStr": "boolean"}
+        new[c] = {"type": "CompareToConstant", "relop": ">", "const": _exact(off), "OutDataTypeStr": "boolean"}   # (not yet at the off point)
+        new[keep] = {"type": "LogicalOperator", "Operator": "AND", "Inputs": "2"}
+        new[now] = {"type": "LogicalOperator", "Operator": "OR", "Inputs": "2"}
+        new[was] = {"type": "UnitDelay", "InitialCondition": "0"}
+        w(src[1], a)
+        w(src[1], c)
+        w(c, keep, 1)
+        w(was, keep, 2)
+        w(a, now, 1)
+        w(keep, now, 2)
+        w(now, was)
+        y1, y0 = x + "y1", x + "y0"
+        for nm, key in ((y1, "OnOutputValue"), (y0, "OffOutputValue")):
+            if out == G.BOOL:
+                new[nm] = {"type": "Constant", "Value": "1" if _num(p[key], where) else "0", "OutDataTypeStr": "boolean"}
+            else:
+                new[nm] = _const(nm, held(key, out), out)
+        new[n] = {"type": "Switch", "Criteria": "u2 ~= 0", "Threshold": "0"}
+        w(y1, n, 1)
+        w(now, n, 2)
+        w(y0, n, 3)
+        return [(1, ty)]
+    up, u, lo = 1, 2, 3
+    ty = ts[1]
+    if ot == G.BOOL:
+        _refuse(where + ".OutDataTypeStr", "%s into boolean was not recorded" % t)
+    out = ot or ty
+    over, under, inner = x + "over", x + "under", x + "inner"
+    new[over] = {"type": "RelationalOperator", "Operator": ">" if t == "SaturationDynamic" else ">="}
+    new[under] = {"type": "RelationalOperator", "Operator": "<"}
+    w(src[u], over, 1)
+    w(src[up], over, 2)
+    w(src[u], under, 1)
+    w(src[lo], under, 2)
+    sw = {"type": "Switch", "Criteria": "u2 ~= 0", "Threshold": "0", "OutDataTypeStr": _fx(out), **of}
+    new[inner], new[n] = dict(sw), dict(sw)
+    if t == "SaturationDynamic":
+        first, second, third = src[up], src[lo], src[u]
+    else:
+        if ts[0] != ty or ts[2] != ty:
+            _refuse(where, "Dead Zone Dynamic with limits of another type than the input: Simulink stops (InputPortDataTypeMismatch)", "TYPE_MISMATCH")
+        first, second, third = x + "above", x + "below", x + "zero"
+        for nm, k in ((first, up), (second, lo)):
+            new[nm] = {"type": "Sum", "Inputs": "+-", "OutDataTypeStr": _fx(ty), **of}
+            w(src[u], nm, 1)
+            w(src[k], nm, 2)
+        new[third] = _const(third, 0, ty)
+    w(second, inner, 1)
+    w(under, inner, 2)
+    w(third, inner, 3)
+    w(first, n, 1)
+    w(over, n, 2)
+    w(inner, n, 3)
+    return [(k + 1, tt) for k, tt in enumerate(ts)]
+
+
+def _exact(v):
+    """a value as text that reads back exactly"""
+    return _const("", v, (1, 64, 0))["Value"] if v else "0"
+
+
 def typed_rewrite(spec, probe, hw=None, probe_numbered=None):
     """probe(spec, [(block, dport)]) -> input types. Returns the spec with the typed blocks rewritten. hw: the
     hardware settings (the reciprocal's internal rule rounds to the host word). probe_numbered: the probe that keeps
@@ -812,6 +933,8 @@ def typed_rewrite(spec, probe, hw=None, probe_numbered=None):
             if not ts or ts[0] is None or ts[0] == G.BOOL:
                 _refuse(where, "the type of the Sum's other input is not known")
             new[n] = _const(n, 0, ts[0])
+        elif t in ("Relay", "SaturationDynamic", "DeadZoneDynamic"):
+            probed = _limits_and_relay(n, b, t, where, cur, src, probe_numbered or probe, new, w, x, lines, G)
         elif t == "Math" and math_op(b) == "mod":
             ts = (probe_numbered or probe)(cur, [(n, 1), (n, 2)])
             if not ts or None in ts:
